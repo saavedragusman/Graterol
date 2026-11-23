@@ -1,0 +1,262 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Filament\Pages;
+
+use App\Domain\Catalog\Models\Product;
+use App\Domain\Catalog\ProductType;
+use App\Domain\Inventory\Models\Batch;
+use App\Domain\Inventory\Queries\InventoryOverview;
+use App\Domain\Inventory\Queries\StockBalance;
+use App\Domain\Settings\CompanySettings;
+use App\Support\Formatting\EsVeNumberFormatter;
+use App\Support\ValueObjects\Money;
+use BackedEnum;
+use BcMath\Number;
+use Carbon\CarbonImmutable;
+use Filament\Pages\Page;
+use Filament\Resources\Concerns\HasTabs;
+use Filament\Schemas\Components\Tabs\Tab;
+use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Concerns\InteractsWithTable;
+use Filament\Tables\Contracts\HasTable;
+use Filament\Tables\Table;
+use Illuminate\Contracts\Support\Htmlable;
+use Illuminate\Database\Eloquent\Builder;
+use UnitEnum;
+
+/**
+ * BR-14/BR-17/C10 (M4, d-inventario.html): inventario por lote en la oficina.
+ * Solo lectura: cuatro KPI (DEC-08 A), tabla de lotes con filtros y alertas de
+ * vencimiento (DEC-09 A) y de ajuste pendiente (BR-17). Todo se calcula en el
+ * servidor (C5) con StockBalance, en una consulta agregada sobre el kardex.
+ * Autorización por BatchPolicy (`inventory.view`, C14).
+ */
+class Inventory extends Page implements HasTable
+{
+    use HasTabs;
+    use InteractsWithTable;
+
+    protected string $view = 'filament.pages.inventory';
+
+    protected static string|BackedEnum|null $navigationIcon = 'heroicon-o-archive-box';
+
+    protected static string|UnitEnum|null $navigationGroup = 'Inventario';
+
+    protected static ?string $navigationLabel = 'Inventario';
+
+    protected static ?string $title = 'Inventario';
+
+    protected static ?string $slug = 'inventario';
+
+    private ?int $alertDays = null;
+
+    public static function canAccess(): bool
+    {
+        return (bool) auth()->user()?->can('viewAny', Batch::class);
+    }
+
+    public function mount(): void
+    {
+        $this->loadDefaultActiveTab();
+    }
+
+    public function getSubheading(): string|Htmlable|null
+    {
+        return 'Salidas por FEFO (vence primero, sale primero)';
+    }
+
+    /**
+     * Filtros en píldora (BR-04 por tipo de producto; «Por vencer» según DEC-09).
+     *
+     * @return array<string, Tab>
+     */
+    public function getTabs(): array
+    {
+        return [
+            'all' => Tab::make('Todos'),
+            'raw_material' => Tab::make('Materia prima')
+                ->modifyQueryUsing(fn (Builder $query) => $this->ofProductType($query, ProductType::RawMaterial)),
+            'derived' => Tab::make('Derivado')
+                ->modifyQueryUsing(fn (Builder $query) => $this->ofProductType($query, ProductType::Derived)),
+            'resale' => Tab::make('Reventa')
+                ->modifyQueryUsing(fn (Builder $query) => $this->ofProductType($query, ProductType::Resale)),
+            'expiring' => Tab::make('Por vencer')
+                ->modifyQueryUsing(fn (Builder $query) => app(StockBalance::class)->expiringWithin($query, $this->alertDays())),
+        ];
+    }
+
+    /** Umbral global de «por vencer» (DEC-09 A), leído una vez por petición. */
+    public function alertDays(): int
+    {
+        return $this->alertDays ??= app(InventoryOverview::class)->expiryAlertDays();
+    }
+
+    /**
+     * KPI de DEC-08 A, calculados en el servidor.
+     *
+     * @return list<array{label: string, lines: list<string>, tone: string}>
+     */
+    public function getKpis(): array
+    {
+        $overview = app(InventoryOverview::class);
+        $days = $this->alertDays();
+
+        $values = $overview->valueByCurrency();
+        $valueLines = $values === []
+            ? [Money::display('0.00', app(CompanySettings::class)->defaultCurrency())]
+            : array_map(fn (string $currency, string $amount) => Money::display($amount, $currency), array_keys($values), array_values($values));
+
+        return [
+            ['label' => 'Lotes activos', 'lines' => [(string) $overview->activeBatchCount()], 'tone' => 'default'],
+            ['label' => 'Valorizado al costo', 'lines' => $valueLines, 'tone' => 'default'],
+            [
+                'label' => $days === 1 ? 'Vencen en 1 día' : "Vencen en {$days} días",
+                'lines' => [(string) $overview->expiringCount($days)],
+                'tone' => 'warning',
+            ],
+            [
+                'label' => 'Mermas del mes',
+                'lines' => [EsVeNumberFormatter::format($overview->shrinkageKgThisMonth(), 3).' kg'],
+                'tone' => 'default',
+            ],
+        ];
+    }
+
+    /** BR-17: lotes con saldo negativo, que esperan un ajuste (conteo o merma). */
+    public function negativeBatchCount(): int
+    {
+        return app(StockBalance::class)->batchesWithTotals()->where('balances.balance', '<', 0)->count();
+    }
+
+    public function table(Table $table): Table
+    {
+        return $table
+            ->query(fn (): Builder => app(StockBalance::class)->listedBatches()->with('product'))
+            ->modifyQueryUsing($this->modifyQueryWithActiveTab(...))
+            ->columns([
+                TextColumn::make('code')
+                    ->label('Lote')
+                    ->searchable()
+                    ->sortable()
+                    ->weight('bold'),
+                TextColumn::make('product.name')
+                    ->label('Producto')
+                    ->searchable()
+                    ->sortable(),
+                TextColumn::make('product.product_type')
+                    ->label('Tipo')
+                    ->formatStateUsing(fn (mixed $state): string => match ($state) {
+                        ProductType::RawMaterial => 'Materia prima',
+                        ProductType::Derived => 'Derivado',
+                        ProductType::Resale => 'Reventa',
+                        default => '—',
+                    })
+                    ->color('gray'),
+                TextColumn::make('balance')
+                    ->label('Stock kg')
+                    ->alignEnd()
+                    ->sortable(query: fn (Builder $query, string $direction) => $query->orderBy('balances.balance', $direction))
+                    ->formatStateUsing(fn (mixed $state): string => EsVeNumberFormatter::format(
+                        (string) (new Number((string) $state))->round(3),
+                        3,
+                    )),
+                TextColumn::make('unit_cost')
+                    ->label('Costo /kg')
+                    ->alignEnd()
+                    ->sortable()
+                    ->formatStateUsing(fn (mixed $state, Batch $record): string => Money::display((string) $state, $record->currency)),
+                TextColumn::make('lot_value')
+                    ->label('Valor')
+                    ->alignEnd()
+                    ->sortable(query: fn (Builder $query, string $direction) => $query->orderByRaw('(batches.total_cost + balances.value_adjustment) '.($direction === 'desc' ? 'desc' : 'asc')))
+                    ->formatStateUsing(fn (mixed $state, Batch $record): string => Money::display((string) $state, $record->currency)),
+                TextColumn::make('expires_at')
+                    ->label('Vence')
+                    ->sortable()
+                    ->formatStateUsing(fn (mixed $state, Batch $record): string => $this->expiryDate($record)?->format('d/m/Y') ?? 'Sin fecha')
+                    ->color(fn (Batch $record): string => $this->expiryState($record) === 'expiring' ? 'warning' : 'gray'),
+                TextColumn::make('status')
+                    ->label('Estado')
+                    ->state(fn (Batch $record): ?array => $this->statusLabels($record) ?: null)
+                    ->badge()
+                    ->color(fn (string $state): string => $state === 'Vencido' ? 'danger' : 'warning'),
+            ])
+            ->defaultSort(fn (Builder $query) => $query->orderBy('batches.code'))
+            ->recordClasses(fn (Batch $record): array => [
+                'bg-brand-soft' => $this->expiryState($record) === 'expired',
+                'bg-warning-soft' => $this->isNegative($record),
+            ])
+            ->emptyStateHeading('Sin lotes con existencias')
+            ->emptyStateDescription('Cuando se reciba una compra o se cierre un despiece, sus lotes aparecerán aquí.')
+            ->emptyStateIcon('heroicon-o-archive-box');
+    }
+
+    /**
+     * @param  Builder<Batch>  $query
+     * @return Builder<Batch>
+     */
+    private function ofProductType(Builder $query, ProductType $type): Builder
+    {
+        return $query->whereIn(
+            'batches.product_id',
+            Product::query()->where('product_type', $type->value)->select('id'),
+        );
+    }
+
+    /** Fecha de vencimiento como fecha UTC, sin convertir a Caracas (§4.0 del ODD M4). */
+    private function expiryDate(Batch $batch): ?CarbonImmutable
+    {
+        $raw = $batch->getRawOriginal('expires_at');
+
+        return $raw === null ? null : CarbonImmutable::parse((string) $raw, 'UTC')->startOfDay();
+    }
+
+    /** `expired` (antes de hoy), `expiring` (hoy hasta N días) o null; en UTC (DEC-09 A). */
+    private function expiryState(Batch $batch): ?string
+    {
+        $date = $this->expiryDate($batch);
+
+        if ($date === null) {
+            return null;
+        }
+
+        $today = CarbonImmutable::now('UTC')->startOfDay();
+
+        if ($date->lt($today)) {
+            return 'expired';
+        }
+
+        return $date->lte($today->addDays($this->alertDays())) ? 'expiring' : null;
+    }
+
+    private function isNegative(Batch $batch): bool
+    {
+        return (new Number((string) $batch->getAttribute('balance')))->compare(new Number('0')) < 0;
+    }
+
+    /**
+     * Insignias del lote: vencido o por vencer (DEC-09) y ajuste pendiente (BR-17).
+     * Un lote con saldo negativo no es «por vencer»: ya no hay nada vendible.
+     *
+     * @return list<string>
+     */
+    private function statusLabels(Batch $batch): array
+    {
+        $labels = [];
+        $negative = $this->isNegative($batch);
+
+        match ($this->expiryState($batch)) {
+            'expired' => $labels[] = 'Vencido',
+            'expiring' => $negative ? null : $labels[] = 'Por vencer',
+            default => null,
+        };
+
+        if ($negative) {
+            $labels[] = 'Ajuste pendiente';
+        }
+
+        return $labels;
+    }
+}

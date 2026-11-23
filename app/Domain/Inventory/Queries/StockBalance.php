@@ -11,6 +11,8 @@ use App\Domain\Inventory\MovementType;
 use App\Support\ValueObjects\Money;
 use App\Support\ValueObjects\UnitAmount;
 use BcMath\Number;
+use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use LogicException;
@@ -133,6 +135,65 @@ class StockBalance
         return $query->get()->each(
             fn (Batch $batch) => $batch->setAttribute('balance', $this->normalize($batch->getAttribute('balance')))
         );
+    }
+
+    /**
+     * Lotes con saldo y valor calculados en una sola consulta agregada sobre el
+     * kardex (sin N+1). Une cada lote con sus totales como `balances`:
+     * `balances.balance` = Σ quantity y `balances.value_adjustment` = Σ del monto
+     * con signo de los movimientos que no son la entrada inicial (misma regla de
+     * `valueForBatch`; sin `total_cost`, round(quantity × unit_cost) al centavo).
+     * No selecciona columnas ni filtra el saldo: el llamador decide.
+     *
+     * @return Builder<Batch>
+     */
+    public function batchesWithTotals(): Builder
+    {
+        $initial = "'".MovementType::PurchaseIn->value."', '".MovementType::ButcheryOut->value."'";
+
+        $totals = InventoryMovement::query()
+            ->toBase()
+            ->selectRaw(
+                'batch_id, SUM(quantity) AS balance, '
+                ."COALESCE(SUM(CASE WHEN type NOT IN ({$initial}) THEN COALESCE(total_cost, ROUND(quantity * unit_cost, 2)) ELSE 0 END), 0) AS value_adjustment"
+            )
+            ->groupBy('batch_id');
+
+        return Batch::query()->joinSub($totals, 'balances', 'balances.batch_id', '=', 'batches.id');
+    }
+
+    /**
+     * Pantalla de inventario: lotes con saldo distinto de cero (activos y con saldo
+     * negativo, BR-17) con `balance` y `lot_value` como atributos. Los lotes vacíos no salen.
+     *
+     * @return Builder<Batch>
+     */
+    public function listedBatches(): Builder
+    {
+        return $this->batchesWithTotals()
+            ->where('balances.balance', '<>', 0)
+            ->select('batches.*', 'balances.balance')
+            ->selectRaw('(batches.total_cost + balances.value_adjustment) AS lot_value');
+    }
+
+    /**
+     * Restringe a los lotes activos (saldo > 0) que vencen entre hoy y dentro de
+     * `$days` días, ambos inclusive. La fecha de `expires_at` se compara como fecha
+     * UTC, sin convertir a Caracas (§4.0 del ODD M4); un lote ya vencido no entra.
+     *
+     * @param  Builder<Batch>  $query  Consulta que ya une `balances` (batchesWithTotals)
+     * @return Builder<Batch>
+     */
+    public function expiringWithin(Builder $query, int $days, ?CarbonImmutable $now = null): Builder
+    {
+        $today = ($now ?? CarbonImmutable::now('UTC'))->setTimezone('UTC')->startOfDay();
+
+        return $query
+            ->where('balances.balance', '>', 0)
+            ->whereRaw('CAST(batches.expires_at AS date) BETWEEN ? AND ?', [
+                $today->toDateString(),
+                $today->addDays($days)->toDateString(),
+            ]);
     }
 
     /**
