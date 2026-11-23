@@ -7,6 +7,7 @@ namespace App\Filament\Pages;
 use App\Domain\Catalog\Models\Product;
 use App\Domain\Catalog\ProductType;
 use App\Domain\Inventory\Models\Batch;
+use App\Domain\Inventory\Queries\BatchKardex;
 use App\Domain\Inventory\Queries\InventoryOverview;
 use App\Domain\Inventory\Queries\StockBalance;
 use App\Domain\Settings\CompanySettings;
@@ -15,6 +16,7 @@ use App\Support\ValueObjects\Money;
 use BackedEnum;
 use BcMath\Number;
 use Carbon\CarbonImmutable;
+use Filament\Actions\Action;
 use Filament\Pages\Page;
 use Filament\Resources\Concerns\HasTabs;
 use Filament\Schemas\Components\Tabs\Tab;
@@ -24,6 +26,7 @@ use Filament\Tables\Contracts\HasTable;
 use Filament\Tables\Table;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\Gate;
 use UnitEnum;
 
 /**
@@ -49,6 +52,9 @@ class Inventory extends Page implements HasTable
     protected static ?string $title = 'Inventario';
 
     protected static ?string $slug = 'inventario';
+
+    /** Lote cuyo kardex se muestra a la derecha (4.2). */
+    public ?int $selectedBatchId = null;
 
     private ?int $alertDays = null;
 
@@ -124,6 +130,27 @@ class Inventory extends Page implements HasTable
         ];
     }
 
+    /**
+     * Kardex del lote seleccionado (BR-14, C10), solo lectura. El id llega del
+     * navegador: se relee el lote y se autoriza con BatchPolicy antes de mostrar nada.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function getKardex(): ?array
+    {
+        if ($this->selectedBatchId === null) {
+            return null;
+        }
+
+        $batch = Batch::query()->with('product')->find($this->selectedBatchId);
+
+        if ($batch === null || ! Gate::allows('view', $batch)) {
+            return null;
+        }
+
+        return app(BatchKardex::class)->forBatch($batch);
+    }
+
     /** BR-17: lotes con saldo negativo, que esperan un ajuste (conteo o merma). */
     public function negativeBatchCount(): int
     {
@@ -184,7 +211,19 @@ class Inventory extends Page implements HasTable
                     ->color(fn (string $state): string => $state === 'Vencido' ? 'danger' : 'warning'),
             ])
             ->defaultSort(fn (Builder $query) => $query->orderBy('batches.code'))
+            ->recordAction('select')
+            ->recordActions([
+                Action::make('select')
+                    ->label('Ver kardex')
+                    ->icon('heroicon-o-queue-list')
+                    ->iconButton()
+                    ->authorize('view')
+                    ->action(function (Batch $record): void {
+                        $this->selectedBatchId = $record->id;
+                    }),
+            ])
             ->recordClasses(fn (Batch $record): array => [
+                'ring-2 ring-inset ring-brand' => $record->id === $this->selectedBatchId,
                 'bg-brand-soft' => $this->expiryState($record) === 'expired',
                 'bg-warning-soft' => $this->isNegative($record),
             ])

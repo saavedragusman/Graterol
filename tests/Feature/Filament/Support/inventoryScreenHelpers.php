@@ -11,6 +11,7 @@ use App\Domain\Settings\Models\Role;
 use App\Models\User;
 use Database\Seeders\RolePermissionSeeder;
 use Filament\Facades\Filament;
+use Livewire\Features\SupportTesting\Testable;
 
 // Ayudantes de las pruebas de la pantalla de inventario (M4 4.1/4.2); datos ficticios.
 
@@ -114,4 +115,25 @@ function invScreenNavigationLabels(): array
         ->map(fn ($item) => $item->getLabel())
         ->values()
         ->all();
+}
+
+/** Texto visible del componente (sin etiquetas, entidades ni saltos), para comprobar orden y contenido. */
+function invScreenVisibleText(Testable $component): string
+{
+    $html = preg_replace('/<!--.*?-->/s', '', $component->html()) ?? '';
+
+    return trim((string) preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8')));
+}
+
+/** Verifica que los textos aparecen en la pantalla en ese orden. */
+function invScreenExpectInOrder(Testable $component, array $needles): void
+{
+    $text = invScreenVisibleText($component);
+    $offset = 0;
+
+    foreach ($needles as $needle) {
+        $position = mb_strpos($text, $needle, $offset);
+        expect($position)->not->toBeFalse("No aparece «{$needle}» (en orden) en: {$text}");
+        $offset = $position + mb_strlen($needle);
+    }
 }

@@ -12,6 +12,8 @@
         </div>
     @endif
 
+    <div class="grid items-start gap-5 xl:grid-cols-3">
+    <div class="flex min-w-0 flex-col gap-3.5 xl:col-span-2">
     <div class="flex flex-wrap gap-2" role="tablist" aria-label="Filtrar lotes">
         @foreach ($this->getCachedTabs() as $key => $tab)
             <button
@@ -30,4 +32,8 @@
     </div>
 
     {{ $this->table }}
+    </div>
+
+    @include('filament.inventory.kardex-panel', ['kardex' => $this->getKardex()])
+    </div>
 </x-filament-panels::page>
