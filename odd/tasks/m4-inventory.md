@@ -212,6 +212,8 @@ Opciones:
 Recomendación técnica: A, es opcional y no inventa una regla; sin él, DEC-02, DEC-03 (a) y el KPI de vencimiento no hacen nada. No bloquea las tareas 2.x ni 3.1; sí condiciona el test de aceptación de vencidos (5.1) y la tarea 4.1.
 ```
 
+Resuelta: A, 2026-11-23. Se agrega el campo opcional «Vence» por línea a la pantalla de recepción (`ReceiptShow`), a `ConfirmReceiptRequest` y a `ReceiptController`, con test (tarea 4.6).
+
 **Decisiones técnicas resueltas sin bloquear (C19, puramente técnicas):**
 
 - **Saldo único.** Stock = Σ `inventory_movements.quantity` por lote (BR-14); no se guarda saldo denormalizado. Hoy hay dos cálculos duplicados (`OpenButcheryOrderAction::availableBalance` y `ListAvailableRawMaterialBatchesAction`); se unifican en un servicio `StockBalance` de `Inventory` y esas dos clases lo usan (con sus tests de M3 como PRESERVE). Para listas, `Batch::withSum('movements', 'quantity')` y un índice `inventory_movements(batch_id)` (PostgreSQL no lo crea solo para la FK).
@@ -392,6 +394,7 @@ Cada tarea cita sus BR y dependencias. Las pruebas se escriben primero (rojo) y 
 - [ ] **4.3** Acción «Registrar merma» según §4.5.2. — BR-15 · depende de 3.3, 4.1
 - [ ] **4.4** `InventoryCountResource` según §4.5.3. — BR-16 · depende de 3.5, 4.1
 - [ ] **4.5** Si DEC-01 = B: tema de Filament y vistas con los tokens (sin hex ni estilos en línea), Figtree y Baloo 2 locales (dependencia nueva: `[DEC-PENDIENTE]` de design.md §2.2, la aprueba el humano, C1). Si = C: pantalla Vue. — depende de 1.0, DEC-01
+- [ ] **4.6** Campo opcional «Vence» por línea en la recepción: `ReceiptShow`, `ConfirmReceiptRequest` y `ReceiptController` lo envían a `ReceivePurchaseAction` (DEC-12 A), con test. La fecha se guarda como medianoche UTC y se muestra sin convertir a `America/Caracas` (§4.0 item 3). — BR-14 · depende de 1.1, DEC-12
 - [ ] **5.1** Tests de aceptación por BR (ver §6): FEFO con tres lotes y costos distintos, merma de cada tipo, conteo con diferencia positiva y negativa, venta sin stock en las dos configuraciones (por defecto bloquea; lote vencido saltado y no vendible); regla de costo y valor (C9): lote de 200 kg con `total_cost` 190,01 vendido entero cuesta 190,01, lote de 950 kg con 1.000,00 consumido por partes suma 1.000,00 y queda en 0,00, y lote viejo de M1 donde `unit_cost × peso` ≠ `total_cost`. — BR-14 a BR-17 · depende de 3.2, 3.3, 3.5
 - [ ] **6.1** Comandos de AGENTS §2 y GGA en verde; evidencia. — depende de todo lo anterior
 - [ ] **6.2** Verificador independiente (kardex = riesgo alto, C18); `gentle-ai review assess` sobre el rango de commits y, si sale `high`, se propone la revisión y se espera. — depende de 6.1
