@@ -32,11 +32,11 @@ interface Purchase {
 
 const props = defineProps<{ purchase: Purchase }>();
 
-const weighed = reactive<Record<number, { received_weight_kg: string; received_pieces: string }>>(
+const weighed = reactive<Record<number, { received_weight_kg: string; received_pieces: string; expires_on: string }>>(
     Object.fromEntries(
         props.purchase.lines.map((line) => [
             line.id,
-            { received_weight_kg: '', received_pieces: line.invoiced_pieces !== null ? String(line.invoiced_pieces) : '' },
+            { received_weight_kg: '', received_pieces: line.invoiced_pieces !== null ? String(line.invoiced_pieces) : '', expires_on: '' },
         ]),
     ),
 );
@@ -62,6 +62,8 @@ function confirm(): void {
                 id: line.id,
                 received_weight_kg: normalizeDecimal(weighed[line.id].received_weight_kg),
                 received_pieces: weighed[line.id].received_pieces === '' ? null : Number(weighed[line.id].received_pieces),
+                // DEC-12: «Vence» es opcional; vacío viaja como null.
+                expires_on: weighed[line.id].expires_on === '' ? null : weighed[line.id].expires_on,
             })),
         },
         {
@@ -109,6 +111,9 @@ function confirm(): void {
                         step="1"
                         min="0"
                     />
+                </div>
+                <div class="px-4 pb-2">
+                    <AppInput v-model="weighed[line.id].expires_on" label="Vence (opcional)" type="date" />
                 </div>
             </section>
         </main>

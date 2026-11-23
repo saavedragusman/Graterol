@@ -69,7 +69,7 @@ describe('ReceiptShow [BR-06]', () => {
         expect(post).toHaveBeenCalledTimes(1);
         expect(post.mock.calls[0][0]).toBe('/purchasing/receipts/7/confirm');
         expect(post.mock.calls[0][1]).toEqual({
-            lines: [{ id: 11, received_weight_kg: '98.450', received_pieces: 2 }],
+            lines: [{ id: 11, received_weight_kg: '98.450', received_pieces: 2, expires_on: null }],
         });
     });
 });
@@ -83,7 +83,22 @@ describe('ReceiptShow: coma decimal', () => {
         await wrapper.get('button').trigger('click');
 
         expect(post.mock.calls[0][1]).toEqual({
-            lines: [{ id: 11, received_weight_kg: '98.450', received_pieces: 2 }],
+            lines: [{ id: 11, received_weight_kg: '98.450', received_pieces: 2, expires_on: null }],
+        });
+    });
+});
+
+describe('ReceiptShow: Vence [DEC-12]', () => {
+    it('envía la fecha de vencimiento escrita como Y-m-d', async () => {
+        post.mockClear();
+        const { wrapper } = mountScreen();
+
+        await wrapper.get('input[inputmode="decimal"]').setValue('98.450');
+        await wrapper.get('input[type="date"]').setValue('2026-12-15');
+        await wrapper.get('button').trigger('click');
+
+        expect(post.mock.calls[0][1]).toEqual({
+            lines: [{ id: 11, received_weight_kg: '98.450', received_pieces: 2, expires_on: '2026-12-15' }],
         });
     });
 });
