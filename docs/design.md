@@ -205,7 +205,7 @@ Los componentes solo muestran y orquestan. Precios, totales, impuestos y vuelto 
 | `m-inicio.html` | PWA móvil | M6 | BR-21, BR-28 | Un inicio dedicado del dueño es el «panel móvil del dueño» del backlog. En M6 estos datos salen como reportes responsive. Las comparaciones («+12 %») y la bandeja de alertas unificada: `[DEC-PENDIENTE]` |
 | `d-pos.html` | PWA tablet | M5 | BR-04 (lista mayor), BR-18, BR-19, BR-22, BR-23, BR-24, BR-26 | «Poner en espera» y «Vaciar ticket» |
 | `d-dashboard.html` | Filament | M6 | BR-06, BR-11, BR-21, BR-28 | Variaciones contra periodos anteriores; «Rendimiento por carnicero» como porcentaje global (BR-28 lo pide por orden, materia prima y carnicero) |
-| `d-inventario.html` | Filament | M4 | BR-14, BR-15, BR-16, C10 | Ninguno |
+| `d-inventario.html` | Filament | M4 | BR-14, BR-15, BR-16, C10 | La maqueta dibuja cosas sin BR que M4 resolvió por decisión (`odd/tasks/m4-inventory.md` §2.1, DEC-01, DEC-02, DEC-08, DEC-09, DEC-10): los KPI «Lotes activos», «Valorizado al costo», «Vencen en N días» y «Mermas del mes» con las definiciones de DEC-08; un solo umbral de «por vencer» (DEC-09); el código de lote `L-####` (DEC-10). **No se implementan** «Cámara 1», la agrupación «Ventas · 4 tickets», el menú de otros hitos ni la tarjeta de tasa BCV |
 | (sin pantalla) | PWA y Filament | M5b | BR-29 a BR-35 | Todas las pantallas de cuentas por cobrar: se construyen con los patrones de §4 |
 
 ## 6. Qué no hacer
