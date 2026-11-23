@@ -7,6 +7,7 @@ use App\Domain\Catalog\ProductType;
 use App\Domain\Inventory\Models\Batch;
 use App\Domain\Inventory\Models\InventoryMovement;
 use App\Domain\Inventory\MovementType;
+use App\Domain\Settings\Models\Permission;
 use App\Domain\Settings\Models\Role;
 use App\Models\User;
 use Database\Seeders\RolePermissionSeeder;
@@ -22,6 +23,19 @@ function invScreenUser(string $role): User
     $user = User::factory()->create();
     $user->roles()->attach(Role::where('name', $role)->first());
     Filament::setCurrentPanel('admin');
+    test()->actingAs($user->fresh());
+
+    return $user->fresh();
+}
+
+/** Usuario con solo `inventory.view`: rol propio sin `inventory.register-shrinkage` ni `inventory.count`. */
+function invViewOnlyUser(): User
+{
+    invScreenUser('administrador');
+    $role = Role::create(['name' => 'consulta']);
+    $role->permissions()->attach(Permission::where('name', 'inventory.view')->value('id'));
+    $user = User::factory()->create();
+    $user->roles()->attach($role);
     test()->actingAs($user->fresh());
 
     return $user->fresh();

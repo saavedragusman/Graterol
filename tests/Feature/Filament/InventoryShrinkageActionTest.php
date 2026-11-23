@@ -8,8 +8,6 @@ use App\Domain\Inventory\Models\InventoryMovement;
 use App\Domain\Inventory\MovementType;
 use App\Domain\Inventory\Queries\StockBalance;
 use App\Domain\Settings\Models\AuditLog;
-use App\Domain\Settings\Models\Permission;
-use App\Domain\Settings\Models\Role;
 use App\Filament\Pages\Inventory;
 use App\Models\User;
 use Filament\Notifications\Notification;
@@ -25,19 +23,6 @@ uses(RefreshDatabase::class);
 
 beforeEach(fn () => Carbon::setTestNow('2026-11-23 15:00:00'));
 afterEach(fn () => Carbon::setTestNow());
-
-/** Usuario con solo `inventory.view`: rol propio sin `inventory.register-shrinkage` ni `inventory.count`. */
-function invViewOnlyUser(): User
-{
-    invScreenUser('administrador');
-    $role = Role::create(['name' => 'consulta']);
-    $role->permissions()->attach(Permission::where('name', 'inventory.view')->value('id'));
-    $user = User::factory()->create();
-    $user->roles()->attach($role);
-    test()->actingAs($user->fresh());
-
-    return $user->fresh();
-}
 
 function shrinkageData(array $override = []): array
 {

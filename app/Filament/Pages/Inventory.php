@@ -13,6 +13,7 @@ use App\Domain\Inventory\Queries\BatchKardex;
 use App\Domain\Inventory\Queries\InventoryOverview;
 use App\Domain\Inventory\Queries\StockBalance;
 use App\Domain\Settings\CompanySettings;
+use App\Filament\Resources\InventoryCountResource;
 use App\Models\User;
 use App\Support\Formatting\EsVeNumberFormatter;
 use App\Support\ValueObjects\Money;
@@ -80,13 +81,20 @@ class Inventory extends Page implements HasTable
     }
 
     /**
-     * «Registrar merma» abre el modal (4.5.2).
+     * «Conteo físico» lleva a las sesiones (4.5.3) y «Registrar merma» abre el modal (4.5.2).
      *
      * @return array<Action>
      */
     protected function getHeaderActions(): array
     {
         return [
+            Action::make('physicalCount')
+                ->label('Conteo físico')
+                ->icon('heroicon-o-clipboard-document-check')
+                ->color('gray')
+                ->outlined()
+                ->visible(fn (): bool => InventoryCountResource::canViewAny())
+                ->url(fn (): string => InventoryCountResource::getUrl('index')),
             $this->registerShrinkageAction(),
         ];
     }
@@ -205,7 +213,7 @@ class Inventory extends Page implements HasTable
     {
         $kg = EsVeNumberFormatter::format((string) (new Number($balance))->round(3), 3);
 
-        return "{$batch->code} · ".($batch->product?->name ?? 'Sin producto')." · {$kg} kg";
+        return "{$batch->code} · ".data_get($batch, 'product.name', 'Sin producto')." · {$kg} kg";
     }
 
     private function shrinkageBalanceHint(mixed $batchId): ?string
