@@ -396,43 +396,40 @@ Cada tarea cita sus BR y dependencias. Las pruebas se escriben primero (rojo) y 
 - [x] **4.4** `InventoryCountResource` según §4.5.3. — BR-16 · depende de 3.5, 4.1
 - [x] **4.5** DEC-01 B: el tema de Filament (`resources/css/filament/admin/theme.css`, `viteTheme` en `AdminPanelProvider`), las fuentes Figtree y Baloo 2 locales y `docs/design.md` §2.5 ya existen desde M1 (commit `0baa01d` y siguientes), verificado en el código el 2026-11-23: no hay cambio de tema ni dependencia nueva. Lo único que cambió en `design.md` es la fila de `d-inventario.html` en §5, que decía «Ninguno» (autorizado por el humano). Las páginas con la apariencia de la maqueta van en 4.1 a 4.4.
 - [x] **4.6** Campo opcional «Vence» por línea en la recepción: `ReceiptShow`, `ConfirmReceiptRequest` y `ReceiptController` lo envían a `ReceivePurchaseAction` (DEC-12 A), con test. La fecha se guarda como medianoche UTC y se muestra sin convertir a `America/Caracas` (§4.0 item 3). — BR-14 · depende de 1.1, DEC-12
-- [ ] **5.1** Tests de aceptación por BR (ver §6): FEFO con tres lotes y costos distintos, merma de cada tipo, conteo con diferencia positiva y negativa, venta sin stock en las dos configuraciones (por defecto bloquea; lote vencido saltado y no vendible); regla de costo y valor (C9): lote de 200 kg con `total_cost` 190,01 vendido entero cuesta 190,01, lote de 950 kg con 1.000,00 consumido por partes suma 1.000,00 y queda en 0,00, y lote viejo de M1 donde `unit_cost × peso` ≠ `total_cost`. — BR-14 a BR-17 · depende de 3.2, 3.3, 3.5
+- [x] **5.1** Tests de aceptación por BR (ver §6): FEFO con tres lotes y costos distintos, merma de cada tipo, conteo con diferencia positiva y negativa, venta sin stock en las dos configuraciones (por defecto bloquea; lote vencido saltado y no vendible); regla de costo y valor (C9): lote de 200 kg con `total_cost` 190,01 vendido entero cuesta 190,01, lote de 950 kg con 1.000,00 consumido por partes suma 1.000,00 y queda en 0,00, y lote viejo de M1 donde `unit_cost × peso` ≠ `total_cost`. — BR-14 a BR-17 · depende de 3.2, 3.3, 3.5
 - [ ] **6.1** Comandos de AGENTS §2 y GGA en verde; evidencia. — depende de todo lo anterior
 - [ ] **6.2** Verificador independiente (kardex = riesgo alto, C18); `gentle-ai review assess` sobre el rango de commits y, si sale `high`, se propone la revisión y se espera. — depende de 6.1
 - [ ] **6.3** Cierre: confirmación del humano (AGENTS §4.3 puerta 2). — depende de 6.2
 
 ## 6. Evidencia
 
-*(Plantilla vacía; se llena al implementar.)*
+Estado a 2026-11-23, rama `feat/m4-inventory-code`. Verificado por el agente principal en cada tramo y por el verificador independiente (una vez, antes del arreglo B1).
 
 ### Tests por BR
-| BR | Test (ruta y nombre) | Resultado |
+| BR | Tests (`tests/Feature/...`) | Resultado |
 |---|---|---|
-| BR-14 | `tests/Feature/Inventory/…` (saldo = Σ movimientos; FEFO consume el que vence antes y toma su costo; sin fecha; empate; vencido) | |
-| BR-15 | `tests/Feature/Inventory/…` (cada tipo; motivo obligatorio; no supera el saldo; auditoría; responsable distinto de quien registra queda guardado en `responsible_user_id` y `user_id` conserva a quien registró; responsable inexistente o inactivo se rechaza) | |
-| BR-16 | `tests/Feature/Inventory/…` (diferencia positiva y negativa; sesión confirmada no se edita; sin diferencia = sin movimiento; el responsable de cada línea queda en el movimiento y `user_id` es quien confirma; sin responsable no se puede registrar el peso) | |
-| BR-17 | `tests/Feature/Inventory/…` (permitir con alerta de ajuste pendiente; bloquear sin escribir nada) | |
-| C9 | `tests/Feature/Inventory/…` (Σ costo de las salidas = `total_cost`; el lote vaciado vale 0,00; sin float) | |
-| C10 | `InventoryMovementsImmutableTest` (heredado) más corrección por movimiento inverso | |
-| C14 | `tests/Architecture/C14NoRoleHelpersTest.php` (heredado) | |
+| BR-14 | `Inventory/StockBalanceTest`, `Inventory/ConsumeStockFefoActionTest` (orden FEFO, sin fecha, empate, vencido ayer y hoy), `Filament/InventoryPageTest`, `Filament/InventoryKardexPanelTest` | Verde |
+| BR-15 | `Inventory/RegisterShrinkageActionTest`, `Filament/InventoryShrinkageActionTest` (cada tipo, motivo, responsable activo y distinto, saldo, auditoría, lote vencido) | Verde |
+| BR-16 | `Inventory/InventoryCountSessionActionsTest`, `Inventory/ConfirmInventoryCountActionTest`, `Filament/InventoryCountResourceTest` | Verde |
+| BR-17 | `Inventory/ConsumeStockFefoActionTest` (bloquear por defecto sin escribir nada, permitir con saldo negativo, sin lote usable) | Verde |
+| C9 | `Inventory/BatchValueTest`, `ConsumeStockFefoActionTest`, `RegisterShrinkageActionTest`, `ConfirmInventoryCountActionTest`: casos dorados 190,01 y 902,60, lote viejo de M1, 200 salidas de 1 kg, 500 de 0,001 kg, sobrante por conteo (1 kg y 10 kg) sin costo negativo | Verde |
+| C10 | `Inventory/InventoryMovementsImmutableTest` (heredado) | Verde |
+| C14 | `Inventory/InventoryPermissionsTest`, `Architecture/C14NoRoleHelpersTest` | Verde |
+| DEC-10 | `Inventory/BatchCodeGeneratorTest`, `RecodeBatchesToReadableCodeTest`, `BatchSourceUniqueTest` | Verde |
+| DEC-12 | `Http/ReceiptControllerTest`, `tests/js/purchasing/ReceiptShow.test.ts` | Verde |
 
 ### Comandos (AGENTS §2)
 | Comando | Resultado |
 |---|---|
-| `./vendor/bin/sail artisan test` | |
-| `./vendor/bin/sail composer types:check` | |
-| `./vendor/bin/sail pint --test` | |
-| `./vendor/bin/sail pnpm build` | |
-| `./vendor/bin/sail pnpm test` | |
-| GGA | |
+| `./vendor/bin/sail artisan test` | 571 pasan, 3236 aserciones |
+| `./vendor/bin/sail composer types:check` | 0 errores |
+| `./vendor/bin/sail pint --test` | pasa |
+| `./vendor/bin/sail pnpm build` | correcto |
+| `./vendor/bin/sail pnpm test` | 25 pasan |
+| GGA | pasó en cada commit |
 
-### Tramos (commits)
-| Tramo | Contenido | Commit |
-|---|---|---|
-| | | |
-
-### Verificador independiente / review
-*(Pendiente.)*
+### Verificador independiente
+Veredicto PARTIAL con un bloqueante (B1: tras un sobrante por conteo la última salida podía costar −0,01). Resuelto por decisión del humano con el costo efectivo por kilo (`StockExitWriter::costOf`, commit `e93abcb`); sus tests de regresión están en `e93abcb` y `91e65bc`. Todo lo demás: MET. Advertencias que quedan: (1) el índice único de origen de `batches` falla si una base real ya tiene dos lotes del mismo origen: consultarlo antes de migrar; (2) la migración que re-codifica lotes reescribe datos: ensayarla sobre una copia; (3) no hay test de concurrencia real con dos conexiones (decisión pendiente del humano); (4) `butchery_in` y las anulaciones de M2/M3 no escriben `total_cost`, así que un despiece que vacía un lote crudo puede dejar un valor de −0,01 (comportamiento de M3, fuera de este alcance); (5) la lógica de «vencido» está en PHP (`Inventory::expiryState`) y en SQL (`StockBalance::expiringWithin`) y podrían divergir; (6) `ConsumeStockFefoAction` acepta cualquier `MovementType`; (7) en modo «permitir», un conteo sobre un lote con saldo negativo lo repone como sobrante a 0,00.
 
 ### Siguiente paso
-*(Pendiente.)*
+Confirmación de cierre del humano (AGENTS §4.3 puerta 2). Después: empujar la rama y abrir los PRs por tramos (unas 6.400 líneas), y ensayar las dos migraciones sobre una copia de datos reales antes de desplegar.
