@@ -336,3 +336,75 @@ it('does not write audit logs for sales [C15]', function () {
 
     expect(DB::table('audit_logs')->count())->toBe(0);
 });
+
+// B1 (verificador M4): costo efectivo por kilo en las salidas parciales de un lote con sobrante [BR-14][C9][DEC-11 B].
+
+function fefoSurplus(Batch $batch, string $kg): void
+{
+    InventoryMovement::create([
+        'batch_id' => $batch->id,
+        'type' => MovementType::CountAdjustment->value,
+        'quantity' => $kg,
+        'unit_cost' => $batch->unit_cost,
+        'total_cost' => '0.00',
+        'user_id' => User::factory()->create()->id,
+        'occurred_at' => now(),
+    ]);
+}
+
+/**
+ * Vende cada cantidad por FEFO y devuelve los costos (positivos) de cada salida, en orden.
+ *
+ * @param  list<string>  $parts
+ * @return list<string>
+ */
+function fefoPartCosts(int $productId, array $parts): array
+{
+    $costs = [];
+    foreach ($parts as $kg) {
+        $costs[] = consumeFefo($productId, $kg)->totalCost->toInternalString();
+    }
+
+    return $costs;
+}
+
+function costsSum(array $costs): string
+{
+    return (string) array_reduce($costs, fn (Money $carry, string $c) => $carry->add(Money::fromString($c)), Money::zero())->toInternalString();
+}
+
+it('never costs an exit negative after a 1 kg count surplus and sums to the lot value [BR-14][C9][DEC-11 B]', function () {
+    $product = createRawMaterial();
+    $batch = fefoLot($product->id, '200.000', '190.01', '0.9501');
+    fefoSurplus($batch, '1.000');
+
+    $costs = fefoPartCosts($product->id, ['100.000', '100.000', '1.000']);
+
+    // 190.01×100÷201 = 94.53 · 95.48×100÷101 = 94.53 · el resto 0.95
+    expect($costs)->toBe(['94.53', '94.53', '0.95'])
+        ->and(costsSum($costs))->toBe('190.01')
+        ->and((new StockBalance)->forBatch($batch->id))->toBe('0.000')
+        ->and((new StockBalance)->valueForBatch($batch->id)->toInternalString())->toBe('0.00');
+});
+
+it('never costs an exit negative after a 10 kg count surplus and the lot never ends negative [BR-14][C9][DEC-11 B]', function () {
+    $product = createRawMaterial();
+    $batch = fefoLot($product->id, '200.000', '190.01', '0.9501');
+    fefoSurplus($batch, '10.000');
+
+    $costs = fefoPartCosts($product->id, ['100.000', '108.000', '1.000']);
+
+    expect($costs)->toBe(['90.48', '97.72', '0.91'])
+        ->and((new StockBalance)->forBatch($batch->id))->toBe('1.000')
+        ->and((new StockBalance)->valueForBatch($batch->id)->toInternalString())->toBe('0.90');
+
+    $costs[] = consumeFefo($product->id, '1.000')->totalCost->toInternalString();
+
+    expect($costs[3])->toBe('0.90')
+        ->and(costsSum($costs))->toBe('190.01')
+        ->and((new StockBalance)->valueForBatch($batch->id)->toInternalString())->toBe('0.00');
+
+    foreach ($costs as $cost) {
+        expect(Money::fromString($cost)->isNegative())->toBeFalse();
+    }
+});

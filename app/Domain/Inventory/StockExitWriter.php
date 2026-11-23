@@ -9,7 +9,6 @@ use App\Domain\Inventory\Models\InventoryMovement;
 use App\Domain\Inventory\Queries\StockBalance;
 use App\Support\ValueObjects\DecimalScale;
 use App\Support\ValueObjects\Money;
-use App\Support\ValueObjects\UnitAmount;
 use BcMath\Number;
 
 /**
@@ -22,15 +21,33 @@ class StockExitWriter
     public function __construct(private readonly StockBalance $stock = new StockBalance) {}
 
     /**
-     * Costo (positivo) de sacar `$kg` de un lote cuyo saldo actual es `$balance`: kg × costo unitario
-     * redondeado al centavo, salvo la salida que deja el lote en 0,000 kg, que toma exactamente el
-     * valor restante para que Σ de las salidas = total_cost del lote (C9).
+     * Costo (positivo) de sacar `$kg` de un lote cuyo saldo actual es `$balance` (BR-14, C9, DEC-11 B):
+     * - la salida que deja el lote en 0,000 kg toma exactamente el valor restante del lote;
+     * - toda otra salida cuesta valor restante × kg ÷ saldo (costo efectivo por kilo), redondeado una
+     *   sola vez al centavo half-up; así un sobrante por conteo (entra a 0,00) nunca deja un residuo
+     *   negativo y Σ de las salidas = valor del lote;
+     * - con saldo <= 0 o valor <= 0 el costo es 0,00 (nunca negativo ni división entre cero).
      */
     public function costOf(Batch $batch, Number $kg, Number $balance): Money
     {
-        return $kg->compare($balance) === 0
-            ? $this->stock->valueForBatchLocked($batch->id)
-            : UnitAmount::fromString((string) $batch->unit_cost)->times((string) $kg);
+        $zero = new Number('0');
+
+        if ($balance->compare($zero) <= 0) {
+            return Money::zero();
+        }
+
+        $value = $this->stock->valueForBatchLocked($batch->id);
+
+        if ($value->toNumber()->compare($zero) <= 0) {
+            return Money::zero();
+        }
+
+        if ($kg->compare($balance) === 0) {
+            return $value;
+        }
+
+        // División con 12 decimales y un único redondeo al centavo (C9).
+        return Money::rounded(($value->toNumber() * $kg)->div($balance, 12));
     }
 
     /**
