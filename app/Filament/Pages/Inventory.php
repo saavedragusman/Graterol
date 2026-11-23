@@ -6,20 +6,28 @@ namespace App\Filament\Pages;
 
 use App\Domain\Catalog\Models\Product;
 use App\Domain\Catalog\ProductType;
+use App\Domain\Inventory\Actions\RegisterShrinkageAction;
 use App\Domain\Inventory\Models\Batch;
+use App\Domain\Inventory\MovementType;
 use App\Domain\Inventory\Queries\BatchKardex;
 use App\Domain\Inventory\Queries\InventoryOverview;
 use App\Domain\Inventory\Queries\StockBalance;
 use App\Domain\Settings\CompanySettings;
+use App\Models\User;
 use App\Support\Formatting\EsVeNumberFormatter;
 use App\Support\ValueObjects\Money;
 use BackedEnum;
 use BcMath\Number;
 use Carbon\CarbonImmutable;
 use Filament\Actions\Action;
+use Filament\Forms\Components\Select;
+use Filament\Forms\Components\Textarea;
+use Filament\Forms\Components\TextInput;
+use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 use Filament\Resources\Concerns\HasTabs;
 use Filament\Schemas\Components\Tabs\Tab;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Concerns\InteractsWithTable;
 use Filament\Tables\Contracts\HasTable;
@@ -27,6 +35,8 @@ use Filament\Tables\Table;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Gate;
+use InvalidArgumentException;
+use RuntimeException;
 use UnitEnum;
 
 /**
@@ -34,7 +44,8 @@ use UnitEnum;
  * Solo lectura: cuatro KPI (DEC-08 A), tabla de lotes con filtros y alertas de
  * vencimiento (DEC-09 A) y de ajuste pendiente (BR-17). Todo se calcula en el
  * servidor (C5) con StockBalance, en una consulta agregada sobre el kardex.
- * Autorización por BatchPolicy (`inventory.view`, C14).
+ * Autorización por BatchPolicy (`inventory.view`; la acción «Registrar merma» exige
+ * `inventory.register-shrinkage`, C14). La regla de la merma vive en RegisterShrinkageAction (C3).
  */
 class Inventory extends Page implements HasTable
 {
@@ -66,6 +77,172 @@ class Inventory extends Page implements HasTable
     public function mount(): void
     {
         $this->loadDefaultActiveTab();
+    }
+
+    /**
+     * «Registrar merma» abre el modal (4.5.2).
+     *
+     * @return array<Action>
+     */
+    protected function getHeaderActions(): array
+    {
+        return [
+            $this->registerShrinkageAction(),
+        ];
+    }
+
+    /** BR-15/C15/DEC-05 1 B: merma tipificada con motivo y responsable; la regla vive en la Action. */
+    private function registerShrinkageAction(): Action
+    {
+        return Action::make('registerShrinkage')
+            ->label('Registrar merma')
+            ->icon('heroicon-o-minus-circle')
+            ->color('primary')
+            ->authorize(fn (): bool => Gate::allows('registerShrinkage', Batch::class))
+            ->modalHeading('Registrar merma')
+            ->modalSubmitActionLabel('Registrar merma')
+            ->modalWidth('lg')
+            ->fillForm(fn (): array => ['responsible_user_id' => auth()->id()])
+            ->schema([
+                Select::make('batch_id')
+                    ->label('Lote')
+                    ->required()
+                    ->searchable()
+                    ->live()
+                    ->getSearchResultsUsing(fn (string $search): array => $this->shrinkageBatchOptions($search))
+                    ->getOptionLabelUsing(fn (mixed $value): ?string => $this->shrinkageBatchLabel((int) $value))
+                    ->helperText(fn (Get $get): ?string => $this->shrinkageBalanceHint($get('batch_id'))),
+                Select::make('type')
+                    ->label('Tipo de merma')
+                    ->required()
+                    ->options(collect(RegisterShrinkageAction::TYPES)
+                        ->mapWithKeys(fn (MovementType $type): array => [$type->value => $type->label()])
+                        ->all()),
+                TextInput::make('kg')
+                    ->label('Peso (kg)')
+                    ->required()
+                    ->inputMode('decimal')
+                    ->suffix('kg')
+                    ->placeholder('0.000')
+                    ->rules([
+                        fn (Get $get): \Closure => function (string $attribute, mixed $value, \Closure $fail) use ($get): void {
+                            $message = $this->shrinkageWeightError((string) $value, $get('batch_id'));
+
+                            if ($message !== null) {
+                                $fail($message);
+                            }
+                        },
+                    ]),
+                Textarea::make('reason')
+                    ->label('Motivo')
+                    ->required()
+                    ->rule('regex:/\S/')
+                    ->validationMessages(['regex' => 'El motivo es obligatorio.'])
+                    ->maxLength(500)
+                    ->rows(3),
+                Select::make('responsible_user_id')
+                    ->label('Responsable')
+                    ->required()
+                    ->searchable()
+                    ->options(fn (): array => User::query()->where('is_active', true)->orderBy('name')->pluck('name', 'id')->all()),
+            ])
+            ->action(function (array $data, Action $action): void {
+                try {
+                    $movement = app(RegisterShrinkageAction::class)->execute(
+                        batchId: (int) $data['batch_id'],
+                        type: MovementType::from((string) $data['type']),
+                        kg: (string) $data['kg'],
+                        reason: (string) $data['reason'],
+                        responsibleUserId: (int) $data['responsible_user_id'],
+                        userId: (int) auth()->id(),
+                    );
+                } catch (InvalidArgumentException|RuntimeException $e) {
+                    // Se conserva el modal con lo digitado para corregirlo.
+                    Notification::make()->title('No se pudo registrar la merma')->body($e->getMessage())->danger()->send();
+                    $action->halt();
+
+                    return;
+                }
+
+                // El kardex del lote muestra de inmediato el movimiento nuevo (4.5.2).
+                $this->selectedBatchId = $movement->batch_id;
+
+                Notification::make()->title('Merma registrada')->success()->send();
+            });
+    }
+
+    /**
+     * Lotes con saldo > 0 por código o producto (los vencidos entran: así se les da de baja).
+     *
+     * @return array<int, string>
+     */
+    private function shrinkageBatchOptions(string $search): array
+    {
+        $term = '%'.str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], mb_strtolower(trim($search))).'%';
+
+        return app(StockBalance::class)->batchesWithTotals()
+            ->where('balances.balance', '>', 0)
+            ->select('batches.*', 'balances.balance')
+            ->with('product')
+            ->where(fn (Builder $query) => $query
+                ->whereRaw('lower(batches.code) like ?', [$term])
+                ->orWhereHas('product', fn (Builder $product) => $product->whereRaw('lower(name) like ?', [$term])))
+            ->orderBy('batches.code')
+            ->limit(50)
+            ->get()
+            ->mapWithKeys(fn (Batch $batch): array => [$batch->id => $this->shrinkageLabel($batch, (string) $batch->getAttribute('balance'))])
+            ->all();
+    }
+
+    private function shrinkageBatchLabel(int $batchId): ?string
+    {
+        $batch = Batch::query()->with('product')->find($batchId);
+
+        return $batch === null ? null : $this->shrinkageLabel($batch, app(StockBalance::class)->forBatch($batch->id));
+    }
+
+    private function shrinkageLabel(Batch $batch, string $balance): string
+    {
+        $kg = EsVeNumberFormatter::format((string) (new Number($balance))->round(3), 3);
+
+        return "{$batch->code} · ".($batch->product?->name ?? 'Sin producto')." · {$kg} kg";
+    }
+
+    private function shrinkageBalanceHint(mixed $batchId): ?string
+    {
+        if (blank($batchId)) {
+            return null;
+        }
+
+        $balance = app(StockBalance::class)->forBatch((int) $batchId);
+
+        return 'Saldo del lote: '.EsVeNumberFormatter::format($balance, 3).' kg';
+    }
+
+    /** Mensaje bajo el campo de peso: formato, mayor a cero y no mayor al saldo del lote. */
+    private function shrinkageWeightError(string $value, mixed $batchId): ?string
+    {
+        $value = trim($value);
+
+        if (preg_match('/^\d+(\.\d{1,3})?$/', $value) !== 1) {
+            return 'Escriba el peso con punto y hasta 3 decimales (por ejemplo 10.500).';
+        }
+
+        $kg = new Number($value);
+
+        if ($kg->compare(new Number('0')) <= 0) {
+            return 'El peso debe ser mayor a cero.';
+        }
+
+        if (blank($batchId)) {
+            return null;
+        }
+
+        $balance = new Number(app(StockBalance::class)->forBatch((int) $batchId));
+
+        return $kg->compare($balance) > 0
+            ? 'El peso supera el saldo del lote ('.EsVeNumberFormatter::format((string) $balance, 3).' kg).'
+            : null;
     }
 
     public function getSubheading(): string|Htmlable|null

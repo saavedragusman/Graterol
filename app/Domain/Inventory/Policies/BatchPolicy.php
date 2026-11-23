@@ -24,7 +24,8 @@ class BatchPolicy
         return $user->hasPermission(PermissionKey::InventoryView->value);
     }
 
-    public function registerShrinkage(User $user, Batch $batch): bool
+    /** Sin lote: se pregunta por la acción de la pantalla (`can('registerShrinkage', Batch::class)`). */
+    public function registerShrinkage(User $user, ?Batch $batch = null): bool
     {
         return $user->hasPermission(PermissionKey::InventoryRegisterShrinkage->value);
     }
