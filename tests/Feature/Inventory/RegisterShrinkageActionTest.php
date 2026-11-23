@@ -229,3 +229,37 @@ it('sums exactly the lot cost when written off in two parts [C9][BR-15]', functi
         ->and($last->after['value'])->toBe('0.00')
         ->and($last->after['balance_kg'])->toBe('0.000');
 });
+
+it('never costs a shrinkage negative after a count surplus and the parts sum to the lot value [BR-15][C9][DEC-11 B]', function (string $surplus, array $parts, array $expected) {
+    $batch = shrinkLot('200.000', '190.01', '0.9501');
+    InventoryMovement::create([
+        'batch_id' => $batch->id,
+        'type' => MovementType::CountAdjustment->value,
+        'quantity' => $surplus,
+        'unit_cost' => '0.9501',
+        'total_cost' => '0.00',
+        'user_id' => User::factory()->create()->id,
+        'occurred_at' => now(),
+    ]);
+    $responsible = User::factory()->create();
+
+    $costs = [];
+    foreach ($parts as $kg) {
+        $costs[] = ltrim((string) shrink($batch, MovementType::ShrinkageDehydration, $kg, 'merma', $responsible->id)->total_cost, '-');
+    }
+
+    expect($costs)->toBe($expected)
+        ->and((new StockBalance)->forBatch($batch->id))->toBe('0.000')
+        ->and((new StockBalance)->valueForBatch($batch->id)->toInternalString())->toBe('0.00');
+})->with([
+    '1 kg surplus' => ['1.000', ['100.000', '100.000', '1.000'], ['94.53', '94.53', '0.95']],
+    '10 kg surplus' => ['10.000', ['100.000', '108.000', '1.000', '1.000'], ['90.48', '97.72', '0.91', '0.90']],
+]);
+
+it('costs a shrinkage on a lot with zero value at 0.00 [C9]', function () {
+    $batch = shrinkLot('5.000', '0.00', '0.0000');
+
+    $movement = shrink($batch, MovementType::ShrinkageDehydration, '2.000', 'merma', User::factory()->create()->id);
+
+    expect((string) $movement->total_cost)->toBe('0.00');
+});

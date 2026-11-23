@@ -408,3 +408,68 @@ it('never costs an exit negative after a 10 kg count surplus and the lot never e
         expect(Money::fromString($cost)->isNegative())->toBeFalse();
     }
 });
+
+it('costs a lot sold whole at its exact total cost and keeps the lot without surplus unchanged [C9]', function () {
+    $product = createRawMaterial();
+    fefoLot($product->id, '200.000', '190.01', '0.9501');
+
+    expect(fefoPartCosts($product->id, ['200.000']))->toBe(['190.01']);
+});
+
+it('consumes a 950 kg lot of 902.60 in parts and sums exactly to the total [C9]', function () {
+    $product = createRawMaterial();
+    $batch = fefoLot($product->id, '950.000', '902.60', '0.9501');
+
+    $costs = fefoPartCosts($product->id, ['300.000', '350.000', '299.999', '0.001']);
+
+    expect(costsSum($costs))->toBe('902.60')
+        ->and((new StockBalance)->forBatch($batch->id))->toBe('0.000')
+        ->and((new StockBalance)->valueForBatch($batch->id)->toInternalString())->toBe('0.00');
+});
+
+it('sums exactly to the total of an old M1 lot whose unit cost x weight differs from its total cost [C9]', function () {
+    $product = createRawMaterial();
+    $batch = fefoLot($product->id, '950.000', '1000.00', '1.0526');
+
+    $costs = fefoPartCosts($product->id, ['100.000', '250.000', '333.333', '266.667']);
+
+    foreach ($costs as $cost) {
+        expect(Money::fromString($cost)->isNegative())->toBeFalse();
+    }
+    expect(costsSum($costs))->toBe('1000.00')
+        ->and((new StockBalance)->valueForBatch($batch->id)->toInternalString())->toBe('0.00');
+});
+
+it('sums exactly to the lot value with 200 exits of 1 kg [C9]', function () {
+    $product = createRawMaterial();
+    $batch = fefoLot($product->id, '200.000', '190.01', '0.9501');
+
+    $costs = fefoPartCosts($product->id, array_fill(0, 200, '1.000'));
+
+    foreach ($costs as $cost) {
+        expect(Money::fromString($cost)->isNegative())->toBeFalse();
+    }
+    expect(costsSum($costs))->toBe('190.01')
+        ->and((new StockBalance)->valueForBatch($batch->id)->toInternalString())->toBe('0.00');
+});
+
+it('sums exactly to a 0.07 lot value with 500 exits of 0.001 kg [C9]', function () {
+    $product = createRawMaterial();
+    $batch = fefoLot($product->id, '0.500', '0.07', '0.1400');
+
+    $costs = fefoPartCosts($product->id, array_fill(0, 500, '0.001'));
+
+    foreach ($costs as $cost) {
+        expect(Money::fromString($cost)->isNegative())->toBeFalse();
+    }
+    expect(costsSum($costs))->toBe('0.07')
+        ->and((new StockBalance)->valueForBatch($batch->id)->toInternalString())->toBe('0.00');
+});
+
+it('costs 0.00 without dividing by zero when the lot value is already zero [C9]', function () {
+    $product = createRawMaterial();
+    $batch = fefoLot($product->id, '10.000', '0.00', '0.0000');
+    fefoSurplus($batch, '2.000');
+
+    expect(fefoPartCosts($product->id, ['5.000', '7.000']))->toBe(['0.00', '0.00']);
+});

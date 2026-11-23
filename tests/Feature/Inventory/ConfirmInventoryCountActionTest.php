@@ -219,3 +219,61 @@ it('applies the stored difference even if the balance moved but stays non negati
     expect((string) $movement->quantity)->toBe('-2.000')
         ->and((new StockBalance)->forBatch($batch->id))->toBe('5.000');
 });
+
+it('costs a negative count adjustment at the effective cost per kilo after a surplus and sums to the lot value [BR-16][C9][DEC-11 B]', function () {
+    $batch = countLot('200.000', '190.01', '0.9501');
+    InventoryMovement::create([
+        'batch_id' => $batch->id,
+        'type' => MovementType::CountAdjustment->value,
+        'quantity' => '10.000',
+        'unit_cost' => '0.9501',
+        'total_cost' => '0.00',
+        'user_id' => User::factory()->create()->id,
+        'occurred_at' => now(),
+    ]);
+    $responsible = User::factory()->create();
+
+    // Cada sesión cuenta 100, 108 y 1 kg menos que el saldo; la última deja el lote en 0,000 kg.
+    $costs = [];
+    foreach ([['110.000', '100.000'], ['2.000', '108.000'], ['1.000', '1.000']] as [$counted, $out]) {
+        $count = openCount([$batch->id]);
+        weigh($count->lines()->sole(), $counted, $responsible->id);
+        confirmCount($count);
+        $costs[] = ltrim((string) InventoryMovement::where('type', MovementType::CountAdjustment->value)->where('quantity', '-'.$out)->sole()->total_cost, '-');
+    }
+
+    // 190.01×100÷210 = 90.48 · 99.53×108÷110 = 97.72 · 1.81×1÷2 = 0.91 (queda 0.90 en 1 kg)
+    expect($costs)->toBe(['90.48', '97.72', '0.91'])
+        ->and((new StockBalance)->forBatch($batch->id))->toBe('1.000')
+        ->and((new StockBalance)->valueForBatch($batch->id)->toInternalString())->toBe('0.90');
+
+    $count = openCount([$batch->id]);
+    weigh($count->lines()->sole(), '0.000', $responsible->id);
+    confirmCount($count);
+
+    expect((string) InventoryMovement::where('type', MovementType::CountAdjustment->value)->orderByDesc('id')->first()->total_cost)->toBe('-0.90')
+        ->and((new StockBalance)->valueForBatch($batch->id)->toInternalString())->toBe('0.00');
+});
+
+it('pins the behavior of a count on a lot with negative balance: the shortfall comes back as a 0.00 surplus [BR-16][BR-17][DEC-11 B]', function () {
+    // Saldo negativo: sobrante de una venta con inventory.allow_sale_without_stock = true.
+    $batch = countLot('10.000', '20.00', '2.0000');
+    sellFromLot($batch, '15.000');
+    expect((new StockBalance)->forBatch($batch->id))->toBe('-5.000');
+
+    $count = openCount([$batch->id]);
+    $line = $count->lines()->sole();
+    $weighed = weigh($line, '0.000', User::factory()->create()->id);
+    expect((string) $weighed->system_quantity_kg)->toBe('-5.000')
+        ->and((string) $weighed->difference_kg)->toBe('5.000');
+
+    confirmCount($count);
+
+    // La diferencia (0 − (−5) = +5) es un sobrante: entra a 0,00 y deja el saldo en 0,000 kg;
+    // el valor del lote no cambia (la venta de prueba se registró a 0,00, así que sigue en 20.00).
+    $movement = InventoryMovement::where('type', MovementType::CountAdjustment->value)->sole();
+    expect((string) $movement->quantity)->toBe('5.000')
+        ->and((string) $movement->total_cost)->toBe('0.00')
+        ->and((new StockBalance)->forBatch($batch->id))->toBe('0.000')
+        ->and((new StockBalance)->valueForBatch($batch->id)->toInternalString())->toBe('20.00');
+});
