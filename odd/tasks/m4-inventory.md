@@ -389,8 +389,8 @@ Cada tarea cita sus BR y dependencias. Las pruebas se escriben primero (rojo) y 
 - [x] **3.5** `ConfirmInventoryCountAction`: un ajuste por diferencia ≠ 0 (negativo con la regla de costo del lote, positivo a 0,00 por DEC-11 B) con el responsable de cada línea, auditoría, sesión confirmada inmutable. — BR-15, BR-16, C15 · depende de 3.3, 3.4
 - [x] **3.6** Ajustar el mensaje de `VoidButcheryOrderAction` (DEC-09 A) con un test que fije el texto. — C10 · depende de 3.3, 3.5, DEC-09
 - [x] **3.7** Si DEC-10 = B: código de lote legible en ambas Actions y migración de datos con prueba de integridad (cada movimiento y orden conserva su lote). — BR-14 · depende de 1.1, DEC-10
-- [ ] **4.1** Estructura de la pantalla de inventario: tabla de lotes, filtros, KPI (DEC-08), alertas de vencimiento (DEC-09) y ajuste pendiente (BR-17) siguiendo §4.5.1. — BR-14, BR-17, C10 · depende de 3.1, 3.2, DEC-01, DEC-08, DEC-09
-- [ ] **4.2** Panel de kardex del lote con etiqueta, ícono y tono por tipo, saldo y nota. — BR-14, C10 · depende de 4.1
+- [x] **4.1** Estructura de la pantalla de inventario: tabla de lotes, filtros, KPI (DEC-08), alertas de vencimiento (DEC-09) y ajuste pendiente (BR-17) siguiendo §4.5.1. — BR-14, BR-17, C10 · depende de 3.1, 3.2, DEC-01, DEC-08, DEC-09
+- [x] **4.2** Panel de kardex del lote con etiqueta, ícono y tono por tipo, saldo y nota. — BR-14, C10 · depende de 4.1
 - [ ] **4.3** Acción «Registrar merma» según §4.5.2. — BR-15 · depende de 3.3, 4.1
 - [ ] **4.4** `InventoryCountResource` según §4.5.3. — BR-16 · depende de 3.5, 4.1
 - [x] **4.5** DEC-01 B: el tema de Filament (`resources/css/filament/admin/theme.css`, `viteTheme` en `AdminPanelProvider`), las fuentes Figtree y Baloo 2 locales y `docs/design.md` §2.5 ya existen desde M1 (commit `0baa01d` y siguientes), verificado en el código el 2026-11-23: no hay cambio de tema ni dependencia nueva. Lo único que cambió en `design.md` es la fila de `d-inventario.html` en §5, que decía «Ninguno» (autorizado por el humano). Las páginas con la apariencia de la maqueta van en 4.1 a 4.4.
