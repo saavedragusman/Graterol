@@ -174,7 +174,7 @@ Opciones (2):
 Recomendación técnica: (1) A; (2) A.
 ```
 
-Resuelta: (1) A; (2) A, 2026-11-23 (el humano aceptó la recomendación técnica).
+Resuelta: (1) A; (2) A, 2026-11-23 (el humano aceptó la recomendación técnica). Aclaración del humano, 2026-11-23: «Por vencer» y el KPI «Vencen en N días» cuentan lotes con fecha entre hoy y hoy + N y no incluyen los ya vencidos, que se muestran con su propia insignia «Vencido». Una fecha de vencimiento pasada se acepta al recibir y el lote se muestra como vencido (FEFO lo salta, DEC-03 a B); no se rechaza.
 
 ```text
 [DEC-PENDIENTE] M4/BR-14 — DEC-10 Código visible del lote
