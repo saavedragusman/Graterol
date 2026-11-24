@@ -18,6 +18,10 @@ use Tests\TestCase;
 pest()->extend(TestCase::class)
     ->in('Feature');
 
+// Concurrencia (M4): procesos reales contra `testing`, sin RefreshDatabase; no está en phpunit.xml.
+pest()->extend(TestCase::class)
+    ->in('Concurrency');
+
 pest()->extend(PHPUnit\Framework\TestCase::class)
     ->in('Architecture');
 
