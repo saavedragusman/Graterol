@@ -368,6 +368,7 @@ Antes de crear o cambiar cualquier pantalla se relee `docs/design.md`. **Tokens:
 - **Compilación del tema:** las clases viven en la vista y no en el CSS, y el tema ya declara `@source '../../../../resources/views/filament/**/*'` y `@source '../../../../app/Filament/**/*'`, así que Tailwind las ve; se comprobó en `public/build/assets/theme-*.css` que `has-[:checked]:border-brand`, `group-has-[:checked]:bg-brand-soft`, `md:grid-cols-2`, `xl:grid-cols-3`, `min-h-14`, `accent-brand` y `placeholder:text-ink-muted` salen en el build. Se agregó a `theme.css` la regla `[x-cloak] { display: none !important; }`, que el panel no traía y que las partes condicionales del selector necesitan.
 - **Estados vacíos:** sin búsqueda coincidente, «Ningún lote coincide con la búsqueda.»; sin ningún lote con saldo, un aviso que dice que hay que recibir una compra o registrar un despiece antes de abrir otro conteo. La selección vacía se rechaza con el mensaje «Elija al menos un lote para contar.» bajo el campo (el campo sigue siendo `required`), y no se crea la sesión.
 - **No implementado:** lectura de balanza (backlog), conteo «a ciegas», segundo aprobador (DEC-07), exportación a Excel/PDF (sin BR).
+- **Corrección 2026-11-23 (atributo HTML roto):** la primera versión del selector puso comillas dobles dentro del atributo `x-data` (`querySelectorAll('input[type="checkbox"]')`), así que el atributo se cerraba antes de tiempo: el navegador imprimía el resto del JavaScript como texto visible y Alpine fallaba. Se reemplazó por el selector CSS `input[type=checkbox]`, válido sin comillas. La prueba de regresión `renders the batch picker as well-formed markup without leaking Alpine source [BR-16]` parsea el HTML con `DOMDocument` y exige: un solo elemento con `data-batch-picker`, un único `x-data` completo con la lógica de marcar/desmarcar y buscar, un descendiente con `data-batch-grid`, y que el texto visible no contenga `querySelectorAll` ni `dispatchEvent`. Evidencia en §6.
 
 #### 4.5.4 Pantallas de PWA (piso)
 
@@ -431,6 +432,16 @@ Pedido del humano: una tarjeta seleccionable en lugar del multi-select (ver §4.
 | `./vendor/bin/sail pint --test` | pasa |
 | `./vendor/bin/sail composer types:check` | 0 errores |
 | `./vendor/bin/sail pnpm build` | correcto; `theme-D09C-V8s.css` con `has-[:checked]`, `group-has-[:checked]`, `md:grid-cols-2`, `xl:grid-cols-3`, `min-h-14`, `accent-brand` y `[x-cloak]` |
+
+### Corrección del atributo `x-data` del selector (2026-11-23)
+El selector de lotes se renderizaba con comillas dobles dentro de `x-data`; el atributo se cerraba en `input[type=` y el resto del JavaScript aparecía como texto. Corregido con `input[type=checkbox]` sin comillas y una prueba de regresión que parsea el HTML.
+
+| Comando | Resultado |
+|---|---|
+| `./vendor/bin/sail pest --filter=InventoryCount` | 79 pasan, 484 aserciones (incluye la prueba de regresión) |
+| `./vendor/bin/sail pint --test` | pasa |
+| `./vendor/bin/sail composer types:check` | 0 errores |
+| `./vendor/bin/sail pnpm build` | correcto |
 
 ### Comandos (AGENTS §2)
 | Comando | Resultado |

@@ -177,6 +177,61 @@ it('shows bulk actions, a search box and the helper note above the batch grid [B
     ]);
 });
 
+it('renders the batch picker as well-formed markup without leaking Alpine source [BR-16]', function () {
+    invScreenUser('administrador');
+    invScreenLot('L-0001', 'Pollo entero', ProductType::RawMaterial, '100.000', '95.00', '0.9500');
+    invScreenLot('L-0002', 'Costilla', ProductType::Derived, '40.000', '160.00', '4.0000');
+
+    $html = $this->get(InventoryCountResource::getUrl('create'))->assertOk()->getContent();
+
+    // Se parsea el HTML como lo haría el navegador: un atributo roto deja de ser atributo.
+    $document = new DOMDocument;
+    $previousErrors = libxml_use_internal_errors(true);
+    $document->loadHTML('<?xml encoding="UTF-8">'.$html);
+    libxml_clear_errors();
+    libxml_use_internal_errors($previousErrors);
+
+    $xpath = new DOMXPath($document);
+
+    // 1. Exactamente un selector de lotes en la página.
+    $pickers = $xpath->query('//*[@data-batch-picker]');
+    expect($pickers->length)->toBe(1);
+
+    $picker = $pickers->item(0);
+
+    // 2. El estado de Alpine vive en un único `x-data` completo: acciones en bloque y búsqueda.
+    expect($picker->hasAttribute('x-data'))->toBeTrue();
+    $xData = $picker->getAttribute('x-data');
+    expect($xData)->toContain('setAll(checked)')
+        ->toContain('matches(index)')
+        ->toContain('dispatchEvent(new Event(');
+
+    // 3. Ningún resto de JavaScript quedó como nombre de atributo (síntoma del HTML roto).
+    $leakedAttributes = [];
+    foreach ($picker->attributes as $attribute) {
+        if ($attribute->name === 'x-data') {
+            continue;
+        }
+
+        if (preg_match('/[\[\](){}]|=>|querySelectorAll|dispatchEvent|checkbox/', $attribute->name) === 1) {
+            $leakedAttributes[] = $attribute->name;
+        }
+    }
+    expect($leakedAttributes)->toBe([]);
+
+    // 4. La rejilla de tarjetas cuelga del selector.
+    expect($xpath->query('.//*[@data-batch-grid]', $picker)->length)->toBe(1);
+
+    // 5. El texto visible no filtra JavaScript que debía quedar dentro del atributo.
+    //    Se excluyen script y style: sus contenidos no son texto visible para la persona.
+    $visibleText = '';
+    foreach ($xpath->query('//body//text()[not(ancestor::script) and not(ancestor::style)]') as $node) {
+        $visibleText .= $node->nodeValue;
+    }
+    expect($visibleText)->not->toContain('querySelectorAll')
+        ->not->toContain('dispatchEvent');
+});
+
 it('shows a Spanish empty state when no batch has balance [BR-16]', function () {
     invScreenUser('administrador');
 

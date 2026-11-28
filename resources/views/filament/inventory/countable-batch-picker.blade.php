@@ -31,7 +31,8 @@
                 return this.search.trim().length > 0;
             },
             setAll(checked) {
-                this.$root.querySelectorAll('input[type="checkbox"]').forEach((checkbox) => {
+                // Selector sin comillas dobles: el atributo x-data está delimitado por comillas dobles.
+                this.$root.querySelectorAll('input[type=checkbox]').forEach((checkbox) => {
                     if (checkbox.checked === checked) {
                         return;
                     }
