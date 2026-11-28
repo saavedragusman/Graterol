@@ -1,7 +1,9 @@
 {{--
     M4 4.5.3 / BR-16 — selector de lotes del conteo físico como tarjetas seleccionables.
-    Solo tokens de docs/design.md §2: la selección usa `brand` (no `success`, que significa
-    «cubierto»); superficie `surface`, borde `line`, código en píldora `brand-soft`/`brand`.
+    Solo tokens de docs/design.md §2.1: sin marcar `surface` + `line`; marcada `success-soft` + `success`
+    (decisión del humano, ver §4.5.3: en esta pantalla `success` también significa «seleccionado»).
+    El marco es de 2 px en los dos estados para que la tarjeta no salte al tocarla, la casilla queda
+    en `brand` (visto rojo oscuro sobre el verde, como la referencia) y la tipografía crece en móvil.
     Las clases entran al CSS compilado por el `@source` de resources/css/filament/admin/theme.css.
 --}}
 @php
@@ -46,19 +48,21 @@
         data-batch-picker
     >
         @if ($batches->isNotEmpty())
-            {{-- 1. Acciones en bloque, botones secundarios con borde de marca y 44 px (§2.5 regla 2). --}}
+            {{-- 1. Acciones en bloque: botones secundarios de borde `brand`, 48 px en móvil y 44 px desde `md:` (§2.3/§2.5). --}}
             <div class="flex flex-wrap gap-2">
                 <button
                     type="button"
                     x-on:click="setAll(true)"
-                    class="inline-flex min-h-11 items-center justify-center rounded-xl border border-brand bg-surface px-4 text-sm font-bold text-brand transition-colors hover:bg-brand-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+                    data-batch-bulk
+                    class="inline-flex min-h-12 items-center justify-center rounded-xl border border-brand bg-surface px-4 text-base font-bold text-brand transition-colors hover:bg-brand-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand md:min-h-11 md:text-sm"
                 >
                     Marcar todos
                 </button>
                 <button
                     type="button"
                     x-on:click="setAll(false)"
-                    class="inline-flex min-h-11 items-center justify-center rounded-xl border border-brand bg-surface px-4 text-sm font-bold text-brand transition-colors hover:bg-brand-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+                    data-batch-bulk
+                    class="inline-flex min-h-12 items-center justify-center rounded-xl border border-brand bg-surface px-4 text-base font-bold text-brand transition-colors hover:bg-brand-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand md:min-h-11 md:text-sm"
                 >
                     Desmarcar todos
                 </button>
@@ -77,7 +81,7 @@
                     autocomplete="off"
                     placeholder="Buscar por código de lote o producto"
                     data-batch-search
-                    class="min-h-11 w-full rounded-xl border border-line bg-surface py-2 ps-10 pe-12 text-base text-ink placeholder:text-ink-muted focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-brand"
+                    class="min-h-12 w-full rounded-xl border border-line bg-surface py-2 ps-10 pe-12 text-base text-ink placeholder:text-ink-muted focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-brand md:min-h-11"
                 />
                 <button
                     type="button"
@@ -85,7 +89,7 @@
                     x-show="hasSearch"
                     x-on:click="search = ''"
                     aria-label="Limpiar la búsqueda"
-                    class="absolute inset-y-0 end-0 flex w-11 items-center justify-center rounded-xl text-ink-muted hover:text-brand focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+                    class="absolute inset-y-0 end-0 flex w-12 items-center justify-center rounded-xl text-ink-muted hover:text-brand focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand md:w-11"
                 >
                     <x-filament::icon icon="heroicon-o-x-mark" class="h-5 w-5" />
                 </button>
@@ -105,7 +109,7 @@
                     <label
                         wire:key="{{ $getId() }}-batch-{{ $batch['id'] }}"
                         x-show="matches({{ $loop->index }})"
-                        class="group flex min-h-14 cursor-pointer items-center gap-3 rounded-2xl border border-line bg-surface px-3 py-2 transition-colors hover:border-brand focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-brand has-[:checked]:border-2 has-[:checked]:border-brand"
+                        class="group flex min-h-14 cursor-pointer items-center gap-3 rounded-2xl border-2 border-line bg-surface px-3 py-2 transition-colors hover:border-success focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-brand has-[:checked]:border-success has-[:checked]:bg-success-soft"
                     >
                         <input
                             type="checkbox"
@@ -116,12 +120,12 @@
                             class="h-5 w-5 shrink-0 cursor-pointer accent-brand"
                         />
                         <span class="flex min-w-0 flex-1 flex-col gap-1">
-                            <span class="truncate font-bold text-ink">{{ $batch['product'] }}</span>
-                            <span class="w-fit rounded-full bg-canvas px-2 py-0.5 font-mono text-xs tabular-nums text-ink-muted group-has-[:checked]:bg-brand-soft group-has-[:checked]:text-brand">
+                            <span data-batch-product class="truncate text-lg font-bold text-ink md:text-base">{{ $batch['product'] }}</span>
+                            <span data-batch-code class="w-fit whitespace-nowrap rounded-full bg-canvas px-2 py-0.5 font-mono text-sm tabular-nums text-ink-muted group-has-[:checked]:bg-surface group-has-[:checked]:text-success md:text-xs">
                                 {{ $batch['code'] }}
                             </span>
                         </span>
-                        <span class="ms-auto shrink-0 text-end font-semibold tabular-nums text-ink">{{ $batch['balance'] }} kg</span>
+                        <span data-batch-balance class="ms-auto shrink-0 whitespace-nowrap text-end text-lg font-semibold tabular-nums text-ink md:text-base">{{ $batch['balance'] }} kg</span>
                     </label>
                 @endforeach
             </div>

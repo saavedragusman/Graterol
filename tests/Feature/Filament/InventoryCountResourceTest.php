@@ -42,6 +42,29 @@ function invCountSession(User $by): array
     return [$count, $a, $b];
 }
 
+/** Documento del formulario de creación, parseado como lo haría el navegador. */
+function invScreenCreateDocument($test): DOMXPath
+{
+    $html = $test->get(InventoryCountResource::getUrl('create'))->assertOk()->getContent();
+    $document = new DOMDocument;
+    $previousErrors = libxml_use_internal_errors(true);
+    $document->loadHTML('<?xml encoding="UTF-8">'.$html);
+    libxml_clear_errors();
+    libxml_use_internal_errors($previousErrors);
+
+    return new DOMXPath($document);
+}
+
+/** Lista de clases de un nodo, para afirmar sobre los tokens de estilo. */
+function invScreenClasses(?DOMNode $node): array
+{
+    if (! $node instanceof DOMElement) {
+        return [];
+    }
+
+    return preg_split('/\s+/', trim($node->getAttribute('class'))) ?: [];
+}
+
 function invWeigh(InventoryCount $count, int $batchId, string $kg, int $responsibleId, int $userId): void
 {
     $line = $count->lines()->where('batch_id', $batchId)->firstOrFail();
@@ -230,6 +253,98 @@ it('renders the batch picker as well-formed markup without leaking Alpine source
     }
     expect($visibleText)->not->toContain('querySelectorAll')
         ->not->toContain('dispatchEvent');
+});
+
+it('paints a selected card green over a constant 2 px frame and keeps the brand checkbox [BR-16]', function () {
+    invScreenUser('administrador');
+    invScreenLot('L-0001', 'Pollo entero', ProductType::RawMaterial, '100.000', '95.00', '0.9500');
+
+    $xpath = invScreenCreateDocument($this);
+    $card = $xpath->query('//*[@data-batch-grid]//label')->item(0);
+
+    expect($card)->not->toBeNull();
+    $classes = invScreenClasses($card);
+
+    // Marco constante de 2 px en los dos estados: la tarjeta no salta 1 px al tocarla.
+    expect($classes)->toContain('border-2')
+        ->toContain('rounded-2xl')
+        // Sin marcar: superficie `surface` y borde `line` (§2.1).
+        ->toContain('border-line')
+        ->toContain('bg-surface')
+        // Marcada: fondo `success-soft` y borde `success` (§2.1; decisión del humano, §4.5.3).
+        ->toContain('has-[:checked]:border-success')
+        ->toContain('has-[:checked]:bg-success-soft')
+        // Hover de la tarjeta sin marcar: borde `success`.
+        ->toContain('hover:border-success');
+
+    // El visto sigue en `brand`: rojo oscuro sobre el verde, como la referencia.
+    $checkbox = $xpath->query('.//*[@data-batch-checkbox]', $card)->item(0);
+    expect($checkbox)->not->toBeNull();
+    expect(invScreenClasses($checkbox))->toContain('accent-brand');
+
+    // La selección ya no se pinta con el borde de marca (§4.5.3).
+    expect($classes)->not->toContain('has-[:checked]:border-brand')
+        ->not->toContain('has-[:checked]:border-2');
+
+    // Píldora del código: `canvas` + `ink-muted` sin marcar; `surface` + `success` marcada.
+    $code = $xpath->query('.//*[@data-batch-code]', $card)->item(0);
+    expect($code)->not->toBeNull();
+    expect(invScreenClasses($code))->toContain('bg-canvas')
+        ->toContain('text-ink-muted')
+        ->toContain('group-has-[:checked]:bg-surface')
+        ->toContain('group-has-[:checked]:text-success')
+        ->not->toContain('group-has-[:checked]:bg-brand-soft')
+        ->not->toContain('group-has-[:checked]:text-brand');
+});
+
+it('scales the card type, the bulk buttons and the search field for phone and tablet [BR-16]', function () {
+    invScreenUser('administrador');
+    invScreenLot('L-0001', 'Pollo entero', ProductType::RawMaterial, '100.000', '95.00', '0.9500');
+
+    $xpath = invScreenCreateDocument($this);
+    $card = $xpath->query('//*[@data-batch-grid]//label')->item(0);
+    $code = $xpath->query('.//*[@data-batch-code]', $card)->item(0);
+    $product = $xpath->query('.//*[@data-batch-product]', $card)->item(0);
+    $balance = $xpath->query('.//*[@data-batch-balance]', $card)->item(0);
+
+    expect($product)->not->toBeNull()
+        ->and($balance)->not->toBeNull();
+
+    // Nombre del producto y saldo: `text-lg` en móvil/tableta y `text-base` desde `md:`.
+    foreach ([$product, $balance] as $element) {
+        $classes = invScreenClasses($element);
+        expect($classes)->toContain('text-lg')
+            ->toContain('md:text-base');
+    }
+
+    // El nombre se trunca; el saldo y el código nunca (una línea por tarjeta).
+    expect(invScreenClasses($product))->toContain('truncate');
+    expect(invScreenClasses($balance))->toContain('tabular-nums')
+        ->toContain('whitespace-nowrap')
+        ->not->toContain('truncate');
+    // Código: un paso más grande en móvil que el `text-xs` anterior.
+    expect(invScreenClasses($code))->toContain('text-sm')
+        ->toContain('md:text-xs')
+        ->toContain('whitespace-nowrap')
+        ->toContain('tabular-nums');
+
+    // Acciones en bloque: 48 px en móvil (mínimo 44) y 14 px de texto, 44 px desde `md:`.
+    $bulk = $xpath->query('//*[@data-batch-bulk]');
+    expect($bulk->length)->toBe(2);
+    foreach ($bulk as $button) {
+        $classes = invScreenClasses($button);
+        expect($classes)->toContain('min-h-12')
+            ->toContain('md:min-h-11')
+            ->toContain('text-base')
+            ->toContain('md:text-sm');
+    }
+
+    // Búsqueda: 48 px en móvil y 44 px desde `md:`, con 16 px de texto (evita el zoom de iOS).
+    $search = $xpath->query('//*[@data-batch-search]')->item(0);
+    expect($search)->not->toBeNull();
+    expect(invScreenClasses($search))->toContain('min-h-12')
+        ->toContain('md:min-h-11')
+        ->toContain('text-base');
 });
 
 it('shows a Spanish empty state when no batch has balance [BR-16]', function () {
