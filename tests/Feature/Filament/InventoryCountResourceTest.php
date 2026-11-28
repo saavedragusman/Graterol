@@ -126,6 +126,66 @@ it('opens a session with all lots that have balance by default and optional note
         ->and(InventoryMovement::where('type', MovementType::CountAdjustment->value)->count())->toBe(0);
 });
 
+it('renders one selectable card per batch with balance, with its code, product and balance [BR-16]', function () {
+    invScreenUser('administrador');
+    $a = invScreenLot('L-0001', 'Pollo entero', ProductType::RawMaterial, '1200.500', '1140.48', '0.9501');
+    $b = invScreenLot('L-0002', 'Costilla', ProductType::Derived, '40.000', '160.00', '4.0000');
+    $empty = invScreenLot('L-0006', 'Jamón', ProductType::Resale, '4.000', '8.00', '2.0000');
+    invScreenMove($empty, MovementType::SaleOut, '-4.000', '-8.00', '2.0000', '2026-11-10 15:00:00');
+
+    $component = Livewire::test(CreateInventoryCount::class)
+        ->assertOk()
+        ->assertSee('Pollo entero')
+        ->assertSee('L-0001')
+        // Br-01: kg con 3 decimales y formato es-VE.
+        ->assertSee('1.200,500 kg')
+        ->assertSee('Costilla')
+        ->assertSee('L-0002')
+        ->assertSee('40,000 kg')
+        // Un lote sin saldo no se ofrece.
+        ->assertDontSee('L-0006')
+        ->assertDontSee('Jamón')
+        // Gancho de la tarjeta: la casilla escribe el estado `batch_ids` que lee la Action.
+        ->assertSeeHtml('wire:model="data.batch_ids"')
+        ->assertSeeHtml('value="'.$a->id.'"')
+        ->assertSeeHtml('value="'.$b->id.'"');
+
+    expect(substr_count($component->html(), 'data-batch-checkbox'))->toBe(2);
+});
+
+it('shows bulk actions, a search box and the helper note above the batch grid [BR-16]', function () {
+    invScreenUser('administrador');
+    invScreenLot('L-0001', 'Pollo entero', ProductType::RawMaterial, '100.000', '95.00', '0.9500');
+
+    $component = Livewire::test(CreateInventoryCount::class)
+        ->assertOk()
+        ->assertSee('Marcar todos')
+        ->assertSee('Desmarcar todos')
+        ->assertSee('Buscar lote por código o producto')
+        ->assertSee('Por defecto, todos los lotes con saldo. Quite los que no vaya a pesar.')
+        ->assertSee('Ningún lote coincide con la búsqueda.')
+        ->assertSeeHtml('data-batch-search')
+        ->assertSeeHtml('placeholder="Buscar por código de lote o producto"')
+        ->assertSeeHtml('data-batch-grid');
+
+    invScreenExpectInOrder($component, [
+        'Marcar todos',
+        'Desmarcar todos',
+        'Buscar lote por código o producto',
+        'Por defecto, todos los lotes con saldo.',
+        'Pollo entero',
+    ]);
+});
+
+it('shows a Spanish empty state when no batch has balance [BR-16]', function () {
+    invScreenUser('administrador');
+
+    Livewire::test(CreateInventoryCount::class)
+        ->assertOk()
+        ->assertSee('No hay lotes con saldo para contar')
+        ->assertDontSee('Marcar todos');
+});
+
 it('opens a session with only the chosen lots and refuses an empty choice [BR-16]', function () {
     invScreenUser('administrador');
     $a = invScreenLot('L-0001', 'Pollo entero', ProductType::RawMaterial, '100.000', '95.00', '0.9500');
@@ -134,8 +194,10 @@ it('opens a session with only the chosen lots and refuses an empty choice [BR-16
     Livewire::test(CreateInventoryCount::class)
         ->fillForm(['batch_ids' => []])
         ->call('create')
-        ->assertHasFormErrors(['batch_ids']);
-    expect(InventoryCount::count())->toBe(0);
+        ->assertHasFormErrors(['batch_ids'])
+        ->assertSee('Elija al menos un lote para contar.');
+    expect(InventoryCount::count())->toBe(0)
+        ->and(InventoryMovement::where('type', MovementType::CountAdjustment->value)->count())->toBe(0);
 
     Livewire::test(CreateInventoryCount::class)
         ->fillForm(['batch_ids' => [$a->id]])

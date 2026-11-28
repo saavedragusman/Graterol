@@ -6,15 +6,13 @@ namespace App\Filament\Resources;
 
 use App\Domain\Inventory\Models\InventoryCount;
 use App\Domain\Inventory\Queries\StockBalance;
+use App\Filament\Resources\InventoryCountResource\Fields\CountableBatchPicker;
 use App\Filament\Resources\InventoryCountResource\Pages\CreateInventoryCount;
 use App\Filament\Resources\InventoryCountResource\Pages\ListInventoryCounts;
 use App\Filament\Resources\InventoryCountResource\Pages\ViewInventoryCount;
 use App\Models\User;
-use App\Support\Formatting\EsVeNumberFormatter;
 use BackedEnum;
-use BcMath\Number;
 use Filament\Actions\ViewAction;
-use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Infolists\Components\ViewEntry;
@@ -76,31 +74,30 @@ class InventoryCountResource extends Resource
     }
 
     /**
-     * Lotes con saldo > 0 con su saldo en la etiqueta, en orden de id (el de `activeBatches`).
+     * Ids de los lotes con saldo > 0, en orden de id (el de `activeBatches`): estado por
+     * defecto del selector (BR-16: se cuentan todos los lotes con saldo).
      *
-     * @return array<int, string>
+     * @return list<int>
      */
-    public static function countableBatchOptions(): array
+    public static function countableBatchIds(): array
     {
         return app(StockBalance::class)->activeBatches()
-            ->mapWithKeys(fn ($batch): array => [
-                $batch->id => "{$batch->code} · ".data_get($batch, 'product.name', 'Sin producto').' · '
-                    .EsVeNumberFormatter::format((string) (new Number((string) $batch->getAttribute('balance')))->round(3), 3).' kg',
-            ])
+            ->pluck('id')
+            ->map(fn ($id): int => (int) $id)
+            ->values()
             ->all();
     }
 
     public static function form(Schema $schema): Schema
     {
         return $schema->components([
-            Select::make('batch_ids')
+            // M4 4.5.3: tarjetas seleccionables en rejilla en lugar del Select múltiple, que en
+            // tablet no se puede usar (chips con una X de 12 px, docs/design.md §2.3 y §2.5).
+            CountableBatchPicker::make('batch_ids')
                 ->label('Lotes a contar')
-                ->helperText('Por defecto, todos los lotes con saldo. Quite los que no vaya a pesar.')
-                ->multiple()
-                ->searchable()
                 ->required()
-                ->options(fn (): array => self::countableBatchOptions())
-                ->default(fn (): array => array_keys(self::countableBatchOptions())),
+                ->validationMessages(['required' => 'Elija al menos un lote para contar.'])
+                ->default(fn (): array => self::countableBatchIds()),
             Textarea::make('notes')
                 ->label('Notas')
                 ->maxLength(255)

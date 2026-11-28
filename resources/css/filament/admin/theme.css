@@ -16,6 +16,11 @@
     --font-sans: 'Figtree', ui-sans-serif, system-ui, sans-serif;
 }
 
+/* Alpine: oculta lo que aún no debe verse hasta que el componente arranca (selector de lotes del conteo). */
+[x-cloak] {
+    display: none !important;
+}
+
 /* Fuentes del diseño en todo el panel. */
 .fi-body {
     font-family: var(--font-sans);

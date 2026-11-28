@@ -363,6 +363,10 @@ Antes de crear o cambiar cualquier pantalla se relee `docs/design.md`. **Tokens:
 - **Referencia:** botón «Conteo físico» de `d-inventario.html`; **no hay maqueta de la sesión**. Patrones de design.md §3/§4 con componentes de Filament. Visible con `inventory.count`.
 - **`InventoryCountResource`:** lista de sesiones con píldoras de estado como `StatusBadge` (`draft` en `info`, `confirmed` en `success`, `cancelled` en `neutral`; `accent` no se usa como estado); formulario con las líneas por lote: Lote · Producto · Saldo del sistema · Peso contado (campo de 52 px con borde `brand` al enfocar, como el campo «Piel» de `m-despiece.html`) · Diferencia (kg) con tono `success` si es 0 y `warning` si no. Acciones: «Confirmar conteo» (con modal que resume los ajustes a generar y el total en kg), «Descartar».
 - **Barra de avance** («N de M lotes pesados») con `ProgressBar`-equivalente de Filament; en B, con los tokens (`brand` sobre `canvas`, extremos redondeados).
+- **Selector de lotes a contar (cambio del 2026-11-23, pedido del humano).** El diseño original usaba `Select::make('batch_ids')->multiple()->searchable()`, y en tablet y móvil eso es una pila de fichas con una X de 12 px y un desplegable oculto: no se puede tocar (§2.5 regla 2 pide 40 px o más y §2.3, 48 px en móvil). Se reemplaza por un campo propio, `CountableBatchPicker` (`app/Filament/Resources/InventoryCountResource/Fields/`), con una **tarjeta seleccionable por lote con saldo**: producto en negrita `ink`, código `L-####` en píldora monoespaciada tabular y saldo a la derecha con 3 decimales (`EsVeNumberFormatter`). Rejilla de 1 columna en móvil, 2 en tablet (≥ 768 px, `md:`) y 3 en escritorio (≥ 1280 px, `xl:`); la tarjeta entera es el objetivo del toque (alto mínimo 56 px) y la casilla nunca hay que acertarla. Arriba de la rejilla: «Marcar todos»/«Desmarcar todos» (botones secundarios de borde `brand`, 44 px), la búsqueda por código o producto (sin distinguir mayúsculas ni acentos) con botón de limpiar, y la nota que antes era el `helperText` del campo, con el mismo texto. El estado sigue siendo `batch_ids`, así que `OpenInventoryCountAction` y sus pruebas no cambian (no se toca `app/Domain/**`).
+- **Decisión de token:** el estado seleccionado usa `brand` (borde de 2 px y casilla rellena, píldora del código en `brand-soft`/`brand`), **no `success`**: en design.md §2.1 `success` significa «cubierto, exento o desviación dentro del umbral» y una tarjeta marcada no es un estado del kardex. Sin degradados, sin sombra y sin hex: todo sale de §2.1 (`surface`, `line`, `ink`, `ink-muted`, `canvas`, `brand`, `brand-soft`).
+- **Compilación del tema:** las clases viven en la vista y no en el CSS, y el tema ya declara `@source '../../../../resources/views/filament/**/*'` y `@source '../../../../app/Filament/**/*'`, así que Tailwind las ve; se comprobó en `public/build/assets/theme-*.css` que `has-[:checked]:border-brand`, `group-has-[:checked]:bg-brand-soft`, `md:grid-cols-2`, `xl:grid-cols-3`, `min-h-14`, `accent-brand` y `placeholder:text-ink-muted` salen en el build. Se agregó a `theme.css` la regla `[x-cloak] { display: none !important; }`, que el panel no traía y que las partes condicionales del selector necesitan.
+- **Estados vacíos:** sin búsqueda coincidente, «Ningún lote coincide con la búsqueda.»; sin ningún lote con saldo, un aviso que dice que hay que recibir una compra o registrar un despiece antes de abrir otro conteo. La selección vacía se rechaza con el mensaje «Elija al menos un lote para contar.» bajo el campo (el campo sigue siendo `required`), y no se crea la sesión.
 - **No implementado:** lectura de balanza (backlog), conteo «a ciegas», segundo aprobador (DEC-07), exportación a Excel/PDF (sin BR).
 
 #### 4.5.4 Pantallas de PWA (piso)
@@ -418,6 +422,16 @@ Estado a 2026-11-23, rama `feat/m4-inventory-code`. Verificado por el agente pri
 | DEC-10 | `Inventory/BatchCodeGeneratorTest`, `RecodeBatchesToReadableCodeTest`, `BatchSourceUniqueTest` | Verde |
 | DEC-12 | `Http/ReceiptControllerTest`, `tests/js/purchasing/ReceiptShow.test.ts` | Verde |
 
+### Cambio de interfaz del selector de lotes (2026-11-23)
+Pedido del humano: una tarjeta seleccionable en lugar del multi-select (ver §4.5.3 y el Log). Solo interfaz: no cambia el estado `batch_ids`, ni las Actions, ni el esquema.
+
+| Comando | Resultado |
+|---|---|
+| `./vendor/bin/sail pest --filter=InventoryCount` | Antes del cambio: 4 fallas (las tarjetas no existían, el mensaje de validación salía como `validation.required`). Después: 78 pasan, 474 aserciones |
+| `./vendor/bin/sail pint --test` | pasa |
+| `./vendor/bin/sail composer types:check` | 0 errores |
+| `./vendor/bin/sail pnpm build` | correcto; `theme-D09C-V8s.css` con `has-[:checked]`, `group-has-[:checked]`, `md:grid-cols-2`, `xl:grid-cols-3`, `min-h-14`, `accent-brand` y `[x-cloak]` |
+
 ### Comandos (AGENTS §2)
 | Comando | Resultado |
 |---|---|
@@ -433,3 +447,7 @@ Veredicto PARTIAL con un bloqueante (B1: tras un sobrante por conteo la última 
 
 ### Siguiente paso
 Confirmación de cierre del humano (AGENTS §4.3 puerta 2). Después: empujar la rama y abrir los PRs por tramos (unas 6.400 líneas), y ensayar las dos migraciones sobre una copia de datos reales antes de desplegar.
+
+## Log
+
+- 2026-11-23 — **Pedido del humano (literal):** «la seleccion de lotes a contar, debemos buscar una manera de mejorar el selector, la experiencia de usuario sobre todo en mobile y tablet [...] deberia ser una tarjeta seleccionable». Se cambió el multi-select del conteo físico por tarjetas seleccionables en rejilla (§4.5.3): campo propio `CountableBatchPicker`, estado `batch_ids` intacto, selección en `brand` (no `success`), acciones en bloque y búsqueda arriba de la rejilla, prueba de que las clases salen en el build del tema y evidencia en §6.
