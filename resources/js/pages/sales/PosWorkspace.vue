@@ -1335,7 +1335,7 @@ onUnmounted(() => {
                                 type="search"
                                 aria-label="Buscar producto o código PLU"
                                 placeholder="Buscar corte, producto o PLU…"
-                                class="h-12 w-full rounded-[14px] border border-line bg-surface pl-11 pr-4 text-base text-ink placeholder:text-ink-muted focus:border-2 focus:border-brand focus:outline-none"
+                                class="h-[52px] w-full rounded-[14px] border-2 border-line bg-surface pl-11 pr-4 text-base text-ink placeholder:text-ink-muted focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/25"
                             />
                             <span class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-muted">
                                 <AppIcon name="search" class="h-5 w-5" />
