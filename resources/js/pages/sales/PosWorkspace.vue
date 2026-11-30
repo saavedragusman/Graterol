@@ -1404,6 +1404,7 @@ onUnmounted(() => {
                             :is-exempt="product.is_tax_exempt"
                             :tax-rate="product.tax_rate"
                             :plu-code="product.plu_code"
+                            :image-url="product.image_url"
                             :in-cart-quantity="cartQuantityForProduct(product.id)"
                             :selected="cartQuantityForProduct(product.id) > 0"
                             @select="openProductSheet(product)"
@@ -2055,6 +2056,17 @@ onUnmounted(() => {
             "
         >
             <div class="space-y-4">
+                <div
+                    v-if="activeProduct?.image_url"
+                    class="overflow-hidden rounded-[16px] bg-canvas"
+                >
+                    <img
+                        :src="activeProduct.image_url"
+                        :alt="activeProduct.name"
+                        class="h-32 w-full object-cover"
+                    />
+                </div>
+
                 <SegmentedControl
                     v-if="!activeProduct || activeProduct.unit === 'kg'"
                     v-model="weighMode"

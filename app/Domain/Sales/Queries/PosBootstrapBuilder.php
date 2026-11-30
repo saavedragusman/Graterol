@@ -53,6 +53,7 @@ class PosBootstrapBuilder
                 'id' => $product->id,
                 'name' => $product->name,
                 'plu_code' => $product->plu_code,
+                'image_url' => $product->imageUrl(),
                 'unit' => $product->unit->value,
                 'category' => $product->product_category->value,
                 'tax_rate' => (string) $product->tax_rate,

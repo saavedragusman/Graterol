@@ -177,3 +177,28 @@ it('renders TaxBadge labels for exempt and taxable products in the list [BR-05]'
         ->assertSee('(E) Exento')
         ->assertSee('IVA 16 %');
 });
+
+it('stores and validates product reference image paths through catalog actions', function () {
+    $product = (new CreateProductAction)->execute(
+        'Filete de pollo',
+        ProductType::Derived,
+        Unit::Kilogram,
+        ProductCategory::NaturalMeat,
+        null,
+        '00105',
+        'products/filete-pollo.jpg',
+    );
+
+    expect($product->image_path)->toBe('products/filete-pollo.jpg')
+        ->and($product->imageUrl())->toContain('/storage/products/filete-pollo.jpg');
+
+    expect(fn () => (new CreateProductAction)->execute(
+        'Ruta inválida',
+        ProductType::Derived,
+        Unit::Kilogram,
+        ProductCategory::NaturalMeat,
+        null,
+        null,
+        '../etc/passwd',
+    ))->toThrow(InvalidArgumentException::class);
+});

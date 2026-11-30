@@ -253,6 +253,23 @@ describe('ProductTile [BR-04 / BR-05 / BR-18]', () => {
         expect(wrapper.get('[data-cart-badge]').text()).toBe('0,300 kg');
     });
 
+    it('renderiza imagen de referencia cuando recibe imageUrl', () => {
+        const wrapper = mount(ProductTile, {
+            props: {
+                name: 'Filete de pollo',
+                priceUsd: '5.20',
+                imageUrl: '/storage/products/filete-pollo.jpg',
+                inCartQuantity: 1.5,
+            },
+        });
+
+        const img = wrapper.find('img');
+        expect(img.exists()).toBe(true);
+        expect(img.attributes('src')).toBe('/storage/products/filete-pollo.jpg');
+        expect(img.attributes('alt')).toBe('Filete de pollo');
+        expect(wrapper.get('[data-cart-badge]').text()).toBe('1,500 kg');
+    });
+
     it('formatea unidades enteras para productos por pieza y marca sin stock', () => {
         const wrapper = mount(ProductTile, {
             props: {

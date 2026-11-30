@@ -22,12 +22,20 @@ class UpdateProductAction
         ?string $currency = null,
         ?string $pluCode = null,
         bool $updatePluCode = false,
+        ?string $imagePath = null,
+        bool $updateImagePath = false,
     ): Product {
-        return DB::transaction(function () use ($product, $name, $active, $detailPrice, $wholesalePrice, $currency, $pluCode, $updatePluCode): Product {
+        $normalizedImagePath = $updateImagePath ? CreateProductAction::normalizeImagePath($imagePath) : null;
+
+        return DB::transaction(function () use ($product, $name, $active, $detailPrice, $wholesalePrice, $currency, $pluCode, $updatePluCode, $normalizedImagePath, $updateImagePath): Product {
             $attributes = ['name' => $name, 'active' => $active];
 
             if ($updatePluCode) {
                 $attributes['plu_code'] = $pluCode !== null && trim($pluCode) !== '' ? trim($pluCode) : null;
+            }
+
+            if ($updateImagePath) {
+                $attributes['image_path'] = $normalizedImagePath;
             }
 
             $product->update($attributes);

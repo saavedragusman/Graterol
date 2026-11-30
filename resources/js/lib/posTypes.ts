@@ -34,6 +34,7 @@ export interface PosProduct {
     id: number;
     name: string;
     plu_code: string | null;
+    image_url?: string | null;
     unit: ProductUnit;
     category: 'natural_meat' | 'charcuteria' | 'other';
     tax_rate: string;

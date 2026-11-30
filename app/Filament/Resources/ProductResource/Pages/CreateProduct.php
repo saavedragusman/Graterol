@@ -30,6 +30,7 @@ class CreateProduct extends CreateRecord
             $data['wholesale_price'] ?? null,
             filled($data['price_currency'] ?? null) ? (string) $data['price_currency'] : null,
             filled($data['plu_code'] ?? null) ? (string) $data['plu_code'] : null,
+            filled($data['image_path'] ?? null) ? (string) $data['image_path'] : null,
         );
     }
 

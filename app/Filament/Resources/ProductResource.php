@@ -18,6 +18,7 @@ use App\Support\Formatting\EsVeNumberFormatter;
 use App\Support\ValueObjects\Money;
 use BackedEnum;
 use Filament\Actions\EditAction;
+use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
@@ -25,6 +26,7 @@ use Filament\Resources\Resource;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\IconColumn;
+use Filament\Tables\Columns\ImageColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Filters\TernaryFilter;
@@ -98,6 +100,17 @@ class ProductResource extends Resource
                     ->required()
                     ->disabledOn('edit')
                     ->helperText('La categoría define el IVA: carnes naturales exentas; el resto, a la tasa configurada.'),
+                FileUpload::make('image_path')
+                    ->label('Imagen de referencia (POS)')
+                    ->image()
+                    ->disk('public')
+                    ->directory(Product::IMAGE_DIRECTORY)
+                    ->visibility('public')
+                    ->maxSize(2048)
+                    ->imageResizeMode('cover')
+                    ->imageCropAspectRatio('4:3')
+                    ->columnSpanFull()
+                    ->helperText('Opcional: foto visible en las tarjetas del punto de venta (máx. 2 MB).'),
                 Toggle::make('active')->label('Activo')->default(true)->visibleOn('edit'),
             ]),
             Section::make('Precios')
@@ -126,6 +139,12 @@ class ProductResource extends Resource
 
         return $table
             ->columns([
+                ImageColumn::make('image_path')
+                    ->label('')
+                    ->disk('public')
+                    ->imageSize(40)
+                    ->square()
+                    ->extraImgAttributes(['class' => 'rounded-lg object-cover']),
                 TextColumn::make('name')->label('Nombre')->searchable()->sortable(),
                 TextColumn::make('plu_code')
                     ->label('PLU')

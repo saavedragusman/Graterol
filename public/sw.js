@@ -73,11 +73,13 @@ self.addEventListener('fetch', (event) => {
         return;
     }
 
-    // Assets compilados de Vite, fuentes e íconos: cache-first con actualización.
+    // Assets compilados de Vite, fuentes, íconos e imágenes de productos: cache-first para uso offline (BR-26).
     if (
         url.pathname.startsWith('/build/') ||
         url.pathname.startsWith('/fonts/') ||
         url.pathname.startsWith('/icons/') ||
+        url.pathname.startsWith('/storage/products/') ||
+        url.pathname.startsWith('/storage/branding/') ||
         url.pathname === '/manifest.webmanifest'
     ) {
         event.respondWith(

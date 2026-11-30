@@ -14,6 +14,7 @@ const props = withDefaults(
         isExempt?: boolean;
         taxRate?: string | number | null;
         pluCode?: string | null;
+        imageUrl?: string | null;
         selected?: boolean;
         inCartQuantity?: number;
         expiringSoon?: boolean;
@@ -26,6 +27,7 @@ const props = withDefaults(
         isExempt: false,
         taxRate: 16,
         pluCode: null,
+        imageUrl: null,
         selected: false,
         inCartQuantity: 0,
         expiringSoon: false,
@@ -105,13 +107,32 @@ function onClick(): void {
         :aria-pressed="isHighlighted ? 'true' : 'false'"
         :data-selected="isHighlighted ? 'true' : 'false'"
         :class="[
-            'flex min-h-[116px] w-full cursor-pointer flex-col justify-between gap-2 rounded-[18px] bg-surface p-3.5 text-left transition-all sm:p-4',
+            'group flex min-h-[116px] w-full cursor-pointer flex-col justify-between gap-2 rounded-[18px] bg-surface p-3.5 text-left transition-all sm:p-4',
             'hover:bg-canvas/40 active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand',
             'disabled:cursor-not-allowed disabled:opacity-55 disabled:hover:bg-surface disabled:active:scale-100',
             isHighlighted ? 'ring-2 ring-inset ring-brand' : 'ring-1 ring-inset ring-line-soft',
         ]"
         @click="onClick"
     >
+        <div
+            v-if="imageUrl"
+            class="relative h-24 w-full overflow-hidden rounded-[12px] bg-canvas"
+        >
+            <img
+                :src="imageUrl"
+                :alt="name"
+                loading="lazy"
+                class="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
+            />
+            <span
+                v-if="inCartQuantity > 0"
+                data-cart-badge
+                class="absolute top-2 right-2 inline-flex items-center rounded-full bg-brand px-2 py-0.5 text-[11px] font-bold text-surface tabular-nums shadow-sm"
+            >
+                {{ formattedCartQty }}
+            </span>
+        </div>
+
         <div class="flex items-start justify-between gap-2">
             <div class="flex min-w-0 flex-col gap-0.5">
                 <span class="line-clamp-2 text-[15px] font-bold leading-snug text-ink sm:text-[16px]">
@@ -123,7 +144,7 @@ function onClick(): void {
             </div>
 
             <span
-                v-if="inCartQuantity > 0"
+                v-if="inCartQuantity > 0 && !imageUrl"
                 data-cart-badge
                 class="inline-flex shrink-0 items-center rounded-full bg-brand px-2 py-0.5 text-[11px] font-bold text-surface tabular-nums"
             >
