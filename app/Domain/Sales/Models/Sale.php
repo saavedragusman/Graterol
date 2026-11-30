@@ -8,6 +8,7 @@ use App\Domain\Fiscal\Models\FiscalDocument;
 use App\Domain\Sales\Enums\SaleStatus;
 use App\Domain\Settings\Models\PaymentMethod;
 use App\Models\User;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -17,6 +18,10 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * BR-18 a BR-26: venta confirmada en el POS (inmutable según C12; se corrige por anulación o devolución).
  *
  * @property SaleStatus $status
+ * @property ?CarbonImmutable $exchange_rate_date
+ * @property CarbonImmutable $sold_at
+ * @property ?CarbonImmutable $synced_at
+ * @property ?CarbonImmutable $voided_at
  */
 class Sale extends Model
 {

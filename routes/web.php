@@ -2,6 +2,11 @@
 
 use App\Http\Controllers\Butchery\OrderController as ButcheryOrderController;
 use App\Http\Controllers\Purchasing\ReceiptController;
+use App\Http\Controllers\Sales\CashSessionController;
+use App\Http\Controllers\Sales\CustomerController;
+use App\Http\Controllers\Sales\FiscalDocumentController;
+use App\Http\Controllers\Sales\PosController;
+use App\Http\Controllers\Sales\SaleController;
 use Illuminate\Support\Facades\Route;
 
 Route::redirect('/', '/admin');
@@ -22,4 +27,20 @@ Route::middleware('auth')->prefix('butchery/orders')->name('butchery.orders.')->
     Route::get('/{order}', [ButcheryOrderController::class, 'show'])->name('show');
     Route::patch('/{order}/lines/{line}', [ButcheryOrderController::class, 'updateWeight'])->name('lines.update');
     Route::post('/{order}/close', [ButcheryOrderController::class, 'close'])->name('close');
+});
+
+// M5 (BR-18 a BR-26): POS PWA sin conexión + factura manual + caja.
+Route::middleware('auth')->prefix('pos')->name('pos.')->group(function () {
+    Route::get('/', [PosController::class, 'index'])->name('index');
+    Route::get('/bootstrap', [PosController::class, 'bootstrap'])->name('bootstrap');
+
+    Route::post('/cash-sessions', [CashSessionController::class, 'store'])->name('cash-sessions.store');
+    Route::get('/cash-sessions/current/summary', [CashSessionController::class, 'summary'])->name('cash-sessions.summary');
+    Route::post('/cash-sessions/{cashSession}/close', [CashSessionController::class, 'close'])->name('cash-sessions.close');
+
+    Route::post('/sales', [SaleController::class, 'store'])->name('sales.store');
+    Route::post('/sales/sync', [SaleController::class, 'sync'])->name('sales.sync');
+    Route::post('/sales/{sale}/fiscal-document', [FiscalDocumentController::class, 'store'])->name('sales.fiscal-document');
+
+    Route::post('/customers', [CustomerController::class, 'store'])->name('customers.store');
 });

@@ -6,6 +6,7 @@ namespace App\Domain\Sales\Models;
 
 use App\Domain\Sales\Enums\CashSessionStatus;
 use App\Models\User;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -14,6 +15,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * BR-21 (DEC-08): sesión de caja por cajero; solo una abierta por usuario.
  *
  * @property CashSessionStatus $status
+ * @property CarbonImmutable $opened_at
+ * @property ?CarbonImmutable $closed_at
  */
 class CashSession extends Model
 {
