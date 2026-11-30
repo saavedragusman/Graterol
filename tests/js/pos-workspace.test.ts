@@ -156,4 +156,29 @@ describe('PosWorkspace (BR-18, BR-19, BR-22, BR-25, BR-26)', () => {
         expect(wrapper.find('[data-testid="offline-close-blocker"]').text()).toContain('Hay 1 ventas sin sincronizar');
         expect((wrapper.find('[data-testid="close-cash-submit"]').element as HTMLButtonElement).disabled).toBe(true);
     });
+
+    it('al recargar sin conexión restaura el snapshot más reciente de IndexedDB en lugar de sobrescribirlo con un shell viejo [BR-26]', async () => {
+        const fresh = makeSnapshot();
+        fresh.snapshot_at = '2026-11-30T19:00:00Z';
+        await offlineDb.saveSnapshot(fresh);
+
+        const stale = makeSnapshot();
+        stale.snapshot_at = '2026-11-30T12:00:00Z';
+        stale.cash_session = null;
+
+        Object.defineProperty(window.navigator, 'onLine', { value: false, configurable: true });
+
+        const wrapper = mount(PosWorkspace, {
+            props: {
+                bootstrap: stale,
+                auth: { user: { id: 2, name: 'Ana Cajera', permissions: ['pos.sell', 'pos.close-own'] } },
+            },
+        });
+        await flushPromises();
+
+        // Debe conservar la caja abierta del snapshot de IndexedDB, no mostrar "Abrir caja".
+        expect(wrapper.text()).toContain('Caja abierta');
+        expect(wrapper.text()).toContain('Filete de pollo');
+        expect((await offlineDb.loadSnapshot())?.cash_session?.id).toBe(7);
+    });
 });

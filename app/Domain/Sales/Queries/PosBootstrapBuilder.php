@@ -128,12 +128,21 @@ class PosBootstrapBuilder
                 ->all();
         }
 
-        // BR-25 + BR-26: últimos números usados para advertencia local offline.
-        $usedInvoiceNumbers = FiscalDocument::query()
+        // BR-25 + BR-26: últimos números usados para advertencia local offline (factura y control).
+        $recentFiscalDocs = FiscalDocument::query()
             ->where('status', FiscalDocumentStatus::Registered->value)
             ->orderByDesc('id')
             ->limit(500)
+            ->get(['invoice_number', 'control_number']);
+
+        $usedInvoiceNumbers = $recentFiscalDocs
             ->pluck('invoice_number')
+            ->unique()
+            ->values()
+            ->all();
+
+        $usedControlNumbers = $recentFiscalDocs
+            ->pluck('control_number')
             ->unique()
             ->values()
             ->all();
@@ -165,6 +174,7 @@ class PosBootstrapBuilder
             'cash_session' => $sessionPayload,
             'session_sales' => $sessionSales,
             'used_invoice_numbers' => $usedInvoiceNumbers,
+            'used_control_numbers' => $usedControlNumbers,
         ];
     }
 

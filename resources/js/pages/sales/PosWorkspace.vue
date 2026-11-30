@@ -19,7 +19,7 @@ import TaxBadge from '@/components/TaxBadge.vue';
 import WeightDisplay from '@/components/WeightDisplay.vue';
 import { formatKg, formatMoney, formatShortDate, formatTime, normalizeDecimal } from '@/lib/format';
 import { offlineDb } from '@/lib/offlineDb';
-import { calculateProvisionalSale, parseScaled } from '@/lib/posCalculator';
+import { calculateProvisionalSale, formatScaled, parseScaled } from '@/lib/posCalculator';
 import type {
     CurrencyCode,
     CustomerTypeCode,
@@ -203,9 +203,11 @@ const filteredProducts = computed(() => {
 });
 
 function cartQuantityForProduct(productId: number): number {
-    return cart.value
+    const totalScaled = cart.value
         .filter((line) => line.productId === productId)
-        .reduce((acc, line) => acc + Number(line.quantity), 0);
+        .reduce((acc, line) => acc + parseScaled(line.quantity, 3), 0n);
+
+    return Number(formatScaled(totalScaled, 3));
 }
 
 const provisionalSale = computed(() => {
@@ -313,15 +315,32 @@ const weighPreview = computed(() => {
     };
 });
 
+const isAfterManualBookletDeadline = computed(() => {
+    const todayCaracas = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/Caracas',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+    }).format(new Date());
+
+    return todayCaracas > '2027-04-18';
+});
+
 const isInvoiceNumberDuplicate = computed(() => {
-    const num = invoiceNumberInput.value.trim();
-    if (!num) {
-        return false;
-    }
-    if (snapshot.value.used_invoice_numbers.includes(num)) {
-        return true;
-    }
-    return pendingQueue.value.some((item) => (item.payload.invoice_number ?? '').trim() === num);
+    const inv = invoiceNumberInput.value.trim();
+    const ctrl = controlNumberInput.value.trim();
+
+    const dupInv = inv !== '' && (
+        snapshot.value.used_invoice_numbers.includes(inv) ||
+        pendingQueue.value.some((item) => (item.payload.invoice_number ?? '').trim() === inv)
+    );
+
+    const dupCtrl = ctrl !== '' && (
+        (snapshot.value.used_control_numbers ?? []).includes(ctrl) ||
+        pendingQueue.value.some((item) => (item.payload.control_number ?? '').trim() === ctrl)
+    );
+
+    return dupInv || dupCtrl;
 });
 
 const coveredPercent = computed(() => {
@@ -442,7 +461,7 @@ function addActiveProductToCart(): void {
 
     const normalizedQty = normalizeDecimal(keypadInput.value);
     const scaled = parseScaled(normalizedQty, 3);
-    const qtyStr = `${(scaled / 1000n).toString()}.${(scaled % 1000n).toString().padStart(3, '0')}`;
+    const qtyStr = formatScaled(scaled, 3);
 
     cart.value.push({
         key: `${activeProduct.value.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -521,7 +540,7 @@ function addDraftPayment(): void {
         return;
     }
 
-    const amountStr = `${(scaled / 100n).toString()}.${(scaled % 100n).toString().padStart(2, '0')}`;
+    const amountStr = formatScaled(scaled, 2);
     draftPayments.value.push({
         id: `${method.id}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
         paymentMethodId: method.id,
@@ -771,7 +790,7 @@ function buildOfflineReceiptPreview(
                 invoice_number: invNum,
                 control_number: ctrlNum,
                 is_duplicate_number: isInvoiceNumberDuplicate.value,
-                is_contingency: false,
+                is_contingency: isAfterManualBookletDeadline.value,
                 status: 'pending_offline',
             }
             : null,
@@ -882,7 +901,7 @@ async function openCashSession(): Promise<void> {
         for (const [methodId, raw] of Object.entries(openingAmounts.value)) {
             if (raw.trim() !== '') {
                 const scaled = parseScaled(normalizeDecimal(raw), 2);
-                amounts[Number(methodId)] = `${(scaled / 100n).toString()}.${(scaled % 100n).toString().padStart(2, '0')}`;
+                amounts[Number(methodId)] = formatScaled(scaled, 2);
             }
         }
 
@@ -944,11 +963,7 @@ function differenceForMethod(row: PosExpectedRow): string {
     const raw = countedAmounts.value[row.payment_method_id] ?? '0';
     const counted = parseScaled(normalizeDecimal(raw), 2);
     const expected = parseScaled(row.expected_amount, 2);
-    const diff = counted - expected;
-    const neg = diff < 0n;
-    const abs = neg ? -diff : diff;
-    const str = `${neg ? '-' : ''}${(abs / 100n).toString()}.${(abs % 100n).toString().padStart(2, '0')}`;
-    return str;
+    return formatScaled(counted - expected, 2);
 }
 
 async function closeCashSession(): Promise<void> {
@@ -970,7 +985,7 @@ async function closeCashSession(): Promise<void> {
         for (const row of cashExpectedRows.value) {
             const raw = countedAmounts.value[row.payment_method_id] ?? '0';
             const scaled = parseScaled(normalizeDecimal(raw), 2);
-            payloadCounts[row.payment_method_id] = `${(scaled / 100n).toString()}.${(scaled % 100n).toString().padStart(2, '0')}`;
+            payloadCounts[row.payment_method_id] = formatScaled(scaled, 2);
         }
 
         const res = await fetch(`/pos/cash-sessions/${snapshot.value.cash_session.id}/close`, {
@@ -1091,7 +1106,18 @@ watch(activeView, (view) => {
 });
 
 onMounted(async () => {
-    await offlineDb.saveSnapshot(snapshot.value);
+    const cached = await offlineDb.loadSnapshot();
+    const shouldRestoreCached =
+        cached !== null &&
+        (!isOnline.value || cached.snapshot_at > snapshot.value.snapshot_at);
+
+    if (shouldRestoreCached && cached) {
+        snapshot.value = cached;
+        cashExpectedRows.value = cached.cash_session?.expected ?? [];
+    } else if (isOnline.value || cached === null) {
+        await offlineDb.saveSnapshot(snapshot.value);
+    }
+
     pendingQueue.value = await syncManager.getPending();
 
     if (isOnline.value && pendingQueue.value.length > 0) {
@@ -1542,7 +1568,10 @@ onUnmounted(() => {
                             <p v-if="Number(provisionalSale.taxTotalVes) > 0">
                                 Base: Bs {{ formatMoney(provisionalSale.taxableSubtotalVes) }} · IVA: Bs {{ formatMoney(provisionalSale.taxTotalVes) }}
                             </p>
-                            <p v-if="snapshot.settings.igtf_enabled && Number(provisionalSale.igtfAmountVes) > 0" class="font-bold text-accent">
+                            <p
+                                v-if="snapshot.settings.igtf_enabled && Number(provisionalSale.igtfAmountVes) > 0"
+                                class="mt-1 inline-block rounded-full bg-accent px-2.5 py-0.5 font-bold text-on-accent"
+                            >
                                 IGTF ({{ formatMoney(provisionalSale.igtfRate) }}%): Bs {{ formatMoney(provisionalSale.igtfAmountVes) }}
                             </p>
                         </div>
@@ -1749,8 +1778,12 @@ onUnmounted(() => {
                             />
                         </div>
 
+                        <AppNotice v-if="isAfterManualBookletDeadline" tone="warning">
+                            Desde el 19/04/2027 el facturero manual caducó: este registro se marcará como formato de contingencia (BR-25).
+                        </AppNotice>
+
                         <AppNotice v-if="isInvoiceNumberDuplicate" tone="warning">
-                            Atención: el número {{ invoiceNumberInput.trim() }} ya fue registrado anteriormente. Verifica el talonario.
+                            Atención: el número de factura o control ya fue registrado anteriormente. Verifica el talonario.
                         </AppNotice>
                     </div>
                 </div>
@@ -1804,6 +1837,9 @@ onUnmounted(() => {
                         N.º documento: {{ currentReceipt.fiscal_document.invoice_number }} · Control:
                         {{ currentReceipt.fiscal_document.control_number }}
                     </p>
+                    <AppNotice v-if="currentReceipt.fiscal_document.is_contingency" tone="warning" class="mt-2">
+                        Registrado como formato de contingencia (posterior al 18/04/2027).
+                    </AppNotice>
                     <AppNotice v-if="currentReceipt.fiscal_document.is_duplicate_number" tone="warning" class="mt-2">
                         Este número de talonario fue marcado como repetido.
                     </AppNotice>

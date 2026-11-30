@@ -60,17 +60,21 @@ class ReturnSaleAction
             /** @var array<int, SaleLine> $saleLines */
             $saleLines = $locked->lines->keyBy('id')->all();
 
-            // Cantidades ya devueltas anteriormente por línea de venta.
+            // Cantidades y montos ya devueltos anteriormente por línea de venta (C9: cero fuga de centavos).
             $alreadyReturned = SaleReturnLine::query()
                 ->whereIn('sale_line_id', array_keys($saleLines))
-                ->get(['sale_line_id', 'quantity']);
+                ->get(['sale_line_id', 'quantity', 'amount_ves']);
 
             /** @var array<int, Number> $returnedQtyByLine */
             $returnedQtyByLine = [];
+            /** @var array<int, Money> $returnedAmountVesByLine */
+            $returnedAmountVesByLine = [];
             foreach ($alreadyReturned as $prev) {
                 $lineId = (int) $prev->sale_line_id;
                 $returnedQtyByLine[$lineId] = ($returnedQtyByLine[$lineId] ?? new Number('0'))
                     + new Number((string) $prev->quantity);
+                $returnedAmountVesByLine[$lineId] = ($returnedAmountVesByLine[$lineId] ?? Money::zero())
+                    ->add(Money::fromString((string) $prev->amount_ves));
             }
 
             $preparedLines = [];
@@ -107,14 +111,18 @@ class ReturnSaleAction
                 }
 
                 $returnedQtyByLine[$saleLineId] = $prevQty + $qty;
+                $prevAmountVes = $returnedAmountVesByLine[$saleLineId] ?? Money::zero();
+                $lineVes = Money::fromString((string) $saleLine->line_subtotal_ves);
 
-                // Sin fuga de centavos (C9): devolución completa de la línea toma el subtotal exacto.
-                if ($qty->compare($originalQty) === 0) {
-                    $amountVes = Money::fromString((string) $saleLine->line_subtotal_ves);
+                // Sin fuga de centavos (C9): al devolver el saldo restante de la línea se asigna el residuo exacto;
+                // en devoluciones parciales se multiplica antes de dividir y se redondea una sola vez half-up.
+                if ($qty->compare($availableToReturn) === 0) {
+                    $amountVes = $lineVes->sub($prevAmountVes);
                 } else {
-                    $lineVes = Money::fromString((string) $saleLine->line_subtotal_ves);
-                    $amountVes = Money::rounded($lineVes->toNumber() * $qty->div($originalQty, 10));
+                    $amountVes = Money::rounded(($lineVes->toNumber() * $qty)->div($originalQty, 10));
                 }
+
+                $returnedAmountVesByLine[$saleLineId] = $prevAmountVes->add($amountVes);
 
                 $amountUsd = Money::rounded($amountVes->div($rateStr, 10));
                 $totalVes = $totalVes->add($amountVes);

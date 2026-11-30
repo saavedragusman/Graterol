@@ -28,6 +28,26 @@ self.addEventListener('activate', (event) => {
     );
 });
 
+// Precalienta el shell del POS y los bundles Vite activos desde la primera visita (BR-26).
+self.addEventListener('message', (event) => {
+    if (event.data && event.data.type === 'WARM_POS_CACHE' && Array.isArray(event.data.urls)) {
+        event.waitUntil(
+            caches.open(CACHE_NAME).then(async (cache) => {
+                for (const url of event.data.urls) {
+                    try {
+                        const res = await fetch(url, { credentials: 'same-origin' });
+                        if (res.ok && !res.redirected) {
+                            await cache.put(url, res);
+                        }
+                    } catch {
+                        // Sin conexión durante el precalentamiento; se reintenta al reconectar.
+                    }
+                }
+            }),
+        );
+    }
+});
+
 self.addEventListener('fetch', (event) => {
     const request = event.request;
     if (request.method !== 'GET') {
@@ -85,7 +105,8 @@ self.addEventListener('fetch', (event) => {
         event.respondWith(
             fetch(request)
                 .then((response) => {
-                    if (response.ok && request.mode === 'navigate') {
+                    const finalPath = new URL(response.url || request.url).pathname;
+                    if (response.ok && !response.redirected && request.mode === 'navigate' && finalPath === '/pos') {
                         const clone = response.clone();
                         caches.open(CACHE_NAME).then((cache) => cache.put('/pos', clone));
                     }

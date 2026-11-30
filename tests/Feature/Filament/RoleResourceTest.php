@@ -102,7 +102,7 @@ it('shows every permission checked and disabled for the system role [S3]', funct
 
     $component = Livewire::test(EditRole::class, ['record' => $admin->getKey()])
         ->assertFormFieldDisabled('permission_groups.pos')
-        ->assertFormSet(['permission_groups.pos' => ['pos.sell', 'pos.close-own']]);
+        ->assertFormSet(['permission_groups.pos' => ['pos.sell', 'pos.close-own', 'pos.close-any']]);
 
     $component->fillForm(['name' => 'dueño'])->call('save')->assertHasNoFormErrors();
 

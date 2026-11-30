@@ -16,13 +16,17 @@ class CashSessionPolicy
     public function viewAny(User $user): bool
     {
         return $user->hasPermission(PermissionKey::SalesView->value)
+            || $user->hasPermission(PermissionKey::PosCloseAny->value)
             || $user->hasPermission(PermissionKey::PosSell->value)
             || $user->hasPermission(PermissionKey::PosCloseOwn->value);
     }
 
     public function view(User $user, CashSession $cashSession): bool
     {
-        if ($user->hasPermission(PermissionKey::SalesView->value)) {
+        if (
+            $user->hasPermission(PermissionKey::SalesView->value)
+            || $user->hasPermission(PermissionKey::PosCloseAny->value)
+        ) {
             return true;
         }
 

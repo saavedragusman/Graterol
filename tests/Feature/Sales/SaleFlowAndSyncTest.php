@@ -313,3 +313,141 @@ it('forbids unauthorized users from accessing POS bootstrap and endpoints [BR-03
     $this->actingAs($butcher)->getJson(route('pos.bootstrap'))->assertForbidden();
     $this->actingAs($butcher)->postJson(route('pos.sales.store'), [])->assertForbidden();
 });
+
+it('forbids a cashier from attaching a manual invoice to another cashier sale [BR-25][C14]', function () {
+    $cashierA = User::factory()->create();
+    $cashierA->roles()->attach(Role::where('name', 'cajero')->first());
+    [$exempt, , , , $sessionA] = setupPosFixture($cashierA);
+
+    $cashierB = User::factory()->create();
+    $cashierB->roles()->attach(Role::where('name', 'cajero')->first());
+
+    $cashVes = PaymentMethod::where('code', 'cash_ves')->firstOrFail();
+
+    $sale = app(CreateSaleAction::class)->execute([
+        'cash_session_id' => $sessionA->id,
+        'lines' => [['product_id' => $exempt->id, 'quantity' => '1.000']],
+        'payments' => [['payment_method_id' => $cashVes->id, 'amount' => '800.00']],
+    ], $cashierA->id)->sale;
+
+    $this->actingAs($cashierB)
+        ->postJson(route('pos.sales.fiscal-document', $sale), [
+            'invoice_number' => '000701',
+            'control_number' => '00-000701',
+        ])
+        ->assertForbidden();
+
+    $this->actingAs($cashierA)
+        ->postJson(route('pos.sales.fiscal-document', $sale), [
+            'invoice_number' => '000701',
+            'control_number' => '00-000701',
+        ])
+        ->assertCreated();
+});
+
+it('keeps exact cent sum and multi-batch kardex integrity across successive partial returns [C9][C10][DEC-09]', function () {
+    $admin = User::factory()->create();
+    $admin->roles()->attach(Role::where('is_system', true)->first());
+
+    ExchangeRate::create([
+        'rate' => '1.00',
+        'source' => 'manual',
+        'registered_by' => $admin->id,
+        'effective_at' => now()->subHour(),
+    ]);
+
+    // Producto de 3 unidades por 10.00 Bs (precio unitario 3.3333 USD * tasa 1.00 -> 3 * 3.3333 = 9.9999 -> 10.00 Bs).
+    $product = Product::create([
+        'name' => 'Combo 3 piezas',
+        'product_type' => ProductType::Resale,
+        'unit' => Unit::Piece,
+        'product_category' => ProductCategory::Other,
+        'tax_rate' => '0.00',
+        'is_tax_exempt' => true,
+        'active' => true,
+    ]);
+    ProductPrice::create([
+        'product_id' => $product->id,
+        'price_list' => PriceList::Detail->value,
+        'amount' => '3.3333',
+        'currency' => 'USD',
+    ]);
+
+    // Dos lotes: lote A (2 piezas, vence antes) y lote B (2 piezas, vence después).
+    $batchA = Batch::create([
+        'code' => 'L-7001',
+        'product_id' => $product->id,
+        'source_type' => 'purchase_line',
+        'source_id' => 7001,
+        'unit' => 'piece',
+        'unit_cost' => '2.0000',
+        'total_cost' => '4.00',
+        'currency' => 'USD',
+        'received_at' => now()->subDays(2),
+        'expires_at' => now()->addDays(2),
+    ]);
+    InventoryMovement::create([
+        'batch_id' => $batchA->id,
+        'quantity' => '2.000',
+        'type' => MovementType::PurchaseIn->value,
+        'unit_cost' => '2.0000',
+        'total_cost' => '4.00',
+        'user_id' => $admin->id,
+        'reference_type' => 'purchase',
+        'reference_id' => 7001,
+        'reason' => 'Stock A',
+        'occurred_at' => now()->subDays(2),
+    ]);
+
+    $batchB = Batch::create([
+        'code' => 'L-7002',
+        'product_id' => $product->id,
+        'source_type' => 'purchase_line',
+        'source_id' => 7002,
+        'unit' => 'piece',
+        'unit_cost' => '2.5000',
+        'total_cost' => '5.00',
+        'currency' => 'USD',
+        'received_at' => now()->subDay(),
+        'expires_at' => now()->addDays(5),
+    ]);
+    InventoryMovement::create([
+        'batch_id' => $batchB->id,
+        'quantity' => '2.000',
+        'type' => MovementType::PurchaseIn->value,
+        'unit_cost' => '2.5000',
+        'total_cost' => '5.00',
+        'user_id' => $admin->id,
+        'reference_type' => 'purchase',
+        'reference_id' => 7002,
+        'reason' => 'Stock B',
+        'occurred_at' => now()->subDay(),
+    ]);
+
+    $session = app(OpenCashSessionAction::class)->execute($admin->id);
+    $cashVes = PaymentMethod::where('code', 'cash_ves')->firstOrFail();
+
+    // Venta de 3 piezas (consume 2 del lote A y 1 del lote B): subtotal exacto = 10.00 Bs.
+    $sale = app(CreateSaleAction::class)->execute([
+        'cash_session_id' => $session->id,
+        'lines' => [['product_id' => $product->id, 'quantity' => '3.000']],
+        'payments' => [['payment_method_id' => $cashVes->id, 'amount' => '10.00']],
+    ], $admin->id)->sale;
+
+    $saleLine = $sale->lines->firstOrFail();
+    expect((string) $saleLine->line_subtotal_ves)->toBe('10.00')
+        ->and((new StockBalance)->forBatch($batchA->id))->toBe('0.000')
+        ->and((new StockBalance)->forBatch($batchB->id))->toBe('1.000');
+
+    // Tres devoluciones parciales de 1 pieza cada una: 3.33 + 3.33 + 3.34 = 10.00 Bs exactos (C9).
+    $r1 = app(ReturnSaleAction::class)->execute($sale, [['sale_line_id' => $saleLine->id, 'quantity' => '1.000', 'restock' => true]], $admin->id, 'Dev 1');
+    $r2 = app(ReturnSaleAction::class)->execute($sale, [['sale_line_id' => $saleLine->id, 'quantity' => '1.000', 'restock' => true]], $admin->id, 'Dev 2');
+    $r3 = app(ReturnSaleAction::class)->execute($sale, [['sale_line_id' => $saleLine->id, 'quantity' => '1.000', 'restock' => true]], $admin->id, 'Dev 3');
+
+    expect((string) $r1->total_ves)->toBe('3.33')
+        ->and((string) $r2->total_ves)->toBe('3.33')
+        ->and((string) $r3->total_ves)->toBe('3.34')
+        // C10: cada lote vuelve exactamente a su saldo original sin desbordar el último lote.
+        ->and((new StockBalance)->forBatch($batchA->id))->toBe('2.000')
+        ->and((new StockBalance)->forBatch($batchB->id))->toBe('2.000');
+});

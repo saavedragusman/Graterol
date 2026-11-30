@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import AppNotice from '@/components/AppNotice.vue';
 import StatusBadge from '@/components/StatusBadge.vue';
+import { formatScaled, parseScaled } from '@/lib/posCalculator';
 import type { PosCompanyInfo, PosSaleDto } from '@/lib/posTypes';
 
 /**
@@ -67,11 +68,9 @@ const formattedDateTime = computed(() => {
 });
 
 const subtotalBeforeTaxVes = computed(() => {
-    const exempt = BigInt(Math.round(Number(props.sale.exempt_subtotal_ves) * 100));
-    const taxable = BigInt(Math.round(Number(props.sale.taxable_subtotal_ves) * 100));
-    const sum = exempt + taxable;
-    const digits = sum.toString().padStart(3, '0');
-    return `${digits.slice(0, -2)}.${digits.slice(-2)}`;
+    const exempt = parseScaled(props.sale.exempt_subtotal_ves, 2);
+    const taxable = parseScaled(props.sale.taxable_subtotal_ves, 2);
+    return formatScaled(exempt + taxable, 2);
 });
 
 const hasIgtf = computed(() => props.sale.igtf_amount_ves !== '0.00' && Number(props.sale.igtf_amount_ves) > 0);

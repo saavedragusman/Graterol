@@ -104,7 +104,9 @@ class CreateSaleAction
             $controlNumber,
             $hasInvoiceInput,
         ): CreateSaleResult {
-            // BR-26: verificación idempotente bajo bloqueo.
+            // BR-26 / C11: advisory lock transaccional por client_uuid evita race condition en INSERT concurrente.
+            DB::statement('SELECT pg_advisory_xact_lock(hashtext(?))', [$clientUuid]);
+
             $existing = Sale::query()
                 ->where('client_uuid', $clientUuid)
                 ->lockForUpdate()
@@ -155,6 +157,16 @@ class CreateSaleAction
 
             if ($createdOffline && $calculated->payments === []) {
                 throw new InvalidArgumentException('La venta offline debe incluir al menos un pago.');
+            }
+
+            if (
+                ! $createdOffline
+                && $calculated->changeEquivalentVes->compareTo(Money::zero()) > 0
+                && $calculated->changePaymentMethodId === null
+            ) {
+                throw new InvalidArgumentException(
+                    "No existe un método de pago en efectivo activo para entregar vuelto en {$changeCurrency}."
+                );
             }
 
             $discrepancy = $this->detectDiscrepancy($createdOffline, $data['provisional'] ?? null, $calculated);
@@ -285,13 +297,14 @@ class CreateSaleAction
     private function resolveCashSession(?int $cashSessionId, int $userId): CashSession
     {
         if ($cashSessionId !== null) {
+            // Bloquea la fila para serializar con CloseCashSessionAction (evita ventas en caja ya cerrada).
             $session = CashSession::query()
                 ->whereKey($cashSessionId)
                 ->where('user_id', $userId)
-                ->where('status', CashSessionStatus::Open->value)
+                ->lockForUpdate()
                 ->first();
 
-            if ($session !== null) {
+            if ($session !== null && $session->isOpen()) {
                 return $session;
             }
         }
@@ -299,9 +312,10 @@ class CreateSaleAction
         $openSession = CashSession::query()
             ->where('user_id', $userId)
             ->where('status', CashSessionStatus::Open->value)
+            ->lockForUpdate()
             ->first();
 
-        if ($openSession === null) {
+        if ($openSession === null || ! $openSession->isOpen()) {
             throw new RuntimeException('Debe abrir una sesión de caja antes de registrar ventas.');
         }
 

@@ -85,6 +85,34 @@ class RestoreStockFromSaleAction
                 return;
             }
 
+            // Descontar cantidades y costos ya reingresados por devoluciones previas de esta misma venta (C10, C9).
+            $priorReturnIds = DB::table('sale_returns')
+                ->where('sale_id', $saleId)
+                ->pluck('id')
+                ->all();
+
+            /** @var array<int, Number> $alreadyRestoredQtyByBatch */
+            $alreadyRestoredQtyByBatch = [];
+            /** @var array<int, Money> $alreadyRestoredCostByBatch */
+            $alreadyRestoredCostByBatch = [];
+
+            if ($priorReturnIds !== []) {
+                $priorRestores = InventoryMovement::query()
+                    ->where('reference_type', 'sale_return')
+                    ->whereIn('reference_id', $priorReturnIds)
+                    ->where('type', MovementType::SaleReturn->value)
+                    ->whereIn('batch_id', $exits->pluck('batch_id')->unique()->all())
+                    ->get(['batch_id', 'quantity', 'total_cost']);
+
+                foreach ($priorRestores as $prior) {
+                    $batchId = (int) $prior->batch_id;
+                    $alreadyRestoredQtyByBatch[$batchId] = ($alreadyRestoredQtyByBatch[$batchId] ?? new Number('0'))
+                        + new Number((string) $prior->quantity);
+                    $alreadyRestoredCostByBatch[$batchId] = ($alreadyRestoredCostByBatch[$batchId] ?? Money::zero())
+                        ->add(Money::fromString((string) $prior->total_cost));
+                }
+            }
+
             $remaining = $requested;
 
             foreach ($exits as $exit) {
@@ -92,15 +120,35 @@ class RestoreStockFromSaleAction
                     break;
                 }
 
+                $batchId = (int) $exit->batch_id;
                 $exitQty = new Number((string) $exit->quantity);
                 $absExitQty = $exitQty->compare(new Number('0')) < 0 ? new Number('0') - $exitQty : $exitQty;
-                $restoreQty = $remaining < $absExitQty ? $remaining : $absExitQty;
-                $restoreCost = $restoreQty->compare($absExitQty) === 0
-                    ? Money::fromString((string) (new Number('0') - new Number((string) $exit->total_cost)))
+                $exitCost = new Number((string) $exit->total_cost);
+                $absExitCost = Money::fromString((string) ($exitCost->compare(new Number('0')) < 0 ? new Number('0') - $exitCost : $exitCost));
+
+                $priorQty = $alreadyRestoredQtyByBatch[$batchId] ?? new Number('0');
+                $restorableQty = $absExitQty - $priorQty;
+
+                if ($restorableQty->compare(new Number('0')) <= 0) {
+                    $alreadyRestoredQtyByBatch[$batchId] = $priorQty - $absExitQty;
+
+                    continue;
+                }
+
+                $priorCost = $alreadyRestoredCostByBatch[$batchId] ?? Money::zero();
+                $alreadyRestoredQtyByBatch[$batchId] = new Number('0');
+
+                $restoreQty = $remaining < $restorableQty ? $remaining : $restorableQty;
+                $restoreCost = $restoreQty->compare($restorableQty) === 0
+                    ? $absExitCost->sub($priorCost)
                     : UnitAmount::fromString((string) $exit->unit_cost)->times((string) $restoreQty);
 
+                if ($restoreCost->isNegative()) {
+                    $restoreCost = Money::zero();
+                }
+
                 InventoryMovement::create([
-                    'batch_id' => $exit->batch_id,
+                    'batch_id' => $batchId,
                     'quantity' => (string) DecimalScale::round($restoreQty, 3),
                     'type' => MovementType::SaleReturn->value,
                     'unit_cost' => (string) $exit->unit_cost,

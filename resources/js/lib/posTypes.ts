@@ -180,6 +180,7 @@ export interface PosBootstrapSnapshot {
     cash_session: PosCashSession | null;
     session_sales: PosSaleDto[];
     used_invoice_numbers: string[];
+    used_control_numbers?: string[];
 }
 
 export interface PendingOfflineSalePayload {
