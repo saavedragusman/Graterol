@@ -1,0 +1,283 @@
+<script setup lang="ts">
+import { computed } from 'vue';
+import AppNotice from '@/components/AppNotice.vue';
+import StatusBadge from '@/components/StatusBadge.vue';
+import type { PosCompanyInfo, PosSaleDto } from '@/lib/posTypes';
+
+/**
+ * BR-22 / BR-23 / BR-24 / C6: recibo visual del POS con estructura familiar al comprobante
+ * venezolano (encabezado empresa, cliente, ítems con (E)/%, resumen tributario, pagos y vuelto).
+ * Cumple BR-22 de forma estricta: nunca contiene la palabra «factura» ni «SENIAT».
+ */
+const props = defineProps<{
+    sale: PosSaleDto;
+    company: PosCompanyInfo;
+}>();
+
+const moneyFmt = new Intl.NumberFormat('es-VE', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+});
+
+const kgFmt = new Intl.NumberFormat('es-VE', {
+    minimumFractionDigits: 3,
+    maximumFractionDigits: 3,
+});
+
+const intFmt = new Intl.NumberFormat('es-VE', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 0,
+});
+
+function fmtMoney(raw: string): string {
+    const n = Number(raw);
+    return Number.isFinite(n) ? moneyFmt.format(n) : raw;
+}
+
+function fmtQty(raw: string, unit: 'kg' | 'piece'): string {
+    const n = Number(raw);
+    if (!Number.isFinite(n)) {
+        return raw;
+    }
+    return unit === 'piece' ? `${intFmt.format(n)} und` : `${kgFmt.format(n)} kg`;
+}
+
+const formattedDateTime = computed(() => {
+    const d = new Date(props.sale.sold_at);
+    if (Number.isNaN(d.getTime())) {
+        return { date: '', time: '' };
+    }
+
+    const date = new Intl.DateTimeFormat('es-VE', {
+        timeZone: 'America/Caracas',
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+    }).format(d);
+
+    const time = new Intl.DateTimeFormat('es-VE', {
+        timeZone: 'America/Caracas',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false,
+    }).format(d);
+
+    return { date, time };
+});
+
+const subtotalBeforeTaxVes = computed(() => {
+    const exempt = BigInt(Math.round(Number(props.sale.exempt_subtotal_ves) * 100));
+    const taxable = BigInt(Math.round(Number(props.sale.taxable_subtotal_ves) * 100));
+    const sum = exempt + taxable;
+    const digits = sum.toString().padStart(3, '0');
+    return `${digits.slice(0, -2)}.${digits.slice(-2)}`;
+});
+
+const hasIgtf = computed(() => props.sale.igtf_amount_ves !== '0.00' && Number(props.sale.igtf_amount_ves) > 0);
+const hasChange = computed(() => props.sale.change_amount !== '0.00' && Number(props.sale.change_amount) > 0);
+</script>
+
+<template>
+    <article
+        data-testid="pos-receipt"
+        class="mx-auto w-full max-w-md rounded-[24px] border border-line bg-surface p-5 text-ink sm:p-6"
+    >
+        <!-- Encabezado de empresa (C6: siempre desde CompanySettings) -->
+        <header class="border-b border-dashed border-line pb-4 text-center">
+            <p v-if="company.rif" class="text-xs font-semibold tracking-wider text-ink-muted uppercase">
+                RIF {{ company.rif }}
+            </p>
+            <h2 class="mt-0.5 font-display text-xl font-extrabold text-ink uppercase">
+                {{ company.name }}
+            </h2>
+            <p v-if="company.fiscal_address" class="mt-1 text-xs leading-relaxed text-ink-muted">
+                {{ company.fiscal_address }}
+            </p>
+
+            <div class="mt-3 flex items-center justify-between text-xs text-ink-muted tabular-nums">
+                <span>{{ formattedDateTime.date }} · {{ formattedDateTime.time }}</span>
+                <span class="font-semibold text-ink">Recibo # {{ sale.code }}</span>
+            </div>
+        </header>
+
+        <!-- Datos del cliente / consumidor (BR-23) -->
+        <section class="border-b border-dashed border-line py-3 text-xs">
+            <p class="mb-1.5 text-center font-semibold tracking-wider text-ink-muted uppercase">
+                Datos del consumidor
+            </p>
+            <dl class="space-y-1">
+                <div class="flex justify-between gap-3">
+                    <dt class="text-ink-muted">Nombre / Razón:</dt>
+                    <dd class="text-right font-semibold text-ink">
+                        {{ sale.customer?.name ?? 'Consumidor final' }}
+                    </dd>
+                </div>
+                <div v-if="sale.customer?.document_id" class="flex justify-between gap-3">
+                    <dt class="text-ink-muted">C.I. / RIF:</dt>
+                    <dd class="font-semibold text-ink tabular-nums">{{ sale.customer.document_id }}</dd>
+                </div>
+                <div v-if="sale.customer?.address" class="flex justify-between gap-3">
+                    <dt class="text-ink-muted">Dirección:</dt>
+                    <dd class="text-right text-ink">{{ sale.customer.address }}</dd>
+                </div>
+                <div class="flex justify-between gap-3">
+                    <dt class="text-ink-muted">Condición / Cajero:</dt>
+                    <dd class="text-right text-ink">CONTADO · {{ sale.cashier_name }}</dd>
+                </div>
+            </dl>
+        </section>
+
+        <!-- Título y leyenda no fiscal obligatoria (BR-22) -->
+        <div class="border-b border-dashed border-line py-3">
+            <div class="flex flex-wrap items-center justify-center gap-2">
+                <span class="font-display text-base font-extrabold tracking-wide text-ink uppercase">
+                    RECIBO DE VENTA
+                </span>
+                <StatusBadge v-if="sale.status === 'pending_offline'" tone="warning">
+                    Guardada sin conexión
+                </StatusBadge>
+                <StatusBadge v-else-if="sale.has_sync_discrepancy" tone="warning">
+                    Diferencia registrada
+                </StatusBadge>
+                <StatusBadge v-else-if="sale.status === 'voided'" tone="danger">
+                    Anulada
+                </StatusBadge>
+                <StatusBadge v-else tone="success">
+                    Confirmada
+                </StatusBadge>
+            </div>
+
+            <AppNotice tone="info" class="mt-2.5 text-center">
+                El ticket no es comprobante fiscal
+            </AppNotice>
+        </div>
+
+        <!-- Líneas de artículos -->
+        <section class="border-b border-dashed border-line py-3">
+            <div class="grid grid-cols-12 gap-1 pb-1.5 text-[11px] font-semibold tracking-wider text-ink-muted uppercase">
+                <span class="col-span-5">Artículo</span>
+                <span class="col-span-3 text-right">Cant.</span>
+                <span class="col-span-4 text-right">Total (Bs)</span>
+            </div>
+
+            <ul class="divide-y divide-line-soft">
+                <li
+                    v-for="(line, idx) in sale.lines"
+                    :key="line.id ?? `${line.product_id}-${idx}`"
+                    class="grid grid-cols-12 items-start gap-1 py-2 text-xs"
+                >
+                    <div class="col-span-5 pr-1">
+                        <p class="font-semibold leading-snug text-ink">
+                            {{ line.name }}
+                            <span
+                                class="ml-0.5 font-bold"
+                                :class="line.is_tax_exempt ? 'text-success' : 'text-info'"
+                            >
+                                {{ line.is_tax_exempt ? '(E)' : `(${fmtMoney(line.tax_rate)}%)` }}
+                            </span>
+                        </p>
+                        <p class="text-[11px] text-ink-muted tabular-nums">
+                            P/U Bs {{ fmtMoney(line.unit_price_ves) }}
+                        </p>
+                    </div>
+                    <div class="col-span-3 text-right text-ink-muted tabular-nums">
+                        {{ fmtQty(line.quantity, line.unit) }}
+                    </div>
+                    <div class="col-span-4 text-right tabular-nums">
+                        <p class="font-semibold text-ink">Bs {{ fmtMoney(line.line_subtotal_ves) }}</p>
+                        <p class="text-[11px] text-ink-muted">$ {{ fmtMoney(line.line_subtotal_usd) }}</p>
+                    </div>
+                </li>
+            </ul>
+        </section>
+
+        <!-- Totales tributarios (BR-24, BR-20, C13) -->
+        <section class="border-b border-dashed border-line py-3 text-xs tabular-nums">
+            <dl class="space-y-1.5">
+                <div class="flex justify-between">
+                    <dt class="text-ink-muted">SUB-TOTAL (Bs):</dt>
+                    <dd class="font-semibold text-ink">Bs {{ fmtMoney(subtotalBeforeTaxVes) }}</dd>
+                </div>
+                <div class="flex justify-between">
+                    <dt class="text-ink-muted">EXENTO (E) (Bs):</dt>
+                    <dd class="font-semibold text-ink">Bs {{ fmtMoney(sale.exempt_subtotal_ves) }}</dd>
+                </div>
+                <template v-for="bucket in sale.tax_breakdown" :key="bucket.rate">
+                    <div class="flex justify-between">
+                        <dt class="text-ink-muted">BASE IMPONIBLE G{{ fmtMoney(bucket.rate) }}% (Bs):</dt>
+                        <dd class="font-semibold text-ink">Bs {{ fmtMoney(bucket.base_ves) }}</dd>
+                    </div>
+                    <div class="flex justify-between">
+                        <dt class="text-ink-muted">IVA {{ fmtMoney(bucket.rate) }}% (Bs):</dt>
+                        <dd class="font-semibold text-ink">Bs {{ fmtMoney(bucket.tax_ves) }}</dd>
+                    </div>
+                </template>
+                <div v-if="hasIgtf" class="flex justify-between">
+                    <dt class="text-ink-muted">IGTF ({{ fmtMoney(sale.igtf_rate) }}%) (Bs):</dt>
+                    <dd class="font-semibold text-ink">Bs {{ fmtMoney(sale.igtf_amount_ves) }}</dd>
+                </div>
+            </dl>
+
+            <div class="mt-3 flex items-baseline justify-between border-t border-line-soft pt-3">
+                <div>
+                    <p class="text-xs font-bold tracking-wide text-ink uppercase">TOTAL A CANCELAR</p>
+                    <p class="text-[11px] text-ink-muted">
+                        Ref. $ {{ fmtMoney(sale.total_usd) }} · tasa {{ fmtMoney(sale.exchange_rate) }}
+                    </p>
+                </div>
+                <p class="font-display text-2xl font-extrabold text-brand-strong">
+                    Bs {{ fmtMoney(sale.total_ves) }}
+                </p>
+            </div>
+        </section>
+
+        <!-- Formas de pago y vuelto (BR-19) -->
+        <section class="border-b border-dashed border-line py-3 text-xs tabular-nums">
+            <p class="mb-2 font-semibold tracking-wider text-ink-muted uppercase">Forma de pago</p>
+            <ul class="space-y-1.5">
+                <li
+                    v-for="(payment, idx) in sale.payments"
+                    :key="payment.id ?? idx"
+                    class="flex items-start justify-between gap-2"
+                >
+                    <div>
+                        <p class="font-semibold text-ink">{{ payment.payment_method_name }}</p>
+                        <p v-if="payment.reference" class="text-[11px] text-ink-muted">
+                            Ref. {{ payment.reference }}
+                        </p>
+                    </div>
+                    <div class="text-right">
+                        <p class="font-semibold text-ink">
+                            {{ payment.currency === 'USD' ? `$ ${fmtMoney(payment.amount)}` : `Bs ${fmtMoney(payment.amount)}` }}
+                        </p>
+                        <p v-if="payment.currency === 'USD'" class="text-[11px] text-ink-muted">
+                            =&gt; Bs {{ fmtMoney(payment.equivalent_ves) }}
+                        </p>
+                    </div>
+                </li>
+            </ul>
+
+            <div
+                v-if="hasChange"
+                class="mt-3 flex items-center justify-between rounded-[14px] bg-accent-soft px-3 py-2 text-on-accent-soft"
+            >
+                <span class="font-semibold">Vuelto entregado ({{ sale.change_currency }})</span>
+                <span class="font-display text-base font-bold text-on-accent">
+                    {{ sale.change_currency === 'USD' ? `$ ${fmtMoney(sale.change_amount)}` : `Bs ${fmtMoney(sale.change_amount)}` }}
+                </span>
+            </div>
+        </section>
+
+        <!-- Pie del recibo -->
+        <footer class="pt-3 text-center text-[11px] text-ink-muted">
+            <p class="font-semibold text-ink tabular-nums">{{ sale.code }} · {{ sale.cashier_name }}</p>
+            <p class="mt-1">
+                Comprobante interno no fiscal.
+                <span v-if="sale.status === 'pending_offline'">
+                    Se sincronizará automáticamente al volver la conexión.
+                </span>
+            </p>
+        </footer>
+    </article>
+</template>

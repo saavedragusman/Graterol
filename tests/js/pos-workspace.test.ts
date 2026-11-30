@@ -1,0 +1,159 @@
+import { flushPromises, mount } from '@vue/test-utils';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { offlineDb } from '@/lib/offlineDb';
+import type { PosBootstrapSnapshot } from '@/lib/posTypes';
+import { generateScaleBarcode } from '@/lib/scaleBarcode';
+import PosWorkspace from '@/pages/sales/PosWorkspace.vue';
+
+function makeSnapshot(): PosBootstrapSnapshot {
+    return {
+        snapshot_at: '2026-11-30T18:00:00Z',
+        company: {
+            name: 'Distribuidora Demo, C.A.',
+            rif: 'J-31001116-8',
+            fiscal_address: 'Av. Principal Local 1',
+            logo_url: null,
+        },
+        settings: {
+            igtf_enabled: false,
+            igtf_rate: '3.00',
+            scale_ean13_prefix: '20',
+            require_manual_invoice: false,
+            allow_sale_without_stock: false,
+            default_currency: 'USD',
+        },
+        exchange_rate: {
+            rate: '200.00',
+            effective_at: '2026-11-30T12:00:00Z',
+            date: '2026-11-30',
+        },
+        products: [
+            {
+                id: 1,
+                name: 'Filete de pollo',
+                plu_code: '00105',
+                unit: 'kg',
+                category: 'natural_meat',
+                tax_rate: '0.00',
+                is_tax_exempt: true,
+                stock: '15.000',
+                prices: {
+                    detail: { amount: '5.0000', currency: 'USD' },
+                    wholesale: { amount: '4.5000', currency: 'USD' },
+                },
+            },
+            {
+                id: 2,
+                name: 'Bandeja de huevos',
+                plu_code: '00200',
+                unit: 'piece',
+                category: 'other',
+                tax_rate: '0.00',
+                is_tax_exempt: true,
+                stock: '20.000',
+                prices: {
+                    detail: { amount: '4.0000', currency: 'USD' },
+                    wholesale: null,
+                },
+            },
+        ],
+        payment_methods: [
+            {
+                id: 1,
+                code: 'cash_ves',
+                name: 'Efectivo Bs',
+                currency: 'VES',
+                is_cash: true,
+                requires_reference: false,
+                applies_igtf: false,
+                icon: 'banknotes',
+            },
+            {
+                id: 5,
+                code: 'cash_usd',
+                name: 'Efectivo USD',
+                currency: 'USD',
+                is_cash: true,
+                requires_reference: false,
+                applies_igtf: true,
+                icon: 'currency-dollar',
+            },
+        ],
+        customers: [],
+        cash_session: {
+            id: 7,
+            status: 'open',
+            opened_at: '2026-11-30T12:00:00Z',
+            expected: [
+                {
+                    payment_method_id: 1,
+                    code: 'cash_ves',
+                    name: 'Efectivo Bs',
+                    currency: 'VES',
+                    is_cash: true,
+                    opening_amount: '0.00',
+                    payments_in: '0.00',
+                    change_out: '0.00',
+                    expected_amount: '0.00',
+                },
+            ],
+        },
+        session_sales: [],
+        used_invoice_numbers: ['000123'],
+    };
+}
+
+describe('PosWorkspace (BR-18, BR-19, BR-22, BR-25, BR-26)', () => {
+    beforeEach(async () => {
+        await offlineDb.clearAll();
+        vi.restoreAllMocks();
+    });
+
+    it('permite escanear etiqueta EAN-13, vender sin conexión, encolar la venta y bloquear el cierre de caja [BR-18][BR-22][BR-26]', async () => {
+        Object.defineProperty(window.navigator, 'onLine', { value: false, configurable: true });
+
+        const wrapper = mount(PosWorkspace, {
+            props: {
+                bootstrap: makeSnapshot(),
+                auth: { user: { id: 2, name: 'Ana Cajera', permissions: ['pos.sell', 'pos.close-own'] } },
+            },
+        });
+        await flushPromises();
+
+        // Muestra banner sin conexión.
+        expect(wrapper.text()).toContain('Sin conexión');
+
+        // Abre escáner EAN-13 y escanea 1.250 kg de Filete de pollo (PLU 00105).
+        await wrapper.find('button[aria-label="Leer etiqueta de balanza EAN-13"]').trigger('click');
+        const barcode = generateScaleBarcode('20', '00105', '1.250');
+        await wrapper.find('#scale-barcode-input').setValue(barcode);
+        await wrapper.findAll('button').find((b) => b.text().includes('Leer código de balanza'))!.trigger('click');
+
+        // Agrega al ticket.
+        await wrapper.findAll('button').find((b) => b.text().includes('Agregar al ticket'))!.trigger('click');
+
+        // Va a Cobrar (1.250 kg * $5 * 200 Bs = Bs 1.250,00).
+        await wrapper.findAll('button').find((b) => b.text().trim() === 'Cobrar')!.trigger('click');
+
+        // Paga $10 USD (= Bs 2.000,00) -> vuelto Bs 750,00.
+        await wrapper.findAll('button').find((b) => b.text().includes('Efectivo USD'))!.trigger('click');
+        await wrapper.find('#payment-amount').setValue('10,00');
+        await wrapper.findAll('button').find((b) => b.text().includes('Agregar pago'))!.trigger('click');
+
+        // Confirma venta offline.
+        await wrapper.findAll('button').find((b) => b.text().includes('Guardar venta sin conexión'))!.trigger('click');
+        await flushPromises();
+
+        // Recibo visual nunca contiene la palabra «factura» (BR-22) y queda 1 venta en cola.
+        expect(wrapper.find('[data-testid="pos-receipt"]').text()).toContain('RECIBO DE VENTA');
+        expect(wrapper.find('[data-testid="pos-receipt"]').text()).not.toMatch(/factura/i);
+        expect((await offlineDb.listQueue()).length).toBe(1);
+
+        // Va a Cierre de caja: debe estar bloqueado por venta pendiente sin sincronizar (BR-26).
+        await wrapper.findAll('button').find((b) => b.text().includes('Cierre de caja'))!.trigger('click');
+        await flushPromises();
+
+        expect(wrapper.find('[data-testid="offline-close-blocker"]').text()).toContain('Hay 1 ventas sin sincronizar');
+        expect((wrapper.find('[data-testid="close-cash-submit"]').element as HTMLButtonElement).disabled).toBe(true);
+    });
+});
