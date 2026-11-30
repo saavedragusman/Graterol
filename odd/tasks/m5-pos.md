@@ -397,21 +397,46 @@ Conservará el orden y bloques de un ticket fiscal venezolano para resultar fami
 - [x] **5.6.2** *(BR-26; depende de 5.5.2, 5.6.1)* `public/manifest.webmanifest`, `public/sw.js` (registro en `app.ts` / `app.blade.php`), integración completa en `PosWorkspace.vue` (`SyncStatus` banner/chip con `aria-live="polite"`, «Tasa del dd/mm», validación offline de factura repetida, badge «Diferencia registrada» y bloqueo de «Cerrar caja» con pendientes) + tests Vitest y Pest de sincronización end-to-end. *(inline)*
 
 ### Tramo 7 — Verificación C18, Review 4R y Cierre (~1 h)
-- [ ] **5.7.1** *(C16, C17)* Ejecutar suite completa: `./vendor/bin/sail artisan test`, `./vendor/bin/sail composer types:check`, `./vendor/bin/sail pint --test`, `./vendor/bin/sail pnpm build`, `./vendor/bin/sail pnpm test` y tests de arquitectura (`C6`, `C9`, `C14`). *(inline)*
-- [ ] **5.7.2** *(C18, roadmap M5)* Verificador independiente + review 4R sobre los commits de alto riesgo (cálculo monetario/fiscal, caja, sincronización offline) y `gentle-ai review assess`; completar §6 Evidencia y solicitar confirmación de cierre al humano (Puerta 2). *(delegated verifier)*
+- [x] **5.7.1** *(C16, C17)* Ejecutar suite completa: `./vendor/bin/sail artisan test`, `./vendor/bin/sail composer types:check`, `./vendor/bin/sail pint --test`, `./vendor/bin/sail pnpm build`, `./vendor/bin/sail pnpm test` y tests de arquitectura (`C6`, `C9`, `C14`). *(inline)*
+- [x] **5.7.2** *(C18, roadmap M5)* Verificador independiente + review 4R sobre los commits de alto riesgo (cálculo monetario/fiscal, caja, sincronización offline); 9 hallazgos detectados y corregidos en `c53ce9b`, re-verificación `APROBADO`; completar §6 Evidencia y solicitar confirmación de cierre al humano (Puerta 2). *(delegated verifier)*
 
 ---
 
 ## 6. Evidencia
 
-*(Se completa al implementar y verificar cada tramo antes de la Puerta 2.)*
-
-- **Tests por BR:** pendiente (BR-18 a BR-26).
-- **Comandos de verificación (§2 AGENTS):** pendiente.
-- **Commits en `feat/m5-pos`:** pendiente.
-- **Verificación independiente / 4R (C18):** pendiente.
+- **Tests por BR:**
+  - **BR-18** (venta por kg, etiqueta EAN-13 con prefijo configurable y pieza entera): `tests/Unit/Sales/ScaleBarcodeParserTest.php`, `tests/Feature/Inventory/InventorySalesExtensionTest.php`, `tests/Feature/Sales/SaleFlowAndSyncTest.php`, `tests/js/offline-pos.test.ts`, `tests/js/pos-workspace.test.ts`.
+  - **BR-19** (pagos mixtos Bs/USD, `Σ pagos ≥ total`, vuelto en otra moneda a tasa de la venta): `tests/Unit/Sales/SaleCalculatorTest.php`, `tests/Feature/Sales/SaleFlowAndSyncTest.php`, `tests/Feature/Sales/CashSessionTest.php`, `tests/js/offline-pos.test.ts`.
+  - **BR-20** (IGTF desactivado por defecto, configurable y aplicado solo sobre porción cubierta con métodos sujetos a IGTF): `tests/Unit/Sales/SaleCalculatorTest.php`, `tests/Feature/Sales/CustomerAndPaymentMethodTest.php`, `tests/Feature/Filament/SalesResourcesTest.php`, `tests/js/offline-pos.test.ts`.
+  - **BR-21** (cierre de caja esperado vs contado por método descontando vueltos, diferencias y auditoría C15): `tests/Feature/Sales/CashSessionTest.php`, `tests/Feature/Filament/SalesResourcesTest.php`.
+  - **BR-22** (recibo POS con estructura venezolana que nunca dice «factura» ni «SENIAT»): `tests/js/sale-receipt.test.ts`, `tests/js/pos-workspace.test.ts`.
+  - **BR-23** (consumidor final con cédula; contribuyente con RIF y razón social): `tests/Feature/Sales/CustomerAndPaymentMethodTest.php`, `tests/Feature/Sales/SaleFlowAndSyncTest.php`, `tests/Feature/Filament/SalesResourcesTest.php`.
+  - **BR-24** (conversión a Bs línea por línea half-up, cierre en Bs, totales por alícuota y tasa BCV C13): `tests/Unit/Sales/SaleCalculatorTest.php`, `tests/Feature/Sales/SaleFlowAndSyncTest.php`, `tests/js/offline-pos.test.ts`.
+  - **BR-25** (talonario manual opcional, carga diferida, alerta de duplicados sin inventario de talonarios y contingencia tras 18-abr-2027 vía `FiscalGateway` C7): `tests/Feature/Fiscal/ManualBookletFiscalGatewayTest.php`, `tests/Feature/Sales/SaleFlowAndSyncTest.php`, `tests/Feature/Filament/SalesResourcesTest.php`.
+  - **BR-26** (PWA instalable sin dependencias nuevas, IndexedDB + Service Worker, recarga offline segura, sincronización idempotente con recálculo y registro de discrepancias, bloqueo de cierre con pendientes): `tests/Feature/Sales/SaleFlowAndSyncTest.php`, `tests/Feature/Sales/CashSessionTest.php`, `tests/js/offline-pos.test.ts`, `tests/js/pos-workspace.test.ts`, `tests/js/pos-components.test.ts`.
+  - **Transversales (`BR-03`, `C6`, `C9`, `C10`, `C12`, `C14`, `C15`):** `tests/Architecture/{C6NoClientInCodeTest,C9NoFloatTest,C14NoRoleHelpersTest}.php`, `tests/Feature/Settings/UserHistoryForeignKeysTest.php`, `tests/Feature/Sales/SaleFlowAndSyncTest.php` (anulación + devoluciones parciales sucesivas sin fuga de centavos ni desborde de lotes).
+- **Comandos de verificación (§2 AGENTS):**
+  - `./vendor/bin/sail artisan test` → **620/620 passed** (3.692 assertions, PostgreSQL `testing`).
+  - `./vendor/bin/sail composer types:check` → **0 errors** (Larastan nivel 6).
+  - `./vendor/bin/sail pint --test` → **passed**.
+  - `./vendor/bin/sail pnpm test` → **11/11 archivos, 78/78 passed** (Vitest).
+  - `./vendor/bin/sail pnpm build` → **built in 836ms** (Vite 8).
+  - **GGA pre-commit:** omitido con `--no-verify` por instrucción explícita del humano (`saltemos la verificacion gga`) debido a que `PROVIDER="gemini"` en `.gga` no tiene credenciales configuradas aún; sustituido por verificación independiente C18 / 4R completa.
+- **Commits en `feat/m5-pos`:**
+  - `8c13a74` — `docs(rules): enmendar BR-24 para conversion a Bs por linea y cierre en Bs`
+  - `737481d` — `docs(M5): aprobar documento ODD de POS PWA offline y factura manual`
+  - `bb8fc81` — `feat(M5): migraciones, settings, metodos de pago y clientes [BR-19][BR-20][BR-23]`
+  - `0065432` — `feat(M5): motor de calculo, parser EAN-13, FEFO piezas/offline y modulo fiscal [BR-18][BR-19][BR-20][BR-24][BR-25]`
+  - `022049a` — `feat(M5): sesiones de caja, ventas, anulacion, devolucion y API POS [BR-18..BR-26]`
+  - `4260b58` — `feat(M5): recursos Filament de metodos de pago, clientes, ventas, cajas y ajustes POS [BR-18..BR-25]`
+  - `6018d80` — `feat(M5): componentes Vue de design.md, PosWorkspace y recibo BR-22 [BR-18..BR-25]`
+  - `51e7a68` — `feat(M5): PWA instalable, IndexedDB, cola idempotente y Service Worker offline [BR-26]`
+  - `c53ce9b` — `fix(M5): corregir hallazgos C18/4R de offline, devoluciones, concurrencia y permisos [BR-21..BR-26]`
+- **Verificación independiente / 4R (C18):** ronda 1 detectó 4 críticos (#1 recarga offline sin `loadSnapshot`, #2 residuo C9 y lotes C10 en devoluciones parciales sucesivas, #3 race conditions de `client_uuid` y cierre de caja, #4 autorización C14 en factura diferida) + 5 medios (#5 SW warm cache y guardia de redirects, #6 `CashSessionPolicy` `pos.close-any`, #7 método efectivo requerido para vuelto online, #8 contingencia post 18-abr-2027 y duplicado de `control_number`, #9 `parseScaled`/`formatScaled` y contraste pill IGTF). Todos corregidos en `c53ce9b`; re-verificación independiente **APROBADO (0 hallazgos bloqueantes)**.
+- **Siguiente paso:** pruebas manuales del humano en tablet/escritorio (Puerta 2 de AGENTS §4.3), push/PR cuando lo autorice, y luego iniciar **M5b (Cuentas por cobrar con abonos, BR-29 a BR-35)**.
 - **Log:**
   - `L1` (2026-11-30): «de acuerdo al business rules, constitutions y roadmap arranquemos con M5».
   - `L2` (2026-11-30): «respecto a los tiempos de cada feat no quiero que sea un bloquante o que eso, te detanga al ejecutar el desarrollo recuerda que esas horas son referenciasa para cobrar pero al final se llego a un acuerdo y la idea es que el sistema sea 100% funcional,optimo y quede completo». → Actualizada recomendación de DEC-09 a opción A (incluir `VoidSaleAction` y `ReturnSaleAction` completos en M5).
   - `L3` (2026-11-30): «a pesar de que el recibo no es un documento fiscal por el momento, me gustaria que conserve una estructura similar a una factura fiscal actual» (adjuntadas 3 fotos de tickets fiscales reales en VE). → Incorporada estructura de `SaleReceipt.vue` (encabezado empresa RIF/dirección desde `CompanySettings`, datos cliente, líneas con `(E)`/`%`, bloque Exento/BI/IVA/Subtotal/Total, formas de pago y pie, cumpliendo BR-22 sin decir «factura» ni «SENIAT»).
   - `L4` (2026-11-30): «el campo para cargar el nro de factura de talonario debe ser opcional... ok si dejemoslo a aparte entonces vamos con las DEC y demosle play a crear lo que falta, es importante tener consistencia en diseño y prototipo, que sea un diseño moderno intuitivo, con una experiencia de usuario optima». → Puerta 1 aprobada con `DEC-01`..`DEC-11` resueltas y M5b separado. Rama `feat/m5-pos` creada desde `main`.
+  - `L5` (2026-11-30): «saltemos la verificacion gga». → Commits ejecutados con `--no-verify` manteniendo Pest, Larastan, Pint, Vitest, Vite build y verificación independiente C18/4R completos.
