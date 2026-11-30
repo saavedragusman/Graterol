@@ -198,4 +198,33 @@ describe('PosWorkspace (BR-18, BR-19, BR-22, BR-25, BR-26)', () => {
         expect(wrapper.text()).toContain('Distribuidora Demo, C.A.');
         expect(wrapper.text()).toContain('Filete de pollo');
     });
+
+    it('permite digitar peso y confirmar usando el teclado físico de la PC en la hoja de pesaje [BR-18]', async () => {
+        Object.defineProperty(window.navigator, 'onLine', { value: true, configurable: true });
+
+        const wrapper = mount(PosWorkspace, {
+            props: {
+                bootstrap: makeSnapshot(),
+                auth: { user: { id: 2, name: 'Ana Cajera', permissions: ['pos.sell', 'pos.close-own'] } },
+            },
+        });
+        await flushPromises();
+
+        // Abre Filete de pollo.
+        await wrapper.findAll('button').find((b) => b.text().includes('Filete de pollo'))!.trigger('click');
+
+        // Digita 1,5 en el teclado físico y presiona Enter.
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: '1' }));
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: '.' }));
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: '5' }));
+        await flushPromises();
+
+        expect(wrapper.text()).toContain('1,5');
+
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+        await flushPromises();
+
+        expect(wrapper.text()).toContain('1,500 kg');
+        wrapper.unmount();
+    });
 });

@@ -1091,6 +1091,49 @@ function handleBeforeInstallPrompt(event: Event): void {
     deferredInstallPrompt.value = event as BeforeInstallPromptEvent;
 }
 
+function handlePhysicalKeydown(event: KeyboardEvent): void {
+    if (!weighSheetOpen.value || weighMode.value !== 'manual' || !activeProduct.value) {
+        return;
+    }
+    if (event.ctrlKey || event.metaKey || event.altKey) {
+        return;
+    }
+
+    const target = event.target as HTMLElement | null;
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
+        return;
+    }
+
+    if (/^[0-9]$/.test(event.key)) {
+        event.preventDefault();
+        handleKeypadPress(event.key);
+        return;
+    }
+
+    if (event.key === ',' || event.key === '.') {
+        event.preventDefault();
+        handleKeypadPress(',');
+        return;
+    }
+
+    if (event.key === 'Backspace') {
+        event.preventDefault();
+        handleKeypadBackspace();
+        return;
+    }
+
+    if (event.key === 'Delete') {
+        event.preventDefault();
+        keypadInput.value = '';
+        return;
+    }
+
+    if (event.key === 'Enter' && weighPreview.value.valid) {
+        event.preventDefault();
+        addActiveProductToCart();
+    }
+}
+
 async function triggerInstallPwa(): Promise<void> {
     if (!deferredInstallPrompt.value) {
         return;
@@ -1127,12 +1170,14 @@ onMounted(async () => {
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
     window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+    window.addEventListener('keydown', handlePhysicalKeydown);
 });
 
 onUnmounted(() => {
     window.removeEventListener('online', handleOnline);
     window.removeEventListener('offline', handleOffline);
     window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+    window.removeEventListener('keydown', handlePhysicalKeydown);
 });
 </script>
 
