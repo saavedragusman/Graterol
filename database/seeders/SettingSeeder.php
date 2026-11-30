@@ -29,6 +29,11 @@ class SettingSeeder extends Seeder
             'inventory.allow_sale_without_stock' => 'false',
             // DEC-09 (1 A): días para considerar un lote «por vencer».
             'inventory.expiry_alert_days' => '3',
+            // M5 (BR-18, BR-20, BR-25): configuración inicial del POS y facturación manual.
+            CompanySettings::IGTF_ENABLED => CompanySettings::DEFAULT_IGTF_ENABLED,
+            CompanySettings::IGTF_RATE => CompanySettings::DEFAULT_IGTF_RATE,
+            CompanySettings::SCALE_EAN13_PREFIX => CompanySettings::DEFAULT_SCALE_EAN13_PREFIX,
+            CompanySettings::REQUIRE_MANUAL_INVOICE => CompanySettings::DEFAULT_REQUIRE_MANUAL_INVOICE,
         ];
 
         foreach ($defaults as $key => $value) {

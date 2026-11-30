@@ -370,8 +370,8 @@ Conservará el orden y bloques de un ticket fiscal venezolano para resultar fami
 
 ### Tramo 1 — Base de datos, Settings, Métodos de pago y Clientes (~4 h)
 - [x] **5.1.1** *(depende de DEC-01)* Si DEC-01 = B, enmendar `docs/business/business-rules.md` BR-24 en commit propio previo. *(inline)*
-- [ ] **5.1.2** *(BR-18, BR-19, BR-20, BR-23; depende de DEC-02, DEC-03, DEC-08)* Migraciones: `payment_methods`, `products.plu_code`, `customers`, `cash_sessions`, `cash_session_counts`, `sales`, `sale_lines`, `sale_payments`, `fiscal_documents`; nuevas claves en `SettingSeeder` y `CompanySettings`; nuevos casos en `PermissionKey` y `RolePermissionSeeder`. *(inline)*
-- [ ] **5.1.3** *(BR-19, BR-23; depende de 5.1.2)* Modelos, Enums, Policies y Actions de `PaymentMethod` y `Customer` (`UpsertCustomerAction` con validación cédula vs RIF + razón social), más seeder de métodos de pago y tests Pest `BR-23`. *(inline)*
+- [x] **5.1.2** *(BR-18, BR-19, BR-20, BR-23; depende de DEC-02, DEC-03, DEC-08)* Migraciones: `payment_methods`, `products.plu_code`, `customers`, `cash_sessions`, `cash_session_counts`, `sales`, `sale_lines`, `sale_payments`, `fiscal_documents`; nuevas claves en `SettingSeeder` y `CompanySettings`; nuevos casos en `PermissionKey` y `RolePermissionSeeder`. *(inline)*
+- [x] **5.1.3** *(BR-19, BR-23; depende de 5.1.2)* Modelos, Enums, Policies y Actions de `PaymentMethod` y `Customer` (`UpsertCustomerAction` con validación cédula vs RIF + razón social), más seeder de métodos de pago y tests Pest `BR-23`. *(inline)*
 
 ### Tramo 2 — Motor de cálculo, balanza EAN-13, Inventario y Fiscal (~5 h)
 - [ ] **5.2.1** *(BR-01, BR-19, BR-20, BR-24, C9; depende de DEC-01, DEC-05, DEC-06)* TDD estricto: `SaleCalculator` (`BcMath\Number`, cero `float`, sin fuga de centavos: exento, base gravable, IVA por alícuota, IGTF opcional, pagos mixtos USD/Bs y vuelto en otra moneda) + suite Pest `BR-19`, `BR-20`, `BR-24`. *(inline)*

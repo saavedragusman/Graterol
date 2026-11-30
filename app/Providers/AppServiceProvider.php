@@ -16,12 +16,16 @@ use App\Domain\Purchasing\Models\Purchase;
 use App\Domain\Purchasing\Models\Supplier;
 use App\Domain\Purchasing\Policies\PurchasePolicy;
 use App\Domain\Purchasing\Policies\SupplierPolicy;
+use App\Domain\Sales\Models\Customer;
+use App\Domain\Sales\Policies\CustomerPolicy;
 use App\Domain\Settings\CompanySettings;
 use App\Domain\Settings\Models\AuditLog;
 use App\Domain\Settings\Models\ExchangeRate;
+use App\Domain\Settings\Models\PaymentMethod;
 use App\Domain\Settings\Models\Role;
 use App\Domain\Settings\Policies\AuditLogPolicy;
 use App\Domain\Settings\Policies\ExchangeRatePolicy;
+use App\Domain\Settings\Policies\PaymentMethodPolicy;
 use App\Domain\Settings\Policies\RolePolicy;
 use App\Domain\Settings\Policies\UserPolicy;
 use App\Models\User;
@@ -58,6 +62,8 @@ class AppServiceProvider extends ServiceProvider
         Gate::policy(InventoryCount::class, InventoryCountPolicy::class);
         Gate::policy(AuditLog::class, AuditLogPolicy::class);
         Gate::policy(ExchangeRate::class, ExchangeRatePolicy::class);
+        Gate::policy(PaymentMethod::class, PaymentMethodPolicy::class);
+        Gate::policy(Customer::class, CustomerPolicy::class);
         Gate::policy(Role::class, RolePolicy::class);
         Gate::policy(User::class, UserPolicy::class);
     }

@@ -20,6 +20,11 @@ class CompanySettings
     // Texto libre bajo el nombre (p. ej. ciudad o sede); opcional.
     public const SUBTITLE = 'company.subtitle';
 
+    // C6 / BR-22: datos fiscales de la empresa para el recibo del POS y comprobantes.
+    public const RIF = 'company.rif';
+
+    public const FISCAL_ADDRESS = 'company.fiscal_address';
+
     public const LOGO_PATH = 'company.logo_path';
 
     public const FAVICON_PATH = 'company.favicon_path';
@@ -37,6 +42,17 @@ class CompanySettings
     // S10: moneda que los formularios y Actions de compras y precios usan como valor inicial.
     public const DEFAULT_CURRENCY = 'catalog.default_currency';
 
+    // M5 (BR-20, DEC-06): IGTF desactivado por defecto.
+    public const IGTF_ENABLED = 'sales.igtf_enabled';
+
+    public const IGTF_RATE = 'sales.igtf_rate';
+
+    // M5 (BR-18, DEC-02): prefijo de 2 dígitos para etiquetas EAN-13 de balanza.
+    public const SCALE_EAN13_PREFIX = 'pos.scale_ean13_prefix';
+
+    // M5 (BR-25, DEC-07): factura manual opcional por defecto.
+    public const REQUIRE_MANUAL_INVOICE = 'fiscal.require_manual_invoice_on_sale';
+
     /** @var list<string> */
     public const CURRENCIES = ['USD', 'VES'];
 
@@ -52,6 +68,14 @@ class CompanySettings
 
     public const DEFAULT_CURRENCY_VALUE = 'USD';
 
+    public const DEFAULT_IGTF_ENABLED = 'false';
+
+    public const DEFAULT_IGTF_RATE = '3.00';
+
+    public const DEFAULT_SCALE_EAN13_PREFIX = '20';
+
+    public const DEFAULT_REQUIRE_MANUAL_INVOICE = 'false';
+
     public const LOGO_DIRECTORY = 'branding';
 
     // \z y no $: $ acepta un salto de línea final.
@@ -61,6 +85,8 @@ class CompanySettings
     public const KEYS = [
         self::NAME,
         self::SUBTITLE,
+        self::RIF,
+        self::FISCAL_ADDRESS,
         self::LOGO_PATH,
         self::FAVICON_PATH,
         self::BRAND_COLOR,
@@ -68,6 +94,10 @@ class CompanySettings
         self::CHARCUTERIA_VAT_RATE,
         self::DEVIATION_THRESHOLD_PERCENT,
         self::DEFAULT_CURRENCY,
+        self::IGTF_ENABLED,
+        self::IGTF_RATE,
+        self::SCALE_EAN13_PREFIX,
+        self::REQUIRE_MANUAL_INVOICE,
     ];
 
     /** @var array<string, string>|null */
@@ -81,6 +111,40 @@ class CompanySettings
     public function subtitle(): ?string
     {
         return $this->get(self::SUBTITLE);
+    }
+
+    public function rif(): ?string
+    {
+        return $this->get(self::RIF);
+    }
+
+    public function fiscalAddress(): ?string
+    {
+        return $this->get(self::FISCAL_ADDRESS);
+    }
+
+    public function igtfEnabled(): bool
+    {
+        return $this->get(self::IGTF_ENABLED) === 'true';
+    }
+
+    public function igtfRate(): string
+    {
+        return $this->get(self::IGTF_RATE) ?? self::DEFAULT_IGTF_RATE;
+    }
+
+    public function scaleEan13Prefix(): string
+    {
+        $prefix = $this->get(self::SCALE_EAN13_PREFIX);
+
+        return $prefix !== null && preg_match('/^\d{2}\z/', $prefix) === 1
+            ? $prefix
+            : self::DEFAULT_SCALE_EAN13_PREFIX;
+    }
+
+    public function requireManualInvoiceOnSale(): bool
+    {
+        return $this->get(self::REQUIRE_MANUAL_INVOICE) === 'true';
     }
 
     public function brandColor(): string
@@ -143,6 +207,8 @@ class CompanySettings
         return [
             self::NAME => $this->get(self::NAME),
             self::SUBTITLE => $this->subtitle(),
+            self::RIF => $this->rif(),
+            self::FISCAL_ADDRESS => $this->fiscalAddress(),
             self::LOGO_PATH => $this->logoPath(),
             self::FAVICON_PATH => $this->faviconPath(),
             self::BRAND_COLOR => $this->brandColor(),
@@ -150,6 +216,10 @@ class CompanySettings
             self::CHARCUTERIA_VAT_RATE => $this->charcuteriaVatRate(),
             self::DEVIATION_THRESHOLD_PERCENT => $this->deviationThresholdPercent(),
             self::DEFAULT_CURRENCY => $this->defaultCurrency(),
+            self::IGTF_ENABLED => $this->igtfEnabled() ? 'true' : 'false',
+            self::IGTF_RATE => $this->igtfRate(),
+            self::SCALE_EAN13_PREFIX => $this->scaleEan13Prefix(),
+            self::REQUIRE_MANUAL_INVOICE => $this->requireManualInvoiceOnSale() ? 'true' : 'false',
         ];
     }
 

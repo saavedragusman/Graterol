@@ -14,6 +14,7 @@ class Product extends Model
 {
     protected $fillable = [
         'name',
+        'plu_code',
         'product_type',
         'unit',
         'product_category',

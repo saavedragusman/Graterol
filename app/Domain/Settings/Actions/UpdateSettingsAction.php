@@ -60,10 +60,17 @@ class UpdateSettingsAction
         return match ($key) {
             CompanySettings::NAME => $this->name($value),
             CompanySettings::SUBTITLE => $this->subtitle($value),
+            CompanySettings::RIF => $this->rif($value),
+            CompanySettings::FISCAL_ADDRESS => $this->fiscalAddress($value),
             CompanySettings::BRAND_COLOR, CompanySettings::ACCENT_COLOR => $this->color($key, $value),
             CompanySettings::LOGO_PATH, CompanySettings::FAVICON_PATH => $this->path($value),
-            CompanySettings::CHARCUTERIA_VAT_RATE, CompanySettings::DEVIATION_THRESHOLD_PERCENT => $this->percent($value),
+            CompanySettings::CHARCUTERIA_VAT_RATE,
+            CompanySettings::DEVIATION_THRESHOLD_PERCENT,
+            CompanySettings::IGTF_RATE => $this->percent($value),
             CompanySettings::DEFAULT_CURRENCY => $this->currency($value),
+            CompanySettings::IGTF_ENABLED,
+            CompanySettings::REQUIRE_MANUAL_INVOICE => $this->booleanString($value),
+            CompanySettings::SCALE_EAN13_PREFIX => $this->ean13Prefix($value),
             default => throw new InvalidArgumentException("Configuración desconocida: {$key}"),
         };
     }
@@ -88,6 +95,52 @@ class UpdateSettingsAction
         }
 
         return $subtitle === '' ? null : $subtitle;
+    }
+
+    private function rif(?string $value): ?string
+    {
+        $rif = strtoupper(trim((string) $value));
+
+        if ($rif === '') {
+            return null;
+        }
+
+        if (mb_strlen($rif) > 30) {
+            throw new InvalidArgumentException('El RIF tiene como máximo 30 caracteres.');
+        }
+
+        return $rif;
+    }
+
+    private function fiscalAddress(?string $value): ?string
+    {
+        $address = trim((string) $value);
+
+        if (mb_strlen($address) > 255) {
+            throw new InvalidArgumentException('La dirección fiscal tiene como máximo 255 caracteres.');
+        }
+
+        return $address === '' ? null : $address;
+    }
+
+    private function booleanString(?string $value): string
+    {
+        if (! in_array($value, ['true', 'false'], true)) {
+            throw new InvalidArgumentException('El valor debe ser "true" o "false".');
+        }
+
+        return $value;
+    }
+
+    private function ean13Prefix(?string $value): string
+    {
+        $prefix = trim((string) $value);
+
+        if (preg_match('/^\d{2}\z/', $prefix) !== 1) {
+            throw new InvalidArgumentException('El prefijo EAN-13 debe tener exactamente 2 dígitos numéricos.');
+        }
+
+        return $prefix;
     }
 
     private function color(string $key, ?string $value): string
