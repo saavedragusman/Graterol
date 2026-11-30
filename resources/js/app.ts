@@ -13,3 +13,11 @@ createInertiaApp({
             .mount(el);
     },
 });
+
+if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+        navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {
+            // El registro puede omitirse en entornos sin HTTPS fuera de localhost.
+        });
+    });
+}

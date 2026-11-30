@@ -1,0 +1,106 @@
+/* BR-26 (DEC-11 A): Service Worker nativo sin dependencias externas para el POS PWA. */
+const CACHE_NAME = 'erp-pos-shell-v1';
+const PRECACHE_URLS = [
+    '/manifest.webmanifest',
+    '/icons/pwa-icon.svg',
+    '/fonts/baloo-2-latin-700.woff2',
+    '/fonts/baloo-2-latin-800.woff2',
+    '/fonts/figtree-latin-400.woff2',
+    '/fonts/figtree-latin-600.woff2',
+    '/fonts/figtree-latin-700.woff2',
+];
+
+self.addEventListener('install', (event) => {
+    event.waitUntil(
+        caches
+            .open(CACHE_NAME)
+            .then((cache) => cache.addAll(PRECACHE_URLS))
+            .then(() => self.skipWaiting()),
+    );
+});
+
+self.addEventListener('activate', (event) => {
+    event.waitUntil(
+        caches
+            .keys()
+            .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+            .then(() => self.clients.claim()),
+    );
+});
+
+self.addEventListener('fetch', (event) => {
+    const request = event.request;
+    if (request.method !== 'GET') {
+        return;
+    }
+
+    const url = new URL(request.url);
+    if (url.origin !== self.location.origin) {
+        return;
+    }
+
+    // Oficina Filament requiere conexión (docs/design.md §2.5 y §4).
+    if (url.pathname.startsWith('/admin')) {
+        event.respondWith(
+            fetch(request).catch(
+                () =>
+                    new Response(
+                        '<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Necesita conexión</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#F7F3EE;color:#1F1A17;font-family:system-ui,sans-serif;padding:24px}main{max-width:420px;background:#fff;border:1px solid #E6DFD7;border-radius:20px;padding:24px;text-align:center}h1{margin:0 0 8px;font-size:20px}p{margin:0 0 16px;color:#6B625C;font-size:15px}a{display:inline-block;padding:12px 18px;border-radius:14px;background:#F6B01A;color:#2B1D00;font-weight:700;text-decoration:none}</style></head><body><main><h1>Necesita conexión</h1><p>La oficina requiere conexión al servidor para mostrar datos actualizados. El POS sigue disponible sin conexión.</p><a href="/pos">Ir al POS</a></main></body></html>',
+                        { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' } },
+                    ),
+            ),
+        );
+        return;
+    }
+
+    // Assets compilados de Vite, fuentes e íconos: cache-first con actualización.
+    if (
+        url.pathname.startsWith('/build/') ||
+        url.pathname.startsWith('/fonts/') ||
+        url.pathname.startsWith('/icons/') ||
+        url.pathname === '/manifest.webmanifest'
+    ) {
+        event.respondWith(
+            caches.match(request).then((cached) => {
+                if (cached) {
+                    return cached;
+                }
+                return fetch(request).then((response) => {
+                    if (response.ok) {
+                        const clone = response.clone();
+                        caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+                    }
+                    return response;
+                });
+            }),
+        );
+        return;
+    }
+
+    // Shell del POS (`/pos`): network-first con respaldo cacheado para abrir y vender sin internet.
+    if (url.pathname === '/pos' || url.pathname.startsWith('/pos/')) {
+        if (url.pathname === '/pos/bootstrap' || url.pathname.includes('/summary')) {
+            return;
+        }
+        event.respondWith(
+            fetch(request)
+                .then((response) => {
+                    if (response.ok && request.mode === 'navigate') {
+                        const clone = response.clone();
+                        caches.open(CACHE_NAME).then((cache) => cache.put('/pos', clone));
+                    }
+                    return response;
+                })
+                .catch(async () => {
+                    const cached = await caches.match('/pos');
+                    if (cached) {
+                        return cached;
+                    }
+                    return new Response('Sin conexión y sin copia local del POS. Abre /pos con internet una vez primero.', {
+                        status: 503,
+                        headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+                    });
+                }),
+        );
+    }
+});

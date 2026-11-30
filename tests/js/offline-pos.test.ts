@@ -1,0 +1,151 @@
+import { describe, expect, it } from 'vitest';
+import { createOfflineDb } from '@/lib/offlineDb';
+import { calculateProvisionalSale } from '@/lib/posCalculator';
+import type { PendingOfflineSalePayload, PosSaleDto } from '@/lib/posTypes';
+import { generateScaleBarcode, parseScaleBarcode } from '@/lib/scaleBarcode';
+import { createSyncManager, generateClientUuid } from '@/lib/syncQueue';
+
+describe('posCalculator (paridad con SaleCalculator PHP, BR-01 / BR-19 / BR-20 / BR-24)', () => {
+    it('calcula totales línea por línea en Bs, exento e IVA por alícuota sin float', () => {
+        const result = calculateProvisionalSale({
+            exchangeRate: '233.56',
+            lines: [
+                {
+                    productId: 1,
+                    productName: 'Filete de pollo',
+                    unit: 'kg',
+                    quantity: '1.500',
+                    unitPrice: '4.2000',
+                    priceCurrency: 'USD',
+                    taxRate: '0.00',
+                    isTaxExempt: true,
+                },
+                {
+                    productId: 2,
+                    productName: 'Muslo de pollo',
+                    unit: 'kg',
+                    quantity: '0.750',
+                    unitPrice: '3.1000',
+                    priceCurrency: 'USD',
+                    taxRate: '0.00',
+                    isTaxExempt: true,
+                },
+                {
+                    productId: 3,
+                    productName: 'Jamón de pierna',
+                    unit: 'kg',
+                    quantity: '0.500',
+                    unitPrice: '8.5000',
+                    priceCurrency: 'USD',
+                    taxRate: '16.00',
+                    isTaxExempt: false,
+                },
+            ],
+            payments: [
+                { paymentMethodId: 1, currency: 'VES', amount: '3165.91', appliesIgtf: false },
+            ],
+            igtfEnabled: false,
+            igtfRate: '3.00',
+        });
+
+        expect(result.exemptSubtotalVes).toBe('2014.46');
+        expect(result.taxableSubtotalVes).toBe('992.63');
+        expect(result.taxTotalVes).toBe('158.82');
+        expect(result.totalVes).toBe('3165.91');
+        expect(result.isCovered).toBe(true);
+        expect(result.changeAmount).toBe('0.00');
+    });
+
+    it('calcula IGTF solo sobre porción cubierta por divisa sin gravar el vuelto (BR-20)', () => {
+        const result = calculateProvisionalSale({
+            exchangeRate: '200.00',
+            lines: [
+                {
+                    productId: 1,
+                    productName: 'Pechuga',
+                    unit: 'kg',
+                    quantity: '1.000',
+                    unitPrice: '10.0000',
+                    priceCurrency: 'USD',
+                    taxRate: '0.00',
+                    isTaxExempt: true,
+                },
+            ],
+            payments: [
+                { paymentMethodId: 1, currency: 'VES', amount: '1000.00', appliesIgtf: false },
+                { paymentMethodId: 5, currency: 'USD', amount: '10.00', appliesIgtf: true },
+            ],
+            igtfEnabled: true,
+            igtfRate: '3.00',
+            changeCurrency: 'VES',
+        });
+
+        expect(result.igtfBaseVes).toBe('1000.00');
+        expect(result.igtfAmountVes).toBe('30.00');
+        expect(result.totalVes).toBe('2030.00');
+        expect(result.changeAmount).toBe('970.00');
+        expect(result.changeCurrency).toBe('VES');
+    });
+});
+
+describe('scaleBarcode (BR-18)', () => {
+    it('decodifica etiquetas EAN-13 con prefijo configurable y rechaza dígito verificador inválido', () => {
+        const code = generateScaleBarcode('22', '00105', '1.425');
+        const parsed = parseScaleBarcode(code, '22');
+
+        expect(parsed.prefix).toBe('22');
+        expect(parsed.pluCode).toBe('00105');
+        expect(parsed.weightKg).toBe('1.425');
+
+        expect(() => parseScaleBarcode(code, '20')).toThrow();
+        const invalid = `${code.slice(0, 12)}${(Number(code[12]) + 1) % 10}`;
+        expect(() => parseScaleBarcode(invalid, '22')).toThrow();
+    });
+});
+
+describe('syncQueue + offlineDb (BR-26)', () => {
+    it('encola ventas offline con client_uuid único, detecta factura repetida local y sincroniza idempotentemente', async () => {
+        const db = createOfflineDb(true);
+        const uuid = generateClientUuid();
+
+        const manager = createSyncManager(db, async (sales) =>
+            sales.map((s) => ({
+                client_uuid: s.client_uuid,
+                status: 'synced',
+                sale_id: 42,
+                sale_code: 'V-0042',
+                has_sync_discrepancy: true,
+            })),
+        );
+
+        const payload: PendingOfflineSalePayload = {
+            client_uuid: uuid,
+            cash_session_id: 1,
+            customer_id: null,
+            price_list: 'detail',
+            lines: [{ product_id: 1, quantity: '1.000' }],
+            payments: [{ payment_method_id: 1, amount: '800.00' }],
+            change_currency: 'VES',
+            change_payment_method_id: 1,
+            invoice_number: '000777',
+            control_number: '00-000777',
+            sold_at: '2026-11-30T18:00:00Z',
+            provisional: { exchange_rate: '200.00', total_ves: '800.00', total_usd: '4.00' },
+        };
+
+        const preview = {
+            code: 'LOCAL-1',
+            client_uuid: uuid,
+            status: 'pending_offline',
+        } as unknown as PosSaleDto;
+
+        await manager.enqueueSale(payload, preview);
+        expect((await manager.getPending()).length).toBe(1);
+        expect(await manager.hasInvoiceNumberInQueue('000777')).toBe(true);
+
+        const summary = await manager.syncAll();
+        expect(summary.synced).toBe(1);
+        expect(summary.discrepancies).toBe(1);
+        expect((await manager.getPending()).length).toBe(0);
+    });
+});
