@@ -89,7 +89,7 @@ class ViewSale extends ViewRecord
                     } elseif ($document->is_contingency) {
                         Notification::make()
                             ->title('Factura registrada como formato de contingencia')
-                            ->body('Posterior al 18-abr-2027 solo aplican formatos de contingencia (BR-25).')
+                            ->body('Posterior al 18-abr-2027 solo aplican formatos de contingencia.')
                             ->warning()
                             ->send();
                     } else {

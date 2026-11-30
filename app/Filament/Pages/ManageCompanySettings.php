@@ -114,7 +114,7 @@ class ManageCompanySettings extends Page
                                         ->maxLength(100),
                                     TextInput::make('rif')
                                         ->label('RIF (opcional)')
-                                        ->helperText('Se muestra en el encabezado del recibo (BR-22, C6).')
+                                        ->helperText('Se muestra en el encabezado del recibo.')
                                         ->placeholder('J-12345678-9')
                                         ->maxLength(30),
                                     TextInput::make('subtitle')
@@ -158,7 +158,7 @@ class ManageCompanySettings extends Page
                                     ->schema([
                                         TextInput::make('charcuteria_vat_rate')
                                             ->label('IVA de charcutería (%)')
-                                            ->helperText('Por defecto para charcutería (BR-05).')
+                                            ->helperText('Valor por defecto para productos nuevos de charcutería.')
                                             ->required()
                                             ->rule(self::percentRule()),
                                         TextInput::make('igtf_rate')
@@ -168,7 +168,7 @@ class ManageCompanySettings extends Page
                                             ->rule(self::percentRule()),
                                         Toggle::make('igtf_enabled')
                                             ->label('Activar IGTF')
-                                            ->helperText('Aplica IGTF sobre pagos en divisas con métodos marcados (BR-20).')
+                                            ->helperText('Aplica IGTF sobre pagos en divisas con métodos marcados.')
                                             ->columnSpanFull(),
                                     ]),
                                 Section::make('Punto de venta y facturación')
@@ -176,12 +176,12 @@ class ManageCompanySettings extends Page
                                     ->schema([
                                         TextInput::make('scale_ean13_prefix')
                                             ->label('Prefijo EAN-13 de balanza')
-                                            ->helperText('Dos dígitos iniciales de la etiqueta de peso (BR-18, defecto 20).')
+                                            ->helperText('Dos dígitos iniciales de la etiqueta de peso (por defecto 20).')
                                             ->required()
                                             ->regex('/^\d{2}\z/'),
                                         Toggle::make('require_manual_invoice_on_sale')
                                             ->label('Exigir factura manual al cobrar')
-                                            ->helperText('Desactivado por defecto: el n.º de talonario es opcional (BR-25).'),
+                                            ->helperText('Desactivado por defecto: el n.º de talonario es opcional.'),
                                     ]),
                                 Section::make('Monedas y despiece')
                                     ->columns(['default' => 1, 'sm' => 2])
@@ -194,7 +194,7 @@ class ManageCompanySettings extends Page
                                             ->in(CompanySettings::CURRENCIES),
                                         TextInput::make('deviation_threshold_percent')
                                             ->label('Umbral de desviación (puntos)')
-                                            ->helperText('Alerta de rendimiento frente a la plantilla (BR-11).')
+                                            ->helperText('Alerta de rendimiento frente a la plantilla de despiece.')
                                             ->required()
                                             ->rule(self::percentRule()),
                                     ]),

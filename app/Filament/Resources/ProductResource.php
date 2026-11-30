@@ -84,7 +84,7 @@ class ProductResource extends Resource
                     ->maxLength(20)
                     ->unique(ignoreRecord: true)
                     ->placeholder('00105')
-                    ->helperText('Opcional: código de 5 dígitos para etiquetas EAN-13 de balanza (BR-18).'),
+                    ->helperText('Opcional: código de 5 dígitos para etiquetas EAN-13 de balanza.'),
                 Select::make('product_type')->label('Tipo')
                     ->options(self::TYPE_LABELS)
                     ->required()
@@ -114,7 +114,7 @@ class ProductResource extends Resource
                 Toggle::make('active')->label('Activo')->default(true)->visibleOn('edit'),
             ]),
             Section::make('Precios')
-                ->description('El precio detal es el que usa el costeo del despiece (DEC-01). Se puede dejar vacío y configurarlo después.')
+                ->description('El precio detal es el que usa el costeo del despiece. Se puede dejar vacío y configurarlo después.')
                 ->columns(3)
                 ->schema([
                     Select::make('price_currency')->label('Moneda')

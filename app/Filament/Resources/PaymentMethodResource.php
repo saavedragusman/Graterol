@@ -88,7 +88,7 @@ class PaymentMethodResource extends Resource
                         ->default(false),
                     Toggle::make('applies_igtf')
                         ->label('Aplica IGTF')
-                        ->helperText('Sujeto a IGTF cuando el impuesto está activado en configuración (BR-20).')
+                        ->helperText('Sujeto a IGTF cuando el impuesto está activado en configuración.')
                         ->default(false),
                     Toggle::make('is_active')
                         ->label('Activo')

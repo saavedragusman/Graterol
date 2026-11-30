@@ -128,7 +128,7 @@
         <div role="alert" class="flex flex-col gap-2 rounded-[14px] bg-warning-soft px-4 py-3 text-sm text-warning dark:bg-amber-950/40 dark:text-amber-200">
             <div class="flex items-center gap-2 font-bold">
                 <x-filament::icon icon="heroicon-o-exclamation-triangle" class="h-5 w-5 shrink-0" />
-                <span>Diferencia registrada al sincronizar (BR-26)</span>
+                <span>Diferencia registrada al sincronizar</span>
             </div>
             @if ($detail['discrepancyRows'] !== [])
                 <div class="grid grid-cols-1 gap-2 text-xs tabular-nums sm:grid-cols-3">

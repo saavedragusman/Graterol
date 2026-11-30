@@ -1825,7 +1825,7 @@ onUnmounted(() => {
                         </div>
 
                         <AppNotice v-if="isAfterManualBookletDeadline" tone="warning">
-                            Desde el 19/04/2027 el facturero manual caducó: este registro se marcará como formato de contingencia (BR-25).
+                            Desde el 19/04/2027 el facturero manual caducó: este registro se marcará como formato de contingencia.
                         </AppNotice>
 
                         <AppNotice v-if="isInvoiceNumberDuplicate" tone="warning">
