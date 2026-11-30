@@ -19,6 +19,8 @@ it('keeps the stored string of every movement type [C10, DEC-04]', function () {
         'ShrinkageConfiscation' => 'shrinkage_confiscation',
         'CountAdjustment' => 'count_adjustment',
         'SaleOut' => 'sale_out',
+        'SaleVoid' => 'sale_void',
+        'SaleReturn' => 'sale_return',
     ]);
 });
 

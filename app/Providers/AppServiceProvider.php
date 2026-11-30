@@ -8,6 +8,10 @@ use App\Domain\Butchery\Policies\ButcheryOrderPolicy;
 use App\Domain\Butchery\Policies\ButcheryTemplatePolicy;
 use App\Domain\Catalog\Models\Product;
 use App\Domain\Catalog\Policies\ProductPolicy;
+use App\Domain\Fiscal\Contracts\FiscalGateway;
+use App\Domain\Fiscal\Gateways\ManualBookletFiscalGateway;
+use App\Domain\Fiscal\Models\FiscalDocument;
+use App\Domain\Fiscal\Policies\FiscalDocumentPolicy;
 use App\Domain\Inventory\Models\Batch;
 use App\Domain\Inventory\Models\InventoryCount;
 use App\Domain\Inventory\Policies\BatchPolicy;
@@ -43,6 +47,8 @@ class AppServiceProvider extends ServiceProvider
     {
         // C6: configuración de la empresa, leída una vez por request.
         $this->app->scoped(CompanySettings::class);
+        // C7: adaptador fiscal activo para MVP (BR-25); en M8 se intercambia por el adaptador SENIAT.
+        $this->app->bind(FiscalGateway::class, ManualBookletFiscalGateway::class);
     }
 
     /**
@@ -64,6 +70,7 @@ class AppServiceProvider extends ServiceProvider
         Gate::policy(ExchangeRate::class, ExchangeRatePolicy::class);
         Gate::policy(PaymentMethod::class, PaymentMethodPolicy::class);
         Gate::policy(Customer::class, CustomerPolicy::class);
+        Gate::policy(FiscalDocument::class, FiscalDocumentPolicy::class);
         Gate::policy(Role::class, RolePolicy::class);
         Gate::policy(User::class, UserPolicy::class);
     }

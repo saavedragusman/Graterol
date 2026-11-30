@@ -10,6 +10,11 @@ use App\Domain\Catalog\Unit;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
+/**
+ * @property ProductType $product_type
+ * @property Unit $unit
+ * @property ProductCategory $product_category
+ */
 class Product extends Model
 {
     protected $fillable = [

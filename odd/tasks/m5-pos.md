@@ -374,10 +374,10 @@ Conservará el orden y bloques de un ticket fiscal venezolano para resultar fami
 - [x] **5.1.3** *(BR-19, BR-23; depende de 5.1.2)* Modelos, Enums, Policies y Actions de `PaymentMethod` y `Customer` (`UpsertCustomerAction` con validación cédula vs RIF + razón social), más seeder de métodos de pago y tests Pest `BR-23`. *(inline)*
 
 ### Tramo 2 — Motor de cálculo, balanza EAN-13, Inventario y Fiscal (~5 h)
-- [ ] **5.2.1** *(BR-01, BR-19, BR-20, BR-24, C9; depende de DEC-01, DEC-05, DEC-06)* TDD estricto: `SaleCalculator` (`BcMath\Number`, cero `float`, sin fuga de centavos: exento, base gravable, IVA por alícuota, IGTF opcional, pagos mixtos USD/Bs y vuelto en otra moneda) + suite Pest `BR-19`, `BR-20`, `BR-24`. *(inline)*
-- [ ] **5.2.2** *(BR-18; depende de DEC-02)* TDD: `ScaleBarcodeParser` (EAN-13 con prefijo configurable + validación dígito verificador) + tests Pest `BR-18`. *(inline)*
-- [ ] **5.2.3** *(BR-14, BR-17, BR-18; depende de 5.1.2, DEC-04)* Extender `ConsumeStockFefoAction` (soporte `unit = piece` y modo offline sin pérdida) + `RestoreStockFromSaleAction` (`MovementType::SaleVoid`) + tests Pest. *(inline)*
-- [ ] **5.2.4** *(BR-25, C7; depende de 5.1.2, DEC-07)* Módulo `Fiscal`: `FiscalGateway`, `ManualBookletFiscalGateway`, `RegisterManualInvoiceAction` (alerta de duplicado sin inventario de talonarios + contingencia tras 18-abr-2027) + tests Pest `BR-25`. *(inline)*
+- [x] **5.2.1** *(BR-01, BR-19, BR-20, BR-24, C9; depende de DEC-01, DEC-05, DEC-06)* TDD estricto: `SaleCalculator` (`BcMath\Number`, cero `float`, sin fuga de centavos: exento, base gravable, IVA por alícuota, IGTF opcional, pagos mixtos USD/Bs y vuelto en otra moneda) + suite Pest `BR-19`, `BR-20`, `BR-24`. *(inline)*
+- [x] **5.2.2** *(BR-18; depende de DEC-02)* TDD: `ScaleBarcodeParser` (EAN-13 con prefijo configurable + validación dígito verificador) + tests Pest `BR-18`. *(inline)*
+- [x] **5.2.3** *(BR-14, BR-17, BR-18; depende de 5.1.2, DEC-04)* Extender `ConsumeStockFefoAction` (soporte `unit = piece` y modo offline sin pérdida) + `RestoreStockFromSaleAction` (`MovementType::SaleVoid`) + tests Pest. *(inline)*
+- [x] **5.2.4** *(BR-25, C7; depende de 5.1.2, DEC-07)* Módulo `Fiscal`: `FiscalGateway`, `ManualBookletFiscalGateway`, `RegisterManualInvoiceAction` (alerta de duplicado sin inventario de talonarios + contingencia tras 18-abr-2027) + tests Pest `BR-25`. *(inline)*
 
 ### Tramo 3 — Caja, Ventas, Anulación y Sincronización Backend (~6 h)
 - [ ] **5.3.1** *(BR-21, C12, C15; depende de 5.1.2, 5.1.3, DEC-08)* TDD estricto: `OpenCashSessionAction` y `CloseCashSessionAction` (esperado = fondo + pagos − vueltos por método, conteo, diferencias, bloqueo de edición y `AuditLog`) + tests Pest `BR-21`. *(inline)*

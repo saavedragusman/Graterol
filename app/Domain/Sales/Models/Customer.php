@@ -11,6 +11,8 @@ use Illuminate\Database\Eloquent\Model;
 /**
  * BR-23: clientes para facturación/recibos en mostrador y oficina.
  * Preparado para extenderse en M5b (crédito, límite y plazo).
+ *
+ * @property CustomerType $type
  */
 class Customer extends Model
 {
