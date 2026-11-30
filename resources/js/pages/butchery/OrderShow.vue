@@ -136,23 +136,29 @@ function lineError(lineId: number): string | undefined {
             :title="order.code"
             :subtitle="`Lote ${order.batch.code} · ${order.batch.product.name}`"
             back-href="/butchery/orders"
+            :columns="2"
         >
             <template #trailing>
                 <StatusBadge :tone="statusTone">{{ statusLabel }}</StatusBadge>
             </template>
             <HeaderStat label="Entrada" :value="`${formatKg(order.input_weight_kg)} kg`" />
-            <HeaderStat label="Costo lote">
+            <HeaderStat label="Carnicero" :value="order.butcher.name" />
+            <HeaderStat label="Costo lote" class="col-span-2">
                 <MoneyAmount :usd="inputCost.usd" :bs="inputCost.bs" :rate="inputCost.rate" tone="on-dark" />
             </HeaderStat>
-            <HeaderStat label="Carnicero" :value="order.butcher.name" />
         </AppHeader>
 
-        <main class="mx-auto flex w-full max-w-xl flex-1 flex-col gap-3 px-4 pb-32 pt-3.5">
+        <main
+            :class="[
+                'mx-auto flex w-full max-w-xl flex-1 flex-col gap-3 px-4 pt-3.5',
+                !isOpen ? 'pb-6' : errors.close ? 'pb-52' : 'pb-36',
+            ]"
+        >
             <section class="flex flex-col gap-2 rounded-[20px] bg-surface px-4 py-3.5 tabular-nums">
                 <div class="flex items-baseline justify-between">
                     <span class="text-[14px] font-semibold">Registrado</span>
                     <span class="text-[14px]">
-                        <strong class="text-[22px] font-bold">{{ formatKg(registeredKg) }}</strong>
+                        <strong class="font-display text-[22px] font-bold">{{ formatKg(registeredKg) }}</strong>
                         <span class="text-ink-muted"> de {{ formatKg(order.input_weight_kg) }} kg</span>
                     </span>
                 </div>
@@ -163,9 +169,9 @@ function lineError(lineId: number): string | undefined {
                 </div>
             </section>
 
-            <h2 class="mx-0.5 mt-1 text-[20px] font-bold">Cortes · real frente a plantilla</h2>
+            <h2 class="mx-0.5 mt-1 font-display text-[20px] font-bold">Cortes · real frente a plantilla</h2>
 
-            <section class="flex flex-col rounded-[20px] bg-surface py-1 tabular-nums">
+            <section class="flex flex-col overflow-hidden rounded-[20px] bg-surface py-1 tabular-nums">
                 <div
                     v-for="line in order.lines"
                     :key="line.id"
@@ -187,7 +193,11 @@ function lineError(lineId: number): string | undefined {
                         </span>
                     </div>
 
-                    <div v-if="line.actual_weight_kg === null && isOpen" class="flex items-end gap-3 pb-1">
+                    <form
+                        v-if="line.actual_weight_kg === null && isOpen"
+                        class="flex items-start gap-3 pb-1"
+                        @submit.prevent="registerWeight(line.id)"
+                    >
                         <AppInput
                             v-model="weightInput[line.id]"
                             class="flex-1"
@@ -199,14 +209,15 @@ function lineError(lineId: number): string | undefined {
                             :error="lineError(line.id)"
                         />
                         <AppButton
-                            variant="accent"
+                            type="submit"
+                            variant="primary"
                             :disabled="weightInput[line.id] === '' || registering[line.id]"
-                            class="mb-px"
+                            class="mt-[26px]"
                             @click="registerWeight(line.id)"
                         >
-                            Registrar
+                            {{ registering[line.id] ? 'Guardando…' : 'Registrar' }}
                         </AppButton>
-                    </div>
+                    </form>
                 </div>
             </section>
 
@@ -228,7 +239,7 @@ function lineError(lineId: number): string | undefined {
                 <AppNotice tone="warning">{{ errors.close }}</AppNotice>
             </template>
             <AppButton variant="accent" size="lg" :disabled="!allWeighed || closing" @click="closeOrder">
-                Cerrar orden
+                {{ closing ? 'Cerrando…' : 'Cerrar orden' }}
             </AppButton>
         </StickyActionBar>
     </div>

@@ -2,11 +2,12 @@
 // Íconos en SVG en línea, estilo Lucide, trazo de 2 px. Sin librería ni CDN (BR-26).
 import { computed } from 'vue';
 
-export type IconName = 'arrow-left' | 'alert-triangle' | 'info' | 'chevron-right' | 'package' | 'truck' | 'scale';
+export type IconName = 'arrow-left' | 'alert-triangle' | 'check' | 'info' | 'chevron-right' | 'package' | 'truck' | 'scale';
 
 const paths: Record<IconName, string[]> = {
     'arrow-left': ['M19 12H5', 'M11 18l-6-6 6-6'],
     'alert-triangle': ['M12 3 2 20h20z', 'M12 10v4', 'M12 17h.01'],
+    check: ['M20 6 9 17l-5-5'],
     info: ['M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0', 'M12 11v5', 'M12 8h.01'],
     'chevron-right': ['m9 18 6-6-6-6'],
     package: ['M21 8l-9-5-9 5v8l9 5 9-5z', 'M3.3 7.5 12 12.5l8.7-5', 'M12 22V12'],

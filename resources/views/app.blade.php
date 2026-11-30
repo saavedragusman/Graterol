@@ -3,7 +3,7 @@
 <html lang="{{ str_replace('_', '-', app()->getLocale()) }}">
     <head>
         <meta charset="utf-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 
         <title inertia>{{ $company->name() }}</title>
         @if ($company->faviconUrl())
@@ -15,7 +15,7 @@
         <style>html:root { --brand: {{ $company->brandColor() }}; --accent: {{ $company->accentColor() }}; }</style>
         @inertiaHead
     </head>
-    <body class="antialiased">
+    <body class="bg-canvas font-sans text-ink antialiased">
         @inertia
     </body>
 </html>

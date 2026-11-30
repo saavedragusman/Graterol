@@ -8,8 +8,10 @@ withDefaults(
         title: string;
         subtitle?: string;
         backHref?: string;
+        backLabel?: string;
+        columns?: 2 | 3;
     }>(),
-    { variant: 'task' },
+    { variant: 'task', backLabel: 'Volver', columns: 3 },
 );
 </script>
 
@@ -25,25 +27,25 @@ withDefaults(
                 <Link
                     v-if="backHref"
                     :href="backHref"
-                    aria-label="Volver"
+                    :aria-label="backLabel"
                     :class="[
-                        'flex h-11 w-11 shrink-0 items-center justify-center rounded-[14px] focus-visible:outline-2 focus-visible:outline-offset-2',
+                        'flex h-11 w-11 shrink-0 items-center justify-center rounded-[14px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2',
                         variant === 'floor'
-                            ? 'bg-white/15 text-surface outline-surface'
-                            : 'bg-canvas text-ink outline-brand',
+                            ? 'bg-surface/15 text-surface outline-surface hover:bg-surface/20 active:bg-surface/25'
+                            : 'bg-canvas text-ink outline-brand hover:bg-line-soft active:bg-line',
                     ]"
                 >
                     <AppIcon name="arrow-left" />
                 </Link>
                 <div class="flex min-w-0 flex-1 flex-col">
-                    <h1 class="truncate text-[22px] font-bold leading-tight">{{ title }}</h1>
+                    <h1 class="truncate font-display text-[22px] font-bold leading-tight">{{ title }}</h1>
                     <p v-if="subtitle" :class="['truncate text-[13px]', variant === 'floor' ? 'text-surface/85' : 'text-ink-muted']">
                         {{ subtitle }}
                     </p>
                 </div>
                 <slot name="trailing" />
             </div>
-            <div v-if="$slots.default" class="grid grid-cols-3 gap-2 tabular-nums">
+            <div v-if="$slots.default" :class="['grid gap-2 tabular-nums', columns === 2 ? 'grid-cols-2' : 'grid-cols-3']">
                 <slot />
             </div>
         </div>
