@@ -15,7 +15,9 @@ class InventoryMovement extends Model
         'type',
         'quantity',
         'unit_cost',
+        'total_cost',
         'user_id',
+        'responsible_user_id',
         'reference_type',
         'reference_id',
         'reason',
@@ -27,6 +29,7 @@ class InventoryMovement extends Model
         return [
             'quantity' => 'decimal:3',
             'unit_cost' => 'decimal:4',
+            'total_cost' => 'decimal:2',
             'occurred_at' => 'datetime',
         ];
     }
@@ -45,5 +48,15 @@ class InventoryMovement extends Model
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    /**
+     * Quien pesó o responde por la merma (DEC-05); `user` es quien registra.
+     *
+     * @return BelongsTo<User, $this>
+     */
+    public function responsible(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'responsible_user_id');
     }
 }

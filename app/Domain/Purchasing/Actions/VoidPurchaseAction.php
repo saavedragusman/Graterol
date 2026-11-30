@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Domain\Purchasing\Actions;
 
 use App\Domain\Inventory\Models\InventoryMovement;
+use App\Domain\Inventory\MovementType;
 use App\Domain\Purchasing\Models\Purchase;
 use App\Domain\Settings\Models\AuditLog;
 use Illuminate\Support\Facades\DB;
@@ -31,7 +32,7 @@ class VoidPurchaseAction
 
             foreach ($lines as $line) {
                 if ($line->batch->movements->count() > 1) {
-                    throw new RuntimeException("El lote {$line->batch->code} ya tiene movimientos; la corrección va por un ajuste de inventario (M4), no por anular la compra.");
+                    throw new RuntimeException("El lote {$line->batch->code} ya tiene movimientos; registre una merma o un conteo del lote para corregirlo, no anule la compra.");
                 }
             }
 
@@ -40,7 +41,7 @@ class VoidPurchaseAction
 
                 InventoryMovement::create([
                     'batch_id' => $line->batch_id,
-                    'type' => 'purchase_void',
+                    'type' => MovementType::PurchaseVoid->value,
                     'quantity' => bcmul((string) $entryMovement->quantity, '-1', 3),
                     'unit_cost' => $entryMovement->unit_cost,
                     'user_id' => $voidedByUserId,

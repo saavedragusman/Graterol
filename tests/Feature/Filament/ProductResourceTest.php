@@ -167,3 +167,13 @@ it('preselects the configured default currency in the price form [S10]', functio
 
     Livewire::test(CreateProduct::class)->assertFormSet(['price_currency' => 'VES']);
 });
+
+it('renders TaxBadge labels for exempt and taxable products in the list [BR-05]', function () {
+    prUser('administrador');
+    (new CreateProductAction)->execute('Lomito', ProductType::Derived, Unit::Kilogram, ProductCategory::NaturalMeat);
+    (new CreateProductAction)->execute('Jamón', ProductType::Resale, Unit::Kilogram, ProductCategory::Charcuteria);
+
+    Livewire::test(ListProducts::class)
+        ->assertSee('(E) Exento')
+        ->assertSee('IVA 16 %');
+});

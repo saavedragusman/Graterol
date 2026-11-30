@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace App\Domain\Inventory\Actions;
 
+use App\Domain\Inventory\BatchCodeGenerator;
 use App\Domain\Inventory\Models\Batch;
 use App\Domain\Inventory\Models\InventoryMovement;
+use App\Domain\Inventory\MovementType;
 use App\Support\ValueObjects\Money;
 use App\Support\ValueObjects\UnitAmount;
 use Carbon\CarbonInterface;
@@ -38,7 +40,7 @@ class CreateLotFromPurchaseLineAction
 
         return DB::transaction(function () use ($sourceType, $sourceId, $productId, $pieces, $receivedWeightKg, $totalCost, $currency, $exchangeRate, $userId, $expiresOn, $unitCost) {
             $batch = Batch::create([
-                'code' => "{$sourceType}-{$sourceId}",
+                'code' => (new BatchCodeGenerator)->next(),
                 'product_id' => $productId,
                 'source_type' => $sourceType,
                 'source_id' => $sourceId,
@@ -54,7 +56,7 @@ class CreateLotFromPurchaseLineAction
 
             InventoryMovement::create([
                 'batch_id' => $batch->id,
-                'type' => 'purchase_in',
+                'type' => MovementType::PurchaseIn->value,
                 'quantity' => $receivedWeightKg,
                 'unit_cost' => $unitCost,
                 'user_id' => $userId,

@@ -159,16 +159,18 @@ final class Money
 
         $value = DecimalScale::parse($amount);
         $rateNumber = new Number($rate);
+        // La tasa va sin prefijo «Bs» porque acompaña la línea en Bs («Bs 4.246,12 · tasa 233,56», m-cobro.html).
+        $rateDisplay = self::rounded($rate)->toDisplayString();
 
         if ($isUsd) {
             $converted = self::rounded($value * $rateNumber);
 
-            return ['usd' => $original, 'bs' => self::label('VES').' '.$converted->toDisplayString(), 'rate' => self::display($rate, 'VES')];
+            return ['usd' => $original, 'bs' => self::label('VES').' '.$converted->toDisplayString(), 'rate' => $rateDisplay];
         }
 
         $converted = self::rounded($value->div($rateNumber, 10));
 
-        return ['usd' => self::label('USD').' '.$converted->toDisplayString(), 'bs' => $original, 'rate' => self::display($rate, 'VES')];
+        return ['usd' => self::label('USD').' '.$converted->toDisplayString(), 'bs' => $original, 'rate' => $rateDisplay];
     }
 
     /**

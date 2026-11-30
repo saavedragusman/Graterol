@@ -6,6 +6,8 @@ use App\Domain\Catalog\Actions\CreateProductAction;
 use App\Domain\Catalog\ProductCategory;
 use App\Domain\Catalog\ProductType;
 use App\Domain\Catalog\Unit;
+use App\Domain\Inventory\Models\Batch;
+use App\Domain\Inventory\Models\InventoryMovement;
 use App\Domain\Purchasing\Actions\CreatePurchaseAction;
 use App\Domain\Purchasing\Models\Purchase;
 use App\Domain\Purchasing\Models\Supplier;
@@ -154,4 +156,73 @@ it('rejects viewing the receipt page for a purchase that is no longer draft [C12
     $this->actingAs($user)
         ->get("/purchasing/receipts/{$purchase->id}")
         ->assertNotFound();
+});
+
+// M4/DEC-12/BR-14: fecha de vencimiento opcional por línea en la recepción.
+
+it('creates the lot with the expiry date sent for the line [BR-14][DEC-12]', function () {
+    $user = carniceroUser();
+    $purchase = aDraftPurchaseForReceipt();
+    $line = $purchase->lines->first();
+
+    $this->actingAs($user)
+        ->post("/purchasing/receipts/{$purchase->id}/confirm", [
+            'lines' => [['id' => $line->id, 'received_weight_kg' => '98.000', 'expires_on' => '2026-12-15']],
+        ])
+        ->assertRedirect('/purchasing/receipts');
+
+    $batch = Batch::findOrFail($line->fresh()->batch_id);
+
+    expect($batch->getRawOriginal('expires_at'))->toStartWith('2026-12-15 00:00:00')
+        ->and($line->fresh()->expires_on->format('Y-m-d'))->toBe('2026-12-15');
+});
+
+it('leaves expires_at null when no date is sent [BR-14][DEC-12]', function () {
+    $user = carniceroUser();
+    $purchase = aDraftPurchaseForReceipt();
+    $line = $purchase->lines->first();
+
+    $this->actingAs($user)
+        ->post("/purchasing/receipts/{$purchase->id}/confirm", [
+            'lines' => [['id' => $line->id, 'received_weight_kg' => '98.000', 'expires_on' => null]],
+        ])
+        ->assertRedirect('/purchasing/receipts');
+
+    expect(Batch::findOrFail($line->fresh()->batch_id)->expires_at)->toBeNull();
+});
+
+it('rejects an invalid expiry date and creates no lot nor movement [BR-14][DEC-12]', function () {
+    $user = carniceroUser();
+    $purchase = aDraftPurchaseForReceipt();
+    $line = $purchase->lines->first();
+    $batches = Batch::count();
+    $movements = InventoryMovement::count();
+
+    $this->actingAs($user)
+        ->post("/purchasing/receipts/{$purchase->id}/confirm", [
+            'lines' => [['id' => $line->id, 'received_weight_kg' => '98.000', 'expires_on' => '15/12/2026']],
+        ])
+        ->assertInvalid(['lines.0.expires_on']);
+
+    expect($purchase->fresh()->status)->toBe('draft')
+        ->and(Batch::count())->toBe($batches)
+        ->and(InventoryMovement::count())->toBe($movements);
+});
+
+it('stores the expiry date per line [BR-14][DEC-12]', function () {
+    $user = carniceroUser();
+    $purchase = aDraftPurchaseWithTwoLinesForReceipt();
+    [$first, $second] = $purchase->lines->all();
+
+    $this->actingAs($user)
+        ->post("/purchasing/receipts/{$purchase->id}/confirm", [
+            'lines' => [
+                ['id' => $first->id, 'received_weight_kg' => '98.000', 'expires_on' => '2026-12-15'],
+                ['id' => $second->id, 'received_weight_kg' => '44.000', 'received_pieces' => 3, 'expires_on' => '2027-01-20'],
+            ],
+        ])
+        ->assertRedirect('/purchasing/receipts');
+
+    expect(Batch::findOrFail($first->fresh()->batch_id)->getRawOriginal('expires_at'))->toStartWith('2026-12-15 00:00:00')
+        ->and(Batch::findOrFail($second->fresh()->batch_id)->getRawOriginal('expires_at'))->toStartWith('2027-01-20 00:00:00');
 });

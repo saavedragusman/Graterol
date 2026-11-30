@@ -18,6 +18,6 @@ const above = computed(() => isAboveThreshold(props.deviation, props.threshold))
         :class="['inline-flex items-center gap-1 text-[12px] font-bold tabular-nums', above ? 'text-warning' : 'text-success']"
     >
         <AppIcon v-if="above" name="alert-triangle" :size="14" />
-        {{ formatPoints(deviation) }}
+        {{ formatPoints(deviation) }}<span v-if="above" class="sr-only"> (fuera de umbral)</span>
     </span>
 </template>

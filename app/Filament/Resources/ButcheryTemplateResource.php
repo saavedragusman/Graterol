@@ -10,6 +10,7 @@ use App\Domain\Catalog\ProductType;
 use App\Filament\Resources\ButcheryTemplateResource\Pages\CreateButcheryTemplate;
 use App\Filament\Resources\ButcheryTemplateResource\Pages\EditButcheryTemplate;
 use App\Filament\Resources\ButcheryTemplateResource\Pages\ListButcheryTemplates;
+use App\Support\Formatting\EsVeNumberFormatter;
 use BackedEnum;
 use Filament\Actions\EditAction;
 use Filament\Forms\Components\Repeater;
@@ -106,8 +107,10 @@ class ButcheryTemplateResource extends Resource
             ->columns([
                 TextColumn::make('rawMaterial.name')->label('Materia prima')->searchable()->sortable(),
                 TextColumn::make('name')->label('Nombre')->searchable(),
-                TextColumn::make('expected_shrinkage_percent')->label('Merma esperada (%)'),
-                TextColumn::make('lines_count')->label('Cortes'),
+                TextColumn::make('expected_shrinkage_percent')->label('Merma esperada (%)')
+                    ->alignEnd()
+                    ->formatStateUsing(fn (?string $state): string => $state === null ? '—' : EsVeNumberFormatter::format($state, 2).' %'),
+                TextColumn::make('lines_count')->label('Cortes')->alignEnd(),
                 IconColumn::make('is_active')->label('Activa')->boolean(),
             ])
             ->defaultSort('raw_material_product_id')

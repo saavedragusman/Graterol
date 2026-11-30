@@ -28,6 +28,8 @@ class ConfirmReceiptRequest extends FormRequest
             'lines.*.id' => ['required', 'integer'],
             'lines.*.received_weight_kg' => ['required', 'numeric', 'gt:0'],
             'lines.*.received_pieces' => ['nullable', 'integer', 'min:0'],
+            // DEC-12/BR-14: vencimiento opcional; se acepta cualquier fecha válida (sin regla de fecha pasada).
+            'lines.*.expires_on' => ['nullable', 'date_format:Y-m-d'],
         ];
     }
 

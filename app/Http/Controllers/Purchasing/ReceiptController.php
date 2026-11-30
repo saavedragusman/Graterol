@@ -8,6 +8,7 @@ use App\Domain\Purchasing\Actions\ReceivePurchaseAction;
 use App\Domain\Purchasing\Models\Purchase;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Purchasing\ConfirmReceiptRequest;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\Gate;
 use Inertia\Inertia;
@@ -55,6 +56,10 @@ class ReceiptController extends Controller
             $receivedByLine[$line['id']] = [
                 'received_weight_kg' => (string) $line['received_weight_kg'],
                 'received_pieces' => $line['received_pieces'] ?? null,
+                // Fecha pura a medianoche UTC; sin convertir a America/Caracas.
+                'expires_on' => filled($line['expires_on'] ?? null)
+                    ? CarbonImmutable::createFromFormat('!Y-m-d', $line['expires_on'], 'UTC')
+                    : null,
             ];
         }
 

@@ -2,7 +2,7 @@
  * Tema de la oficina (Filament 5) — docs/design.md §2.5.
  * Solo se sobrescribe lo que lista el diseño: encabezado, menú lateral, tablas,
  * badges, filtros/campos y tarjetas de estadísticas. Todo lo demás queda como Filament.
- * Los colores salen únicamente de los tokens de app.css (C6): ningún hex de marca aquí.
+ * Los colores salen únicamente de los tokens de app.css (C6): ningún color literal aquí.
  */
 @import '../../../../vendor/filament/filament/resources/css/theme.css';
 /* Tokens (§2.4) y fuentes locales (§2.2) compartidos con la PWA. */
@@ -11,9 +11,9 @@
 @source '../../../../app/Filament/**/*';
 @source '../../../../resources/views/filament/**/*';
 
-/* Los tokens de superficie solo existen en modo claro (S6): el oscuro queda en Filament. */
-:root {
-    --font-sans: 'Figtree', ui-sans-serif, system-ui, sans-serif;
+/* Alpine: oculta lo que aún no debe verse hasta que el componente arranca (selector de lotes del conteo). */
+[x-cloak] {
+    display: none !important;
 }
 
 /* Fuentes del diseño en todo el panel. */
@@ -21,24 +21,36 @@
     font-family: var(--font-sans);
 }
 
-/* --- Fondo y tipografía (solo modo claro) --- */
+/* Contenedor principal de oficina alineado con el ancho de escritorio de los prototipos (1680 px). */
+.fi-main.erp-main-width {
+    max-width: 105rem;
+}
+
+/* --- Fondo y tipografía (solo modo claro; el oscuro queda en Filament, §2.5) --- */
 html:not(.dark) .fi-body {
     background-color: var(--canvas);
     color: var(--ink);
 }
 
-/* --- Encabezado de página: Baloo 2 800, brand-strong --- */
+/* --- Encabezado de página: Baloo 2 800, 34 px en escritorio, brand-strong en modo claro --- */
 .fi-header-heading {
-    font-family: 'Baloo 2', ui-sans-serif, system-ui, sans-serif;
+    font-family: var(--font-display);
     font-weight: 800;
     line-height: 1.1;
+}
+@media (min-width: 640px) {
+    .fi-header-heading {
+        font-size: 2.125rem;
+    }
 }
 html:not(.dark) .fi-header-heading {
     color: var(--brand-strong);
 }
+.fi-header-subheading {
+    font-size: 0.875rem;
+}
 html:not(.dark) .fi-header-subheading {
     color: var(--ink-muted);
-    font-size: 0.875rem;
 }
 
 /* --- Menú lateral: brand-night, ítem activo en brand --- */
@@ -60,7 +72,9 @@ html:not(.dark) .fi-header-subheading {
 .fi-sidebar-item.fi-sidebar-item-has-url > .fi-sidebar-item-btn:focus-visible {
     background-color: color-mix(in oklab, white 8%, transparent);
 }
-.fi-sidebar-item.fi-active > .fi-sidebar-item-btn {
+.fi-sidebar-item.fi-active > .fi-sidebar-item-btn,
+.fi-sidebar-item.fi-active.fi-sidebar-item-has-url > .fi-sidebar-item-btn:hover,
+.fi-sidebar-item.fi-active.fi-sidebar-item-has-url > .fi-sidebar-item-btn:focus-visible {
     background-color: var(--brand);
 }
 .fi-sidebar-item.fi-active > .fi-sidebar-item-btn > .fi-sidebar-item-label,
@@ -79,12 +93,38 @@ html:not(.dark) .fi-header-subheading {
     color: color-mix(in oklab, white 70%, var(--brand-night));
 }
 
-/* --- Tablas: filas de 44 px, divisores line-soft, cifras tabulares --- */
+/* --- Tablas y secciones: planas en modo claro, filas de 44 px, divisores line-soft --- */
+html:not(.dark) .fi-ta-ctn,
+html:not(.dark) .fi-section:not(.fi-section-not-contained):not(.fi-aside),
+html:not(.dark) .fi-section:not(.fi-section-not-contained).fi-aside > .fi-section-content-ctn {
+    background-color: var(--surface);
+    border-radius: 1.375rem;
+    box-shadow: none;
+    --tw-ring-color: var(--line);
+}
+html:not(.dark) .fi-ta-ctn .fi-ta-header,
+html:not(.dark) .fi-ta-ctn .fi-ta-header-toolbar,
+html:not(.dark) .fi-ta-ctn .fi-pagination {
+    border-color: var(--line);
+}
 .fi-ta-table {
     font-variant-numeric: tabular-nums;
 }
 .fi-ta-cell {
     height: 2.75rem; /* 44 px */
+}
+.fi-ta-text:not(.fi-inline) {
+    padding-block: 0.625rem;
+}
+@media (min-width: 640px) {
+    .fi-ta-table-stacked-on-mobile .fi-ta-text:not(.fi-inline) {
+        padding-block: 0.625rem;
+    }
+}
+.fi-ta-cell:has(.fi-ta-actions),
+.fi-ta-cell:has(.fi-ta-record-checkbox),
+.fi-ta-cell.fi-ta-selection-cell {
+    padding-block: 0.625rem;
 }
 .fi-ta-header-cell {
     text-transform: uppercase;
@@ -95,6 +135,10 @@ html:not(.dark) .fi-header-subheading {
 html:not(.dark) .fi-ta-header-cell {
     color: var(--ink-muted);
 }
+html:not(.dark) .fi-ta-table,
+html:not(.dark) .fi-ta-table > thead,
+html:not(.dark) .fi-ta-table > tbody,
+html:not(.dark) .fi-ta-table > thead > tr,
 html:not(.dark) .fi-ta-table > tbody > tr,
 html:not(.dark) .fi-ta-table > tbody > tr > td {
     border-color: var(--line-soft);
@@ -105,21 +149,143 @@ html:not(.dark) .fi-ta-table > tbody > tr > td {
     text-align: end;
 }
 
-/* --- Badges: fondo *-soft con texto del tono (StatusBadge, §3) --- */
-html:not(.dark) .fi-badge.fi-color-success { background-color: var(--success-soft); color: var(--success); }
-html:not(.dark) .fi-badge.fi-color-warning { background-color: var(--warning-soft); color: var(--warning); }
-html:not(.dark) .fi-badge.fi-color-info { background-color: var(--info-soft); color: var(--info); }
-html:not(.dark) .fi-badge.fi-color-danger,
-html:not(.dark) .fi-badge.fi-color-primary { background-color: var(--brand-soft); color: var(--brand); }
-.fi-badge.fi-color {
+/* --- Badges: píldora con fondo *-soft y texto del tono (StatusBadge, §3) --- */
+.fi-badge {
     --tw-ring-color: transparent;
     border-radius: 999px;
     font-weight: 700;
 }
+html:not(.dark) .fi-badge:not(.fi-color) {
+    background-color: var(--canvas);
+    color: var(--ink-muted);
+}
+html:not(.dark) .fi-badge.fi-color-success { background-color: var(--success-soft); color: var(--success); }
+html:not(.dark) .fi-badge.fi-color-warning { background-color: var(--warning-soft); color: var(--warning); }
+html:not(.dark) .fi-badge.fi-color-info { background-color: var(--info-soft); color: var(--info); }
+html:not(.dark) .fi-badge.fi-color-accent { background-color: var(--accent-soft); color: var(--on-accent-soft); }
+html:not(.dark) .fi-badge.fi-color-danger,
+html:not(.dark) .fi-badge.fi-color-primary { background-color: var(--brand-soft); color: var(--brand); }
 
-/* --- Filtros y campos: foco con anillo brand --- */
-html:not(.dark) .fi-input-wrp:focus-within {
+/* --- Botones, campos y filtros: consistentes con guia-visual.html (§2.3, §2.5, §4) --- */
+.fi-btn {
+    border: 1.5px solid transparent;
+    border-radius: 0.875rem; /* 14 px */
+    box-shadow: none;
+    cursor: pointer;
+    font-weight: 600;
+    gap: 0.5rem;
+    min-height: 2.75rem; /* 44 px */
+    padding-inline: 1.125rem; /* 18 px */
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.fi-btn.fi-size-sm {
+    min-height: 2.25rem;
+    border-radius: 0.75rem;
+    padding-inline: 0.875rem;
+}
+.fi-btn.fi-size-xs {
+    min-height: 2rem;
+    border-radius: 0.625rem;
+    padding-inline: 0.625rem;
+}
+.fi-btn.fi-size-lg,
+.fi-btn.fi-size-xl {
+    border-radius: 1rem; /* 16 px */
+    gap: 0.625rem;
+    padding-inline: 1.25rem;
+}
+.fi-btn:not(.fi-disabled):not([disabled]):focus-visible {
+    outline: 2px solid var(--brand);
+    outline-offset: 2px;
+}
+.fi-btn-group > .fi-btn {
+    border-radius: 0;
+}
+.fi-btn-group > .fi-btn:nth-child(1 of .fi-btn) {
+    border-start-start-radius: 0.875rem;
+    border-end-start-radius: 0.875rem;
+}
+.fi-btn-group > .fi-btn:nth-last-child(1 of .fi-btn) {
+    border-start-end-radius: 0.875rem;
+    border-end-end-radius: 0.875rem;
+}
+/* Primario y peligro sólidos (guia-visual.html «Confirmar»): brand exacto -> brand-strong al pasar el cursor. */
+.fi-btn.fi-color-primary:not(.fi-outlined):not(label):not([aria-pressed]),
+.fi-btn.fi-color-danger:not(.fi-outlined):not(label):not([aria-pressed]) {
+    background-color: var(--brand);
+    border-color: transparent;
+    color: white;
+}
+.fi-btn.fi-color-primary:not(.fi-outlined):not(label):not([aria-pressed]):not(.fi-disabled):not([disabled]):hover,
+.fi-btn.fi-color-danger:not(.fi-outlined):not(label):not([aria-pressed]):not(.fi-disabled):not([disabled]):hover {
+    background-color: var(--brand-strong);
+    color: white;
+}
+.fi-btn.fi-color-primary:not(.fi-outlined):not(label):not([aria-pressed]) > .fi-icon,
+.fi-btn.fi-color-danger:not(.fi-outlined):not(label):not([aria-pressed]) > .fi-icon {
+    color: white;
+}
+/* CTA accent (guia-visual.html «Cobrar»): siempre sobre fondo accent con texto e ícono en on-accent en negrita. */
+.fi-btn.fi-color-accent:not(.fi-outlined):not(label):not([aria-pressed]) {
+    background-color: var(--accent);
+    border-color: transparent;
+    color: var(--on-accent);
+    font-weight: 700;
+}
+.fi-btn.fi-color-accent:not(.fi-outlined):not(label):not([aria-pressed]):not(.fi-disabled):not([disabled]):hover {
+    background-color: color-mix(in oklab, var(--accent) 88%, black);
+    color: var(--on-accent);
+}
+.fi-btn.fi-color-accent:not(.fi-outlined):not(label):not([aria-pressed]) > .fi-icon {
+    color: var(--on-accent);
+}
+/* Botones outline (guia-visual.html «Pesar»): fondo surface en modo claro, borde 1.5 px sin sombra ni anillo extra. */
+html:not(.dark) .fi-btn.fi-outlined {
+    --tw-ring-color: transparent;
+    background-color: var(--surface);
+    border-color: var(--line);
+    box-shadow: none;
+    color: var(--ink);
+}
+html:not(.dark) .fi-btn.fi-outlined:not(.fi-disabled):not([disabled]):hover {
+    background-color: var(--canvas);
+}
+html:not(.dark) .fi-btn.fi-outlined.fi-color-primary,
+html:not(.dark) .fi-btn.fi-outlined.fi-color-danger {
+    background-color: var(--surface);
+    border-color: var(--brand);
+    color: var(--brand);
+}
+html:not(.dark) .fi-btn.fi-outlined.fi-color-primary > .fi-icon,
+html:not(.dark) .fi-btn.fi-outlined.fi-color-danger > .fi-icon {
+    color: var(--brand);
+}
+html:not(.dark) .fi-btn.fi-outlined.fi-color-primary:not(.fi-disabled):not([disabled]):hover,
+html:not(.dark) .fi-btn.fi-outlined.fi-color-danger:not(.fi-disabled):not([disabled]):hover {
+    background-color: var(--brand-soft);
+    color: var(--brand-strong);
+}
+/* Botones neutros / cancelar en modo claro: misma familia plana con borde line. */
+html:not(.dark) .fi-btn:not(.fi-color):not(.fi-outlined):not(label):not([aria-pressed]) {
+    --tw-ring-color: transparent;
+    background-color: var(--surface);
+    border-color: var(--line);
+    color: var(--ink);
+}
+html:not(.dark) .fi-btn:not(.fi-color):not(.fi-outlined):not(label):not([aria-pressed]):not(.fi-disabled):not([disabled]):hover {
+    background-color: var(--canvas);
+}
+.fi-input-wrp {
+    min-height: 2.5rem;
+    border-radius: 0.75rem;
+}
+html:not(.dark) .fi-input-wrp {
+    box-shadow: none;
+    --tw-ring-color: var(--line);
+}
+html:not(.dark) .fi-input-wrp:not(.fi-disabled):not(:has(.fi-ac-action:focus)):focus-within {
     --tw-ring-color: var(--brand);
+    --tw-ring-width: 2px;
 }
 
 /* --- Tarjetas de estadísticas (KpiCard, §3): rótulo 14/600 muted, valor display 26–36 --- */
@@ -127,6 +293,7 @@ html:not(.dark) .fi-wi-stats-overview-stat {
     background-color: var(--surface);
     border-radius: 1.25rem;
     box-shadow: none;
+    --tw-ring-color: transparent;
 }
 .fi-wi-stats-overview-stat-label {
     font-size: 0.875rem;
@@ -136,10 +303,11 @@ html:not(.dark) .fi-wi-stats-overview-stat-label {
     color: var(--ink-muted);
 }
 .fi-wi-stats-overview-stat-value {
-    font-family: 'Baloo 2', ui-sans-serif, system-ui, sans-serif;
+    font-family: var(--font-display);
     font-size: clamp(1.625rem, 2.2vw, 2.25rem);
     font-weight: 700;
     line-height: 1.1;
+    font-variant-numeric: tabular-nums;
 }
 
 /* --- Tarjeta «Tasa BCV» al pie del menú (d-dashboard.html) --- */
@@ -160,6 +328,8 @@ html:not(.dark) .fi-wi-stats-overview-stat-label {
 .erp-sidebar-rate__value {
     font-family: var(--font-display);
     font-size: 22px;
+    font-weight: 700;
+    line-height: 1.1;
     color: var(--accent);
 }
 
@@ -167,6 +337,8 @@ html:not(.dark) .fi-wi-stats-overview-stat-label {
 .erp-brand-subtitle {
     margin-inline-start: 12px;
     font-size: 13px;
+}
+html:not(.dark) .erp-brand-subtitle {
     color: var(--ink-muted);
 }
 

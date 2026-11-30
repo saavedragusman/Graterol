@@ -47,6 +47,9 @@ class HandleInertiaRequests extends Middleware
                 'name' => $company->name(),
                 'logoUrl' => $company->logoUrl(),
             ],
+            'flash' => [
+                'status' => fn (): ?string => is_string($status = $request->session()->get('status')) ? $status : null,
+            ],
         ];
     }
 }

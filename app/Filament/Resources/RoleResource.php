@@ -147,8 +147,8 @@ class RoleResource extends Resource
             ->columns([
                 TextColumn::make('name')->label('Nombre')->searchable()->sortable(),
                 IconColumn::make('is_system')->label('Sistema')->boolean(),
-                TextColumn::make('users_count')->label('Usuarios')->sortable(),
-                TextColumn::make('permissions_count')->label('Permisos')->sortable(),
+                TextColumn::make('users_count')->label('Usuarios')->alignEnd()->sortable(),
+                TextColumn::make('permissions_count')->label('Permisos')->alignEnd()->sortable(),
             ])
             ->defaultSort('name')
             ->recordActions([

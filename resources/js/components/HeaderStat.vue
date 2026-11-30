@@ -5,7 +5,7 @@ defineProps<{ label: string; value?: string }>();
 </script>
 
 <template>
-    <div class="flex min-w-0 flex-col rounded-[14px] bg-white/10 px-3 py-2.5">
+    <div class="flex min-w-0 flex-col rounded-[14px] bg-surface/10 px-3 py-2.5">
         <span class="text-[12px] text-surface/85">{{ label }}</span>
         <slot>
             <strong class="truncate text-[17px]">{{ value }}</strong>

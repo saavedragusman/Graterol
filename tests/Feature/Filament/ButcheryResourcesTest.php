@@ -154,8 +154,8 @@ it('shows a closed order with its lines, deviation and allocated cost [BR-09 to 
     Livewire::test(ViewButcheryOrder::class, ['record' => $order->getKey()])
         ->assertSuccessful()
         ->assertSee('Filete')
-        ->assertSee('9.000')
-        ->assertSee('-10.00');
+        ->assertSee('9,000')
+        ->assertSee('-10,00');
 });
 
 it('voids a closed order only with a reason and a proper permission [BR-03][C12]', function () {
@@ -200,8 +200,46 @@ it('shows the allocated cost in USD with the Bs line using the lot frozen rate [
     $user = bfUser('administrador');
     $order = bfOrderWithOutput($user);
 
-    // Lote en Bs 20,00 con tasa congelada 85,50 → $ 0,23 arriba y Bs 20,00 debajo.
+    // Lote en Bs 20,00 con tasa congelada 85,50 → $ 0,23 arriba y Bs 20,00 debajo (tasa sin doble Bs).
     Livewire::test(ViewButcheryOrder::class, ['record' => $order->getKey()])
         ->assertSee('$ 0,23')
-        ->assertSee('Bs 20,00');
+        ->assertSee('Bs 20,00')
+        ->assertSee('tasa 85,50')
+        ->assertDontSee('tasa Bs')
+        ->assertSee('1 de 1 cortes pesados')
+        ->assertSeeHtml('bg-warning-soft');
+});
+
+it('shows the desktop m-despiece layout and info notice for an open order', function () {
+    $user = bfUser('administrador');
+    $chicken = createRawMaterial();
+    $filete = createCut('Filete');
+
+    (new CreateButcheryTemplateAction)->execute(
+        rawMaterialProductId: $chicken->id,
+        name: 'Pollo abierto',
+        expectedShrinkagePercent: '3.00',
+        lines: [['cut_product_id' => $filete->id, 'expected_yield_percent' => '97.00']],
+        createdByUserId: $user->id,
+    );
+
+    $batch = (new CreateLotFromPurchaseLineAction)->execute(
+        sourceType: 'purchase_line',
+        sourceId: 99,
+        productId: $chicken->id,
+        pieces: null,
+        receivedWeightKg: '20.000',
+        totalCost: '56.0000',
+        currency: 'USD',
+        exchangeRate: '85.5000',
+        userId: $user->id,
+    );
+
+    $order = (new OpenButcheryOrderAction)->execute(batchId: $batch->id, inputWeightKg: '20.000', butcherId: $user->id);
+
+    Livewire::test(ViewButcheryOrder::class, ['record' => $order->getKey()])
+        ->assertSuccessful()
+        ->assertSee('Abierta')
+        ->assertSee('0 de 1 cortes pesados')
+        ->assertSee('Al cerrar, el costo de $ 56,00 se reparte por valor de mercado de cada corte.');
 });

@@ -10,6 +10,8 @@ use App\Domain\Catalog\Models\Product;
 use App\Domain\Catalog\ProductType;
 use App\Domain\Inventory\Models\Batch;
 use App\Domain\Inventory\Models\InventoryMovement;
+use App\Domain\Inventory\MovementType;
+use App\Domain\Inventory\Queries\StockBalance;
 use BcMath\Number;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -87,7 +89,7 @@ class OpenButcheryOrderAction
 
             InventoryMovement::create([
                 'batch_id' => $batch->id,
-                'type' => 'butchery_in',
+                'type' => MovementType::ButcheryIn->value,
                 'quantity' => (string) $input->mul(new Number('-1')),
                 'unit_cost' => $batch->unit_cost,
                 'user_id' => $butcherId,
@@ -102,12 +104,8 @@ class OpenButcheryOrderAction
 
     private function availableBalance(int $batchId): Number
     {
-        $balance = new Number('0');
-
-        foreach (InventoryMovement::where('batch_id', $batchId)->get(['quantity']) as $movement) {
-            $balance = $balance->add(new Number((string) $movement->quantity));
-        }
-
-        return $balance;
+        // BR-14: el saldo sale solo de StockBalance. Ya estamos dentro de la
+        // transacción con el lote bloqueado (lockForUpdate), así que se relee con la variante bloqueada.
+        return new Number((new StockBalance)->forBatchLocked($batchId));
     }
 }

@@ -8,6 +8,8 @@ use App\Domain\Settings\CompanySettings;
 use App\Domain\Settings\Models\Role;
 use App\Models\User;
 use Database\Seeders\RolePermissionSeeder;
+use Filament\Facades\Filament;
+use Filament\Support\Colors\Color;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 
@@ -129,4 +131,27 @@ it('styles a thin scrollbar with the brand color through the token, not a hex [S
     expect($css)->toContain('scrollbar-width: thin')
         ->and($css)->toMatch('/scrollbar-color:\s*var\(--brand\)/')
         ->and($css)->toContain('::-webkit-scrollbar');
+});
+
+it('registers the complete semantic color palette, layout widths and 2.75rem logo height in the admin panel [S2]', function () {
+    $panel = Filament::getPanel('admin');
+    $colors = $panel->getColors();
+
+    expect(array_keys($colors))->toContain('primary', 'accent', 'success', 'warning', 'info', 'danger', 'gray')
+        ->and($colors['gray'])->toBe(Color::Stone)
+        ->and($panel->getBrandLogoHeight())->toBe('2.75rem')
+        ->and($panel->getSidebarWidth())->toBe('15rem')
+        ->and($panel->getMaxContentWidth())->toBe('erp-main-width')
+        ->and((string) file_get_contents(resource_path('css/filament/admin/theme.css')))->toContain('max-width: 105rem;');
+});
+
+it('styles consistent flat buttons (accent, primary and 1.5px outline) through design tokens [S3]', function () {
+    $theme = (string) file_get_contents(resource_path('css/filament/admin/theme.css'));
+
+    expect($theme)->toContain('border: 1.5px solid transparent;')
+        ->and($theme)->toContain('border-radius: 0.875rem;')
+        ->and($theme)->toContain('.fi-btn.fi-color-accent:not(.fi-outlined)')
+        ->and($theme)->toContain('.fi-btn.fi-color-primary:not(.fi-outlined)')
+        ->and($theme)->toContain('html:not(.dark) .fi-btn.fi-outlined.fi-color-primary')
+        ->and($theme)->toContain('background-color: var(--surface);');
 });

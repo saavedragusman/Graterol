@@ -14,6 +14,7 @@ use App\Domain\Settings\Models\ExchangeRate;
 use App\Filament\Resources\ProductResource\Pages\CreateProduct;
 use App\Filament\Resources\ProductResource\Pages\EditProduct;
 use App\Filament\Resources\ProductResource\Pages\ListProducts;
+use App\Support\Formatting\EsVeNumberFormatter;
 use App\Support\ValueObjects\Money;
 use BackedEnum;
 use Filament\Actions\EditAction;
@@ -126,8 +127,25 @@ class ProductResource extends Resource
                     ->formatStateUsing(fn (ProductCategory $state): string => self::CATEGORY_LABELS[$state->value]),
                 TextColumn::make('unit')->label('Unidad')
                     ->formatStateUsing(fn (Unit $state): string => self::UNIT_LABELS[$state->value]),
-                IconColumn::make('is_tax_exempt')->label('Exento')->boolean(),
+                // TaxBadge de docs/design.md §3: (E) Exento en success; IVA según la alícuota en info (BR-05).
+                TextColumn::make('is_tax_exempt')
+                    ->label('Impuesto')
+                    ->badge()
+                    ->formatStateUsing(function (bool $state, Product $record): string {
+                        if ($state) {
+                            return '(E) Exento';
+                        }
+
+                        $rate = (string) $record->tax_rate;
+                        $formatted = str_ends_with($rate, '.00')
+                            ? substr($rate, 0, -3)
+                            : EsVeNumberFormatter::format($rate, 2);
+
+                        return "IVA {$formatted} %";
+                    })
+                    ->color(fn (bool $state): string => $state ? 'success' : 'info'),
                 TextColumn::make('detail_price')->label('Precio detal')
+                    ->alignEnd()
                     ->state(fn (Product $record): ?string => $record->priceFor(PriceList::Detail->value)?->getRawOriginal('amount'))
                     ->placeholder('Sin precio')
                     ->formatStateUsing(fn (?string $state, Product $record): string => $dual($record)['main'] ?? '—')

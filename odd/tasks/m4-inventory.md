@@ -24,7 +24,7 @@ Texto literal de `docs/business/business-rules.md`:
 | **BR-16** | «El conteo físico con pesaje genera un ajuste por la diferencia.» | Sesión de conteo por lote; al confirmarla genera el movimiento de ajuste por cada diferencia (DEC-07). |
 | **BR-17** | «Venta sin stock suficiente: `[abierto]`. Por defecto se permite, con alerta de ajuste pendiente.» | `[abierto]` → configuración `inventory.allow_sale_without_stock`, valor por defecto «bloquear» (DEC-03 b; BR-17 actualizada). La Action FEFO implementa ambos comportamientos y deja la alerta (DEC-03 define cómo se registra el faltante). |
 
-**Transversales ya implementadas, no se reimplementan:** BR-01 (peso 3 decimales, monto 4 internos y 2 en pantalla), BR-03 (roles como conjuntos de permisos `module.action`; anular o devolver con permiso propio), BR-07 y BR-12 (el costo del lote ya viene calculado), C10 (tabla `inventory_movements` y su trigger), C15 (tabla `audit_logs`, `AuditLog`).
+**Transversales ya implementadas, no se reimplementan:** BR-01 (peso 3 decimales; montos con 2 decimales exactos y valores por kg con 4, `Money` y `UnitAmount`), BR-03 (roles como conjuntos de permisos `module.action`; anular o devolver con permiso propio), BR-07 y BR-12 (el costo del lote ya viene calculado), C10 (tabla `inventory_movements` y su trigger), C15 (tabla `audit_logs`, `AuditLog`).
 
 **Fuera de alcance de M4:**
 - La venta en sí (BR-18 a BR-26, M5): M4 no toca `Sales`. La Action FEFO se prueba con un tipo de movimiento reservado, `sale_out`, que M5 empieza a escribir de verdad.
@@ -146,7 +146,7 @@ Detalle técnico (no requiere decisión): el saldo del sistema se toma al regist
 Recomendación técnica: A. Una sesión agrupa lo que se contó en un mismo momento, deja evidencia y cabe en una pantalla; C duplica el control sin BR que lo pida.
 ```
 
-Resuelta: A, 2026-11-23 (el humano aceptó la recomendación técnica).
+Resuelta: A, 2026-11-23 (el humano aceptó la recomendación técnica). Regla técnica decidida el 2026-11-23 (el documento no la definía): al confirmar se aplica la `difference_kg` guardada al pesar, porque las ventas posteriores bajan el stock físico igual que el del sistema y por eso el resultado sigue reflejando lo contado; el saldo final puede no ser igual al peso contado. Antes de escribir se relee el saldo bajo bloqueo: si un ajuste negativo lo dejaría por debajo de cero, se rechaza toda la confirmación sin escribir nada y se corrige con una sesión nueva.
 
 ```text
 [DEC-PENDIENTE] M4/BR-14, C10 — DEC-08 Definición de los KPI de la pantalla de inventario
@@ -174,7 +174,7 @@ Opciones (2):
 Recomendación técnica: (1) A; (2) A.
 ```
 
-Resuelta: (1) A; (2) A, 2026-11-23 (el humano aceptó la recomendación técnica).
+Resuelta: (1) A; (2) A, 2026-11-23 (el humano aceptó la recomendación técnica). Aclaración del humano, 2026-11-23: «Por vencer» y el KPI «Vencen en N días» cuentan lotes con fecha entre hoy y hoy + N y no incluyen los ya vencidos, que se muestran con su propia insignia «Vencido». Una fecha de vencimiento pasada se acepta al recibir y el lote se muestra como vencido (FEFO lo salta, DEC-03 a B); no se rechaza.
 
 ```text
 [DEC-PENDIENTE] M4/BR-14 — DEC-10 Código visible del lote
@@ -186,7 +186,7 @@ Opciones:
 Recomendación técnica: B, como tarea aparte y con prueba de que ningún movimiento ni orden pierde su lote; es lo que ve el usuario en la pantalla que más se mira. Si no se aprueba, A.
 ```
 
-Resuelta: B, 2026-11-23 (el humano aceptó la recomendación técnica).
+Resuelta: B, 2026-11-23 (el humano aceptó la recomendación técnica). Decisiones técnicas de la tarea 3.7 (2026-11-23): (1) el código nuevo sale de `BatchCodeGenerator` (siguiente `L-####` bajo candado asesor de PostgreSQL, sin huecos); (2) la migración guarda el código anterior en `batches.legacy_code` y su `down()` lo restaura; solo hace `UPDATE` sobre `batches`, nunca sobre el kardex; es idempotente; (3) como el código viejo era lo único que impedía dos lotes del mismo origen, se agregó el índice único `batches(source_type, source_id)` en su propia migración; (4) esta migración reescribe datos: antes de aplicarla en una base con datos reales hay que ensayarla sobre una copia. El mensaje de anulación de compra también pasó a «registre una merma o un conteo» para quedar igual que el de despiece.
 
 ```text
 [DEC-PENDIENTE] M4/BR-16, C9 — DEC-11 Costo de un sobrante por conteo (ajuste positivo)
@@ -201,11 +201,26 @@ Recomendación técnica: A, es lo más cercano a BR-16 («ajuste por la diferenc
 
 Resuelta: B, 2026-11-23. El sobrante entra al kardex como `count_adjustment` positivo con costo 0,00: no suma valor al lote (el valor sigue siendo `total_cost` − Σ salidas) y el costo por kg efectivo baja. Test: lote de 200 kg con `total_cost` 190,01, conteo de 201 kg → valor sigue en 190,01 y, al vender los 201 kg, Σ costo de salidas = 190,01.
 
+```text
+[DEC-PENDIENTE] M4/BR-14 — DEC-12 Fecha de vencimiento: la pantalla de recepción no la captura
+Contexto: M2 DEC-04 (A) pidió un campo opcional de vencimiento en cada línea de la recepción. Las Actions lo soportan, pero `ReceiptController` y la pantalla de recepción no lo envían (tarea 1.1). Hoy todo lote de compra nace sin fecha, así que FEFO (DEC-02 A) cae siempre en «primero en entrar», y «saltar los vencidos» (DEC-03 a B) y el KPI «Vencen en N días» nunca se activan.
+Duda: ¿M4 agrega el campo de vencimiento a la recepción?
+Opciones:
+  A) Sí: campo opcional «Vence» por línea en `ReceiptShow`, `ConfirmReceiptRequest` y `ReceiptController`, con test. Cambio chico que completa lo decidido en M2.
+  B) No: M4 funciona sin fechas y el campo queda para después. FEFO, vencidos y KPI quedan inertes hasta entonces.
+  C) Obligatorio para productos perecederos: exige una BR que lo defina (no existe).
+Recomendación técnica: A, es opcional y no inventa una regla; sin él, DEC-02, DEC-03 (a) y el KPI de vencimiento no hacen nada. No bloquea las tareas 2.x ni 3.1; sí condiciona el test de aceptación de vencidos (5.1) y la tarea 4.1.
+```
+
+Resuelta: A, 2026-11-23. Se agrega el campo opcional «Vence» por línea a la pantalla de recepción (`ReceiptShow`), a `ConfirmReceiptRequest` y a `ReceiptController`, con test (tarea 4.6).
+
 **Decisiones técnicas resueltas sin bloquear (C19, puramente técnicas):**
 
 - **Saldo único.** Stock = Σ `inventory_movements.quantity` por lote (BR-14); no se guarda saldo denormalizado. Hoy hay dos cálculos duplicados (`OpenButcheryOrderAction::availableBalance` y `ListAvailableRawMaterialBatchesAction`); se unifican en un servicio `StockBalance` de `Inventory` y esas dos clases lo usan (con sus tests de M3 como PRESERVE). Para listas, `Batch::withSum('movements', 'quantity')` y un índice `inventory_movements(batch_id)` (PostgreSQL no lo crea solo para la FK).
 - **Concurrencia.** Toda Action que escribe movimientos usa transacción (C11) y `lockForUpdate` sobre las filas de lote implicadas, en orden de id para evitar interbloqueos; el saldo se vuelve a leer dentro del bloqueo (mismo principio que M3 DEC-04).
 - **Regla de costo y valor del lote (C9, sin fuga de dinero; decisión del humano, 2026-11-23).** Valor de un lote = `total_cost` − Σ costo de sus salidas en el kardex. Cada salida (venta, merma, ajuste negativo) cuesta `kg × unit_cost` redondeado al centavo (half-up, BR-01), **salvo la que deja el lote en 0,000 kg: esa toma exactamente el valor restante**, de modo que Σ costo de las salidas = `total_cost` al centavo, sin crear ni perder centavos. El valor nunca se calcula como `saldo × unit_cost` (puede diferir unos centavos de `total_cost`, también en lotes viejos de M1 cuyo `unit_cost` no se recalculó). `total_cost` se guarda con 2 decimales y `unit_cost` con 4 (C9). Ejemplo: lote de 200 kg con `total_cost` 190,01 y `unit_cost` 0,9501 vendido entero cuesta 190,01 (y no 200 × 0,9501 = 190,02). El precio de venta no depende de esto: solo cambia el margen y el valor del inventario. Un sobrante por conteo entra con costo 0,00 y no suma valor al lote (DEC-11 B).
+- **Monto de cada movimiento (C9, decisión técnica, hallazgo de la tarea 3.2).** El kardex hoy solo guarda `unit_cost` (4 decimales): el residuo de la salida que vacía un lote no se puede reconstruir con `kg × unit_cost`. Para que la regla de costo y valor sea calculable, cada movimiento nuevo guarda su monto exacto en una columna nueva nullable `inventory_movements.total_cost` `numeric(18,2)`, con el mismo signo que `quantity` (entrada +, salida −). Migración nueva que solo agrega la columna (sin `UPDATE`; los movimientos existentes quedan en `NULL`). Respaldo para filas con `NULL`: `round(quantity × unit_cost)` al centavo. **Valor de un lote = `batches.total_cost` + Σ `total_cost` con signo de sus movimientos que no son la entrada inicial** (`purchase_in` o `butchery_out`). La Action que escribe el movimiento calcula el monto: `kg × unit_cost` redondeado al centavo, salvo la salida que deja el lote en 0,000 kg, que toma exactamente el valor restante; el sobrante por conteo guarda `0.00` (DEC-11 B).
+- **Costo de una salida parcial tras un sobrante (decisión del humano, 2026-11-23, hallazgo B1 del verificador).** Con DEC-11 B el sobrante entra a 0,00, así que `kg × unit_cost` deja de reflejar lo que vale el kilo del lote y la última salida podía quedar con un residuo negativo (lote de 200 kg con 190,01 y un sobrante de 1 kg: ventas de 100, 100 y 1 kg costaban 95,01, 95,01 y −0,01). Regla: toda salida que NO vacía el lote cuesta `valor restante del lote × kg ÷ saldo`, redondeado al centavo (costo efectivo por kilo); la que lo vacía sigue tomando exactamente el valor restante. Así ningún costo es negativo y Σ de las salidas = valor del lote. Aplica a ventas, mermas y ajustes negativos por conteo, por `StockExitWriter::costOf`.
 - **Merma.** Siempre resta, nunca deja el saldo del lote por debajo de cero (rechaza) y toma su costo según la regla anterior. Motivo obligatorio y no vacío validado en la Action (la columna `reason` hoy es nullable; C10 pide el motivo). Cada merma y cada ajuste por conteo deja una fila de `audit_logs` con saldo antes y después (C15: «ajustes de inventario»).
 - **Enum de tipos.** Se crea `App\Domain\Inventory\MovementType` (backed enum de strings, patrón de `ProductType`) con los tipos actuales, los de DEC-04 y `sale_out` (reservado, lo escribe M5), con su etiqueta en español, ícono y tono para el kardex. Las Actions existentes pasan a usarlo sin cambiar los valores guardados (sin migración).
 - **Ajustes inversos.** Un error en un movimiento se corrige con un movimiento inverso (C10); M4 no agrega ninguna acción de «editar movimiento».
@@ -215,6 +230,18 @@ Resuelta: B, 2026-11-23. El sobrante entra al kardex como `count_adjustment` pos
 ## 4. Diseño técnico
 
 > Supuestos a verificar en la tarea 1.1 antes de escribir código: `inventory_movements` y su trigger (M0); `batches` con `product_id` (M3), `expires_at`, `unit_cost`, `total_cost`, `currency`; `purchase_lines.expires_on` y `ReceivePurchaseAction` que lo pasa al lote; `PermissionKey` y `RolePermissionSeeder`; `settings` y `SettingSeeder` (M3 DEC-06); `AuditLog`; que `AdminPanelProvider` descubre `app/Filament/Resources` y `app/Filament/Pages`. Si algo no coincide, se anota aquí antes de seguir.
+
+### 4.0 Resultado de la tarea 1.1 (verificado el 2026-11-23 contra el código de `main`)
+
+Confirmados: `inventory_movements` y su trigger de fila (solo `UPDATE`/`DELETE`; un `ADD COLUMN` nullable es seguro, pero **no se puede rellenar con `UPDATE`**), `batches` (`code` string(30) único, `unit_cost` (18,4), `total_cost` (18,2), `expires_at` timestamp nullable, `currency` char(3), `product_id` nullable), `unit_cost` derivado del `total_cost` ya redondeado a 2 decimales (`UnitAmount::fromTotal`, división a 12 decimales y un solo redondeo half-up a 4), `PermissionKey` (un caso nuevo exige entrada en `label()` y `module()`), `settings` (`Setting::valueFor`; `CompanySettings::KEYS` solo si se lee por esa clase), descubrimiento de recursos y páginas de Filament, las dos sumas de saldo duplicadas y los cuatro tipos de movimiento actuales (`purchase_in`, `butchery_in`, `butchery_out`, `butchery_void`; ningún enum los referencia).
+
+Diferencias respecto de lo supuesto:
+1. **Sin índices** en `inventory_movements` (ni siquiera en las FK `batch_id` y `user_id`): la migración de índices de 2.1 es necesaria.
+2. **`expires_on` no llega desde la pantalla:** `ReceivePurchaseAction` y `CreateLotFromPurchaseLineAction` lo soportan, pero `ReceiptController` solo envía `received_weight_kg` y `received_pieces`. Hoy todo lote de compra nace sin fecha → DEC-12.
+3. **Hallazgo 7 (fecha de vencimiento):** la fecha se guarda como medianoche UTC (`config/app.php` en UTC), que en Caracas es el día anterior a las 20:00. Regla para M4: mostrar y comparar la fecha de `expires_at` **en UTC, sin convertir a `America/Caracas`**.
+4. **No hay helper de auditoría:** cada Action escribe `AuditLog::create([...])` en línea (`auditable_type`, `auditable_id`, `action`, `user_id`, `reason`, `before`, `after`). Las Actions de M4 hacen igual.
+5. **`batches.pieces`** (unsignedSmallInteger nullable) existe y no estaba listado; lo escribe `CreateLotFromPurchaseLineAction`.
+6. **Mensaje de anulación del despiece** (`VoidButcheryOrderAction.php:35`): ningún test alcanza esa rama (los de `VoidButcheryOrderActionTest` solo exigen `RuntimeException`). El test de 3.6 debe cubrir la rama con un lote de salida con más de un movimiento y fijar el texto nuevo.
 
 ### 4.1 Tablas y migraciones (módulo `Inventory`)
 
@@ -336,7 +363,14 @@ Antes de crear o cambiar cualquier pantalla se relee `docs/design.md`. **Tokens:
 - **Referencia:** botón «Conteo físico» de `d-inventario.html`; **no hay maqueta de la sesión**. Patrones de design.md §3/§4 con componentes de Filament. Visible con `inventory.count`.
 - **`InventoryCountResource`:** lista de sesiones con píldoras de estado como `StatusBadge` (`draft` en `info`, `confirmed` en `success`, `cancelled` en `neutral`; `accent` no se usa como estado); formulario con las líneas por lote: Lote · Producto · Saldo del sistema · Peso contado (campo de 52 px con borde `brand` al enfocar, como el campo «Piel» de `m-despiece.html`) · Diferencia (kg) con tono `success` si es 0 y `warning` si no. Acciones: «Confirmar conteo» (con modal que resume los ajustes a generar y el total en kg), «Descartar».
 - **Barra de avance** («N de M lotes pesados») con `ProgressBar`-equivalente de Filament; en B, con los tokens (`brand` sobre `canvas`, extremos redondeados).
+- **Selector de lotes a contar (cambio del 2026-11-23, pedido del humano).** El diseño original usaba `Select::make('batch_ids')->multiple()->searchable()`, y en tablet y móvil eso es una pila de fichas con una X de 12 px y un desplegable oculto: no se puede tocar (§2.5 regla 2 pide 40 px o más y §2.3, 48 px en móvil). Se reemplaza por un campo propio, `CountableBatchPicker` (`app/Filament/Resources/InventoryCountResource/Fields/`), con una **tarjeta seleccionable por lote con saldo**: producto en negrita `ink`, código `L-####` en píldora monoespaciada tabular y saldo a la derecha con 3 decimales (`EsVeNumberFormatter`). Rejilla de 1 columna en móvil, 2 en tablet (≥ 768 px, `md:`) y 3 en escritorio (≥ 1280 px, `xl:`); la tarjeta entera es el objetivo del toque (alto mínimo 56 px, que crece solo con la tipografía nueva) y la casilla nunca hay que acertarla. Arriba de la rejilla: «Marcar todos»/«Desmarcar todos» (botones secundarios de borde `brand`, 48 px en móvil y 44 px desde `md:`), la búsqueda por código o producto (sin distinguir mayúsculas ni acentos) con botón de limpiar (48 px de ancho en móvil), y la nota que antes era el `helperText` del campo, con el mismo texto. El estado sigue siendo `batch_ids`, así que `OpenInventoryCountAction` y sus pruebas no cambian (no se toca `app/Domain/**`).
+- **Decisión de token: la selección es verde, como la referencia del humano (2026-11-23).** La tarjeta marcada lleva fondo `success-soft` (#E5F3EA) y borde `success` (#1E7A46); la tarjeta sin marcar, fondo `surface` y borde `line`; la casilla queda en `brand` (`accent-brand`), así que el visto se ve rojo oscuro sobre el verde igual que en la captura que envió el humano. La píldora del código va en `canvas`/`ink-muted` sin marcar y en `surface`/`success` marcada (píldora blanca sobre el relleno verde, para conservar el contraste). El hover de la tarjeta sin marcar usa borde `success`. El marco es de **2 px en los dos estados** (`border-2` con `line` o `success`), lo que además corrige el salto de 1 px que hacía la versión anterior al pasar de `border` a `border-2` al tocar; se conserva el anillo de foco de teclado (`focus-within:outline-brand`). Sin degradados, sin sombra y sin hex: todo sale de §2.1 (`surface`, `line`, `canvas`, `ink`, `ink-muted`, `brand`, `success`, `success-soft`).
+- **Aviso: colisión semántica de `success` en esta pantalla (decisión explícita del humano, no un descuido).** design.md §2.1 reserva `success`/`success-soft` para «cubierto, exento E, desviación dentro del umbral, ventas sincronizadas». Aquí, además, significan «lote seleccionado para contar»: un lote marcado no es un estado del kardex. Se acepta porque el humano pidió que la tarjeta marcada se vea como su referencia y el color es el mismo tono de confirmación que ya usa la pantalla para «confirmado». Si más adelante se quiere separar, el cambio es una sola clase en `countable-batch-picker.blade.php` (la alternativa es `brand`/`brand-soft`, que es lo que decía la nota anterior de este documento). No se toca design.md: la excepción queda acotada a esta pantalla y registrada aquí.
+- **Tipografía móvil y de tableta (2026-11-23).** El texto se usaba en el piso, en teléfono y tableta, y se leía pequeño. Escala móvil primero, con la escala de design.md §2.2: producto y saldo `text-lg` (18 px) en móvil y `md:text-base` (16 px, la base de §2.2) desde 768 px; píldora del código `text-sm` (14 px, el «secundario» de §2.2) en móvil y `md:text-xs` (12 px, el mínimo que §2.2 permite para metadatos) en escritorio; botones en bloque y buscador con `text-base` (16 px, §2.2: en móvil los campos nunca bajan de 16 px para evitar el zoom de iOS) y `md:text-sm` en escritorio. Alturas: botones `min-h-12` (48 px) en móvil y `md:min-h-11` (44 px, §2.5 regla 2); buscador igual que los botones. **Desviación anotada:** 18 px no aparece literal en §2.2 (la escala de interfaz llega a 16 y el rol display empieza en 20, reservado a títulos de sección y KPI); se usa el paso intermedio de Tailwind porque 20 px convertiría la tarjeta de dos líneas en tres en un teléfono de 390 px. El nombre del producto se trunca (`truncate`), el saldo y el código nunca (`whitespace-nowrap`), y el saldo conserva `tabular-nums` (§2.2). Dos líneas por tarjeta se mantienen a 390 px (1 columna) y a 768 px (2 columnas).
+- **Compilación del tema:** las clases viven en la vista y no en el CSS, y el tema ya declara `@source '../../../../resources/views/filament/**/*'` y `@source '../../../../app/Filament/**/*'`, así que Tailwind las ve; se comprobó en `public/build/assets/theme-CvR_12WX.css` que las 22 clases nuevas salen en el build con su token: `has-[:checked]:bg-success-soft` → `background-color:var(--success-soft)`, `has-[:checked]:border-success` → `border-color:var(--success)`, `group-has-[:checked]:bg-surface` → `var(--surface)`, `group-has-[:checked]:text-success`, `hover:border-success`, `border-2`, `border-line`, `bg-surface`, `bg-canvas`, `text-ink-muted`, `text-lg`, `md:text-base`, `text-sm`, `md:text-xs`, `min-h-12`, `md:min-h-11`, `whitespace-nowrap`, `w-12`, `md:w-11`, `accent-brand`, `tabular-nums`, `truncate`; y que ya no quedan `has-[:checked]:border-brand`, `group-has-[:checked]:bg-brand-soft`, `group-has-[:checked]:text-brand` ni `hover:border-brand` (`md:grid-cols-2`, `xl:grid-cols-3` y `min-h-14` siguen en el build). El tema no necesitó cambios de CSS en este tramo; la regla `[x-cloak] { display: none !important; }` sigue en `theme.css` desde el tramo anterior.
+- **Estados vacíos:** sin búsqueda coincidente, «Ningún lote coincide con la búsqueda.»; sin ningún lote con saldo, un aviso que dice que hay que recibir una compra o registrar un despiece antes de abrir otro conteo. La selección vacía se rechaza con el mensaje «Elija al menos un lote para contar.» bajo el campo (el campo sigue siendo `required`), y no se crea la sesión.
 - **No implementado:** lectura de balanza (backlog), conteo «a ciegas», segundo aprobador (DEC-07), exportación a Excel/PDF (sin BR).
+- **Corrección 2026-11-23 (atributo HTML roto):** la primera versión del selector puso comillas dobles dentro del atributo `x-data` (`querySelectorAll('input[type="checkbox"]')`), así que el atributo se cerraba antes de tiempo: el navegador imprimía el resto del JavaScript como texto visible y Alpine fallaba. Se reemplazó por el selector CSS `input[type=checkbox]`, válido sin comillas. La prueba de regresión `renders the batch picker as well-formed markup without leaking Alpine source [BR-16]` parsea el HTML con `DOMDocument` y exige: un solo elemento con `data-batch-picker`, un único `x-data` completo con la lógica de marcar/desmarcar y buscar, un descendiente con `data-batch-grid`, y que el texto visible no contenga `querySelectorAll` ni `dispatchEvent`. Evidencia en §6.
 
 #### 4.5.4 Pantallas de PWA (piso)
 
@@ -351,60 +385,94 @@ Sin rutas Inertia nuevas con DEC-06 A. Las páginas y recursos de Filament se re
 Cada tarea cita sus BR y dependencias. Las pruebas se escriben primero (rojo) y llevan el ID de la BR en el nombre (C16); riesgo alto (C18): TDD estricto en el kardex.
 
 - [x] **1.0** Aprobación de este documento por el humano y respuesta a los `[DEC-PENDIENTE]` de §3. Si DEC-01 = B o C: el humano autoriza el cambio a `docs/design.md` §2.4/§5 (commit aparte, antes del código de pantallas). — sin dependencias
-- [ ] **1.1** Revisar el esquema real contra los supuestos de §4 y el hallazgo 7 de §2.1 (zona horaria de `expires_at`). — depende de 1.0
-- [ ] **2.1** Migraciones: índice de `inventory_movements`, `inventory_counts`, `inventory_count_lines`; semillas de `settings`. — depende de 1.1, DEC-07
-- [ ] **2.2** Enum `MovementType` con etiqueta/ícono/tono; las Actions existentes lo usan (PRESERVE: tests de M2/M3 sin cambios). — depende de 1.1, DEC-04
-- [ ] **2.3** Modelos, casts decimales (`decimal:3`) y factories con datos ficticios para conteos. — depende de 2.1
-- [ ] **2.4** Permisos `inventory.*`, seeder de roles y `BatchPolicy`/`InventoryCountPolicy`; test de arquitectura C14 en verde. — depende de 2.3, DEC-05
-- [ ] **3.1** `StockBalance` y migración de `OpenButcheryOrderAction` y `ListAvailableRawMaterialBatchesAction` a ese servicio. — BR-14 · depende de 2.2
-- [ ] **3.2** `ConsumeStockFefoAction`: orden FEFO, costo por lote, reparto entre lotes, lotes sin fecha y vencidos, configuración de BR-17 y faltante, concurrencia. — BR-14, BR-17 · depende de 3.1, DEC-02, DEC-03
-- [ ] **3.3** `RegisterShrinkageAction` con tipos, motivo obligatorio, saldo no negativo y auditoría. — BR-15, C15 · depende de 2.4, 3.1, DEC-04, DEC-05
-- [ ] **3.4** `OpenInventoryCountAction`, `RegisterCountedWeightAction`, `CancelInventoryCountAction`. — BR-16 · depende de 2.4, 3.1, DEC-07
-- [ ] **3.5** `ConfirmInventoryCountAction`: un ajuste por diferencia ≠ 0 (negativo con la regla de costo del lote, positivo a 0,00 por DEC-11 B) con el responsable de cada línea, auditoría, sesión confirmada inmutable. — BR-15, BR-16, C15 · depende de 3.3, 3.4
-- [ ] **3.6** Ajustar el mensaje de `VoidButcheryOrderAction` (DEC-09 A) con un test que fije el texto. — C10 · depende de 3.3, 3.5, DEC-09
-- [ ] **3.7** Si DEC-10 = B: código de lote legible en ambas Actions y migración de datos con prueba de integridad (cada movimiento y orden conserva su lote). — BR-14 · depende de 1.1, DEC-10
-- [ ] **4.1** Estructura de la pantalla de inventario: tabla de lotes, filtros, KPI (DEC-08), alertas de vencimiento (DEC-09) y ajuste pendiente (BR-17) siguiendo §4.5.1. — BR-14, BR-17, C10 · depende de 3.1, 3.2, DEC-01, DEC-08, DEC-09
-- [ ] **4.2** Panel de kardex del lote con etiqueta, ícono y tono por tipo, saldo y nota. — BR-14, C10 · depende de 4.1
-- [ ] **4.3** Acción «Registrar merma» según §4.5.2. — BR-15 · depende de 3.3, 4.1
-- [ ] **4.4** `InventoryCountResource` según §4.5.3. — BR-16 · depende de 3.5, 4.1
-- [ ] **4.5** Si DEC-01 = B: tema de Filament y vistas con los tokens (sin hex ni estilos en línea), Figtree y Baloo 2 locales (dependencia nueva: `[DEC-PENDIENTE]` de design.md §2.2, la aprueba el humano, C1). Si = C: pantalla Vue. — depende de 1.0, DEC-01
-- [ ] **5.1** Tests de aceptación por BR (ver §6): FEFO con tres lotes y costos distintos, merma de cada tipo, conteo con diferencia positiva y negativa, venta sin stock en las dos configuraciones (por defecto bloquea; lote vencido saltado y no vendible); regla de costo y valor (C9): lote de 200 kg con `total_cost` 190,01 vendido entero cuesta 190,01, lote de 950 kg con 1.000,00 consumido por partes suma 1.000,00 y queda en 0,00, y lote viejo de M1 donde `unit_cost × peso` ≠ `total_cost`. — BR-14 a BR-17 · depende de 3.2, 3.3, 3.5
+- [x] **1.1** Revisar el esquema real contra los supuestos de §4 y el hallazgo 7 de §2.1 (zona horaria de `expires_at`). — depende de 1.0
+- [x] **2.1** Migraciones: índice de `inventory_movements`, `inventory_counts`, `inventory_count_lines`; semillas de `settings`. — depende de 1.1, DEC-07
+- [x] **2.2** Enum `MovementType` con etiqueta/ícono/tono; las Actions existentes lo usan (PRESERVE: tests de M2/M3 sin cambios). — depende de 1.1, DEC-04
+- [x] **2.3** Modelos, casts decimales (`decimal:3`) y factories con datos ficticios para conteos. — depende de 2.1
+- [x] **2.4** Permisos `inventory.*`, seeder de roles y `BatchPolicy`/`InventoryCountPolicy`; test de arquitectura C14 en verde. — depende de 2.3, DEC-05
+- [x] **3.1** `StockBalance` y migración de `OpenButcheryOrderAction` y `ListAvailableRawMaterialBatchesAction` a ese servicio. — BR-14 · depende de 2.2
+- [x] **3.2** `ConsumeStockFefoAction`: orden FEFO, costo por lote, reparto entre lotes, lotes sin fecha y vencidos, configuración de BR-17 y faltante, concurrencia. — BR-14, BR-17 · depende de 3.1, DEC-02, DEC-03
+- [x] **3.3** `RegisterShrinkageAction` con tipos, motivo obligatorio, saldo no negativo y auditoría. — BR-15, C15 · depende de 2.4, 3.1, DEC-04, DEC-05
+- [x] **3.4** `OpenInventoryCountAction`, `RegisterCountedWeightAction`, `CancelInventoryCountAction`. — BR-16 · depende de 2.4, 3.1, DEC-07
+- [x] **3.5** `ConfirmInventoryCountAction`: un ajuste por diferencia ≠ 0 (negativo con la regla de costo del lote, positivo a 0,00 por DEC-11 B) con el responsable de cada línea, auditoría, sesión confirmada inmutable. — BR-15, BR-16, C15 · depende de 3.3, 3.4
+- [x] **3.6** Ajustar el mensaje de `VoidButcheryOrderAction` (DEC-09 A) con un test que fije el texto. — C10 · depende de 3.3, 3.5, DEC-09
+- [x] **3.7** Si DEC-10 = B: código de lote legible en ambas Actions y migración de datos con prueba de integridad (cada movimiento y orden conserva su lote). — BR-14 · depende de 1.1, DEC-10
+- [x] **4.1** Estructura de la pantalla de inventario: tabla de lotes, filtros, KPI (DEC-08), alertas de vencimiento (DEC-09) y ajuste pendiente (BR-17) siguiendo §4.5.1. — BR-14, BR-17, C10 · depende de 3.1, 3.2, DEC-01, DEC-08, DEC-09
+- [x] **4.2** Panel de kardex del lote con etiqueta, ícono y tono por tipo, saldo y nota. — BR-14, C10 · depende de 4.1
+- [x] **4.3** Acción «Registrar merma» según §4.5.2. — BR-15 · depende de 3.3, 4.1
+- [x] **4.4** `InventoryCountResource` según §4.5.3. — BR-16 · depende de 3.5, 4.1
+- [x] **4.5** DEC-01 B: el tema de Filament (`resources/css/filament/admin/theme.css`, `viteTheme` en `AdminPanelProvider`), las fuentes Figtree y Baloo 2 locales y `docs/design.md` §2.5 ya existen desde M1 (commit `0baa01d` y siguientes), verificado en el código el 2026-11-23: no hay cambio de tema ni dependencia nueva. Lo único que cambió en `design.md` es la fila de `d-inventario.html` en §5, que decía «Ninguno» (autorizado por el humano). Las páginas con la apariencia de la maqueta van en 4.1 a 4.4.
+- [x] **4.6** Campo opcional «Vence» por línea en la recepción: `ReceiptShow`, `ConfirmReceiptRequest` y `ReceiptController` lo envían a `ReceivePurchaseAction` (DEC-12 A), con test. La fecha se guarda como medianoche UTC y se muestra sin convertir a `America/Caracas` (§4.0 item 3). — BR-14 · depende de 1.1, DEC-12
+- [x] **5.1** Tests de aceptación por BR (ver §6): FEFO con tres lotes y costos distintos, merma de cada tipo, conteo con diferencia positiva y negativa, venta sin stock en las dos configuraciones (por defecto bloquea; lote vencido saltado y no vendible); regla de costo y valor (C9): lote de 200 kg con `total_cost` 190,01 vendido entero cuesta 190,01, lote de 950 kg con 1.000,00 consumido por partes suma 1.000,00 y queda en 0,00, y lote viejo de M1 donde `unit_cost × peso` ≠ `total_cost`. — BR-14 a BR-17 · depende de 3.2, 3.3, 3.5
 - [ ] **6.1** Comandos de AGENTS §2 y GGA en verde; evidencia. — depende de todo lo anterior
 - [ ] **6.2** Verificador independiente (kardex = riesgo alto, C18); `gentle-ai review assess` sobre el rango de commits y, si sale `high`, se propone la revisión y se espera. — depende de 6.1
 - [ ] **6.3** Cierre: confirmación del humano (AGENTS §4.3 puerta 2). — depende de 6.2
 
 ## 6. Evidencia
 
-*(Plantilla vacía; se llena al implementar.)*
+Estado a 2026-11-23, rama `feat/m4-inventory-code`. Verificado por el agente principal en cada tramo y por el verificador independiente (una vez, antes del arreglo B1).
 
 ### Tests por BR
-| BR | Test (ruta y nombre) | Resultado |
+| BR | Tests (`tests/Feature/...`) | Resultado |
 |---|---|---|
-| BR-14 | `tests/Feature/Inventory/…` (saldo = Σ movimientos; FEFO consume el que vence antes y toma su costo; sin fecha; empate; vencido) | |
-| BR-15 | `tests/Feature/Inventory/…` (cada tipo; motivo obligatorio; no supera el saldo; auditoría; responsable distinto de quien registra queda guardado en `responsible_user_id` y `user_id` conserva a quien registró; responsable inexistente o inactivo se rechaza) | |
-| BR-16 | `tests/Feature/Inventory/…` (diferencia positiva y negativa; sesión confirmada no se edita; sin diferencia = sin movimiento; el responsable de cada línea queda en el movimiento y `user_id` es quien confirma; sin responsable no se puede registrar el peso) | |
-| BR-17 | `tests/Feature/Inventory/…` (permitir con alerta de ajuste pendiente; bloquear sin escribir nada) | |
-| C9 | `tests/Feature/Inventory/…` (Σ costo de las salidas = `total_cost`; el lote vaciado vale 0,00; sin float) | |
-| C10 | `InventoryMovementsImmutableTest` (heredado) más corrección por movimiento inverso | |
-| C14 | `tests/Architecture/C14NoRoleHelpersTest.php` (heredado) | |
+| BR-14 | `Inventory/StockBalanceTest`, `Inventory/ConsumeStockFefoActionTest` (orden FEFO, sin fecha, empate, vencido ayer y hoy), `Filament/InventoryPageTest`, `Filament/InventoryKardexPanelTest` | Verde |
+| BR-15 | `Inventory/RegisterShrinkageActionTest`, `Filament/InventoryShrinkageActionTest` (cada tipo, motivo, responsable activo y distinto, saldo, auditoría, lote vencido) | Verde |
+| BR-16 | `Inventory/InventoryCountSessionActionsTest`, `Inventory/ConfirmInventoryCountActionTest`, `Filament/InventoryCountResourceTest` | Verde |
+| BR-17 | `Inventory/ConsumeStockFefoActionTest` (bloquear por defecto sin escribir nada, permitir con saldo negativo, sin lote usable) | Verde |
+| C9 | `Inventory/BatchValueTest`, `ConsumeStockFefoActionTest`, `RegisterShrinkageActionTest`, `ConfirmInventoryCountActionTest`: casos dorados 190,01 y 902,60, lote viejo de M1, 200 salidas de 1 kg, 500 de 0,001 kg, sobrante por conteo (1 kg y 10 kg) sin costo negativo | Verde |
+| C10 | `Inventory/InventoryMovementsImmutableTest` (heredado) | Verde |
+| C14 | `Inventory/InventoryPermissionsTest`, `Architecture/C14NoRoleHelpersTest` | Verde |
+| DEC-10 | `Inventory/BatchCodeGeneratorTest`, `RecodeBatchesToReadableCodeTest`, `BatchSourceUniqueTest` | Verde |
+| DEC-12 | `Http/ReceiptControllerTest`, `tests/js/purchasing/ReceiptShow.test.ts` | Verde |
+
+### Cambio de interfaz del selector de lotes (2026-11-23)
+Pedido del humano: una tarjeta seleccionable en lugar del multi-select (ver §4.5.3 y el Log). Solo interfaz: no cambia el estado `batch_ids`, ni las Actions, ni el esquema.
+
+| Comando | Resultado |
+|---|---|
+| `./vendor/bin/sail pest --filter=InventoryCount` | Antes del cambio: 4 fallas (las tarjetas no existían, el mensaje de validación salía como `validation.required`). Después: 78 pasan, 474 aserciones |
+| `./vendor/bin/sail pint --test` | pasa |
+| `./vendor/bin/sail composer types:check` | 0 errores |
+| `./vendor/bin/sail pnpm build` | correcto; `theme-D09C-V8s.css` con `has-[:checked]`, `group-has-[:checked]`, `md:grid-cols-2`, `xl:grid-cols-3`, `min-h-14`, `accent-brand` y `[x-cloak]` |
+
+### Corrección del atributo `x-data` del selector (2026-11-23)
+El selector de lotes se renderizaba con comillas dobles dentro de `x-data`; el atributo se cerraba en `input[type=` y el resto del JavaScript aparecía como texto. Corregido con `input[type=checkbox]` sin comillas y una prueba de regresión que parsea el HTML.
+
+| Comando | Resultado |
+|---|---|
+| `./vendor/bin/sail pest --filter=InventoryCount` | 79 pasan, 484 aserciones (incluye la prueba de regresión) |
+| `./vendor/bin/sail pint --test` | pasa |
+| `./vendor/bin/sail composer types:check` | 0 errores |
+| `./vendor/bin/sail pnpm build` | correcto |
+
+### Selección verde y tipografía móvil del selector de lotes (2026-11-23)
+Pedido del humano: la tarjeta marcada con fondo y borde verde como su referencia, y la letra más grande en móvil y tableta (ver §4.5.3 y el Log). Solo estilo: no cambia `batch_ids`, ni el marcado/desmarcado, ni la búsqueda, ni las Actions.
+
+| Comando | Resultado |
+|---|---|
+| `./vendor/bin/sail pest --filter=InventoryCount` | Rojo antes de implementar: 79 pasan y 2 fallan (las dos pruebas nuevas: tokens del estado seleccionado y tamaños de letra). Verde después: 81 pasan, 532 aserciones. La prueba de regresión del HTML (`renders the batch picker as well-formed markup…`) sigue pasando sin cambios |
+| `./vendor/bin/sail pint --test` | pasa |
+| `./vendor/bin/sail composer types:check` | 0 errores |
+| `./vendor/bin/sail pnpm build` | correcto; `theme-CvR_12WX.css` |
+| `grep` de clases en `public/build/assets/theme-*.css` | 22 de 22 clases nuevas presentes; `has-[:checked]:bg-success-soft` compila a `background-color:var(--success-soft)`, `has-[:checked]:border-success` a `border-color:var(--success)` y `group-has-[:checked]:bg-surface` a `var(--surface)`; las clases viejas de selección en `brand` (`has-[:checked]:border-brand`, `group-has-[:checked]:bg-brand-soft`, `group-has-[:checked]:text-brand`, `hover:border-brand`) ya no aparecen |
 
 ### Comandos (AGENTS §2)
 | Comando | Resultado |
 |---|---|
-| `./vendor/bin/sail artisan test` | |
-| `./vendor/bin/sail composer types:check` | |
-| `./vendor/bin/sail pint --test` | |
-| `./vendor/bin/sail pnpm build` | |
-| `./vendor/bin/sail pnpm test` | |
-| GGA | |
+| `./vendor/bin/sail artisan test` | 571 pasan, 3236 aserciones |
+| `./vendor/bin/sail composer types:check` | 0 errores |
+| `./vendor/bin/sail pint --test` | pasa |
+| `./vendor/bin/sail pnpm build` | correcto |
+| `./vendor/bin/sail pnpm test` | 25 pasan |
+| GGA | pasó en cada commit |
 
-### Tramos (commits)
-| Tramo | Contenido | Commit |
-|---|---|---|
-| | | |
-
-### Verificador independiente / review
-*(Pendiente.)*
+### Verificador independiente
+Veredicto PARTIAL con un bloqueante (B1: tras un sobrante por conteo la última salida podía costar −0,01). Resuelto por decisión del humano con el costo efectivo por kilo (`StockExitWriter::costOf`, commit `e93abcb`); sus tests de regresión están en `e93abcb` y `91e65bc`. Todo lo demás: MET. Advertencias que quedan: (1) el índice único de origen de `batches` falla si una base real ya tiene dos lotes del mismo origen: consultarlo antes de migrar; (2) la migración que re-codifica lotes reescribe datos: ensayarla sobre una copia; (3) no hay test de concurrencia real con dos conexiones (decisión pendiente del humano); (4) `butchery_in` y las anulaciones de M2/M3 no escriben `total_cost`, así que un despiece que vacía un lote crudo puede dejar un valor de −0,01 (comportamiento de M3, fuera de este alcance); (5) la lógica de «vencido» está en PHP (`Inventory::expiryState`) y en SQL (`StockBalance::expiringWithin`) y podrían divergir; (6) `ConsumeStockFefoAction` acepta cualquier `MovementType`; (7) en modo «permitir», un conteo sobre un lote con saldo negativo lo repone como sobrante a 0,00.
 
 ### Siguiente paso
-*(Pendiente.)*
+Confirmación de cierre del humano (AGENTS §4.3 puerta 2). Después: empujar la rama y abrir los PRs por tramos (unas 6.400 líneas), y ensayar las dos migraciones sobre una copia de datos reales antes de desplegar.
+
+## Log
+
+- 2026-11-23 — **Pedido del humano (literal):** «aumenta el tamaño de letra en mobile y las que este marcadas que se haga el fondo y borde verde como se ve la referencia». Solo estilo del selector de lotes del conteo físico (§4.5.3): la tarjeta marcada pasa a fondo `success-soft` y borde `success` (antes borde `brand`), con marco constante de 2 px en los dos estados (corrige el salto de 1 px al tocar) y la casilla sigue en `brand`; producto, saldo y píldora del código crecen en móvil y vuelven a la escala de escritorio desde `md:`; botones en bloque y buscador a 48 px en móvil con texto de 16 px. Se registra la colisión semántica de `success` («cubierto / dentro del umbral» en design.md §2.1) como decisión explícita del humano, acotada a esta pantalla. Evidencia en §6.
+- 2026-11-23 — **Pedido del humano (literal):** «la seleccion de lotes a contar, debemos buscar una manera de mejorar el selector, la experiencia de usuario sobre todo en mobile y tablet [...] deberia ser una tarjeta seleccionable». Se cambió el multi-select del conteo físico por tarjetas seleccionables en rejilla (§4.5.3): campo propio `CountableBatchPicker`, estado `batch_ids` intacto, selección en `brand` (no `success`), acciones en bloque y búsqueda arriba de la rejilla, prueba de que las clases salen en el build del tema y evidencia en §6.
