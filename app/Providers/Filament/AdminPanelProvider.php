@@ -32,6 +32,9 @@ class AdminPanelProvider extends PanelProvider
             ->login()
             // S2: tema de la oficina según docs/design.md §2.5 (compilado por Vite).
             ->viteTheme('resources/css/filament/admin/theme.css')
+            // Proporciones de escritorio alineadas con los prototipos (sidebar 240 px, contenedor 1680 px).
+            ->sidebarWidth('15rem')
+            ->maxContentWidth('erp-main-width')
             // Subtítulo opcional junto al logo (C6); vacío no se muestra.
             ->renderHook(
                 PanelsRenderHook::TOPBAR_LOGO_AFTER,
@@ -59,14 +62,19 @@ class AdminPanelProvider extends PanelProvider
                     ));
                 },
             )
-            // C6: marca leída de settings en cada request (docs/design.md §2.5); nada del cliente en el código.
+            // C6: marca y paleta semántica de docs/design.md §2.5 leídas al arrancar el panel; nada del cliente en el código.
             ->colors(fn (CompanySettings $company): array => [
                 'primary' => Color::hex($company->brandColor()),
                 'accent' => Color::hex($company->accentColor()),
+                'success' => Color::hex('#1E7A46'),
+                'warning' => Color::hex('#B45309'),
+                'info' => Color::hex('#1D4ED8'),
+                'danger' => Color::hex($company->brandColor()),
+                'gray' => Color::Stone,
             ])
             ->brandName(fn (CompanySettings $company): string => $company->name())
             ->brandLogo(fn (CompanySettings $company): ?string => $company->logoUrl())
-            ->brandLogoHeight('4rem')
+            ->brandLogoHeight('2.75rem')
             ->favicon(fn (CompanySettings $company): ?string => $company->faviconUrl())
             ->discoverResources(in: app_path('Filament/Resources'), for: 'App\Filament\Resources')
             ->discoverPages(in: app_path('Filament/Pages'), for: 'App\Filament\Pages')
