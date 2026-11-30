@@ -79,7 +79,7 @@ it('dualDisplay: un monto en USD se convierte a Bs multiplicando por la tasa', f
     expect(Money::dualDisplay('1234.5', 'USD', '85.5000'))->toBe([
         'usd' => '$ 1.234,50',
         'bs' => 'Bs 105.549,75',
-        'rate' => 'Bs 85,50',
+        'rate' => '85,50',
     ]);
 });
 
@@ -87,7 +87,7 @@ it('dualDisplay: un monto en VES se convierte a USD dividiendo entre la tasa', f
     expect(Money::dualDisplay('8550', 'VES', '85.5000'))->toBe([
         'usd' => '$ 100,00',
         'bs' => 'Bs 8.550,00',
-        'rate' => 'Bs 85,50',
+        'rate' => '85,50',
     ]);
 });
 

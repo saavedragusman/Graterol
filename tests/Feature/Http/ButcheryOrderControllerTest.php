@@ -208,9 +208,19 @@ it('shows the cost of the order input, not the whole lot cost, on a partial orde
         ->assertInertia(fn ($page) => $page
             ->where('inputCost.usd', '$ 25,51')
             ->where('inputCost.bs', 'Bs 2.181,11')
-            ->where('inputCost.rate', 'Bs 85,50')
+            ->where('inputCost.rate', '85,50')
             ->missing('batchTotalCostDisplay')
         );
+});
+
+it('shares flash.status with Inertia after redirecting with status', function () {
+    $user = carniceroButcher();
+
+    $this->actingAs($user)
+        ->withSession(['status' => 'Orden de despiece cerrada.'])
+        ->get('/butchery/orders')
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page->where('flash.status', 'Orden de despiece cerrada.'));
 });
 
 it('sends the deviation threshold configured from the office to the PWA [BR-11][C6]', function () {
