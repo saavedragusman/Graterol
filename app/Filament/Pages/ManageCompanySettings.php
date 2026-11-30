@@ -15,6 +15,7 @@ use Filament\Forms\Components\ColorPicker;
 use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 use Filament\Schemas\Components\Actions;
@@ -37,13 +38,25 @@ class ManageCompanySettings extends Page
     private const FIELDS = [
         'name' => CompanySettings::NAME,
         'subtitle' => CompanySettings::SUBTITLE,
+        'rif' => CompanySettings::RIF,
+        'fiscal_address' => CompanySettings::FISCAL_ADDRESS,
         'logo_path' => CompanySettings::LOGO_PATH,
         'favicon_path' => CompanySettings::FAVICON_PATH,
         'brand_color' => CompanySettings::BRAND_COLOR,
         'accent_color' => CompanySettings::ACCENT_COLOR,
         'charcuteria_vat_rate' => CompanySettings::CHARCUTERIA_VAT_RATE,
+        'igtf_enabled' => CompanySettings::IGTF_ENABLED,
+        'igtf_rate' => CompanySettings::IGTF_RATE,
         'deviation_threshold_percent' => CompanySettings::DEVIATION_THRESHOLD_PERCENT,
         'default_currency' => CompanySettings::DEFAULT_CURRENCY,
+        'scale_ean13_prefix' => CompanySettings::SCALE_EAN13_PREFIX,
+        'require_manual_invoice_on_sale' => CompanySettings::REQUIRE_MANUAL_INVOICE,
+    ];
+
+    /** @var list<string> */
+    private const BOOLEAN_FIELDS = [
+        'igtf_enabled',
+        'require_manual_invoice_on_sale',
     ];
 
     protected string $view = 'filament.pages.manage-company-settings';
@@ -71,8 +84,15 @@ class ManageCompanySettings extends Page
     public function mount(): void
     {
         $state = app(CompanySettings::class)->toFormState();
+        $filled = [];
 
-        $this->form->fill(array_map(fn (string $key) => $state[$key], self::FIELDS));
+        foreach (self::FIELDS as $field => $key) {
+            $filled[$field] = in_array($field, self::BOOLEAN_FIELDS, true)
+                ? $state[$key] === 'true'
+                : $state[$key];
+        }
+
+        $this->form->fill($filled);
     }
 
     public function form(Schema $schema): Schema
@@ -92,7 +112,16 @@ class ManageCompanySettings extends Page
                             TextInput::make('subtitle')
                                 ->label('Subtítulo (opcional)')
                                 ->helperText('Se muestra junto al logo, por ejemplo la ciudad o la sede.')
-                                ->maxLength(100)
+                                ->maxLength(100),
+                            TextInput::make('rif')
+                                ->label('RIF (opcional)')
+                                ->helperText('Se muestra en el encabezado del recibo del POS (BR-22, C6).')
+                                ->placeholder('J-12345678-9')
+                                ->maxLength(30),
+                            TextInput::make('fiscal_address')
+                                ->label('Dirección fiscal (opcional)')
+                                ->helperText('Dirección principal de la empresa para encabezados y comprobantes.')
+                                ->maxLength(255)
                                 ->columnSpanFull(),
                             FileUpload::make('logo_path')
                                 ->label('Logo')
@@ -122,12 +151,34 @@ class ManageCompanySettings extends Page
                                 ->regex(CompanySettings::HEX_COLOR_PATTERN),
                         ]),
                     Section::make('Impuestos')
+                        ->columns(2)
                         ->schema([
                             TextInput::make('charcuteria_vat_rate')
                                 ->label('Alícuota de IVA de charcutería (%)')
                                 ->helperText('Valor por defecto para productos nuevos de charcutería (BR-05).')
                                 ->required()
+                                ->rule(self::percentRule())
+                                ->columnSpanFull(),
+                            Toggle::make('igtf_enabled')
+                                ->label('Activar IGTF')
+                                ->helperText('Aplica IGTF sobre pagos en divisas con métodos marcados (BR-20).'),
+                            TextInput::make('igtf_rate')
+                                ->label('Alícuota de IGTF (%)')
+                                ->helperText('Porcentaje de IGTF cuando está activo (por defecto 3 %).')
+                                ->required()
                                 ->rule(self::percentRule()),
+                        ]),
+                    Section::make('Punto de venta y facturación')
+                        ->columns(2)
+                        ->schema([
+                            TextInput::make('scale_ean13_prefix')
+                                ->label('Prefijo EAN-13 de balanza')
+                                ->helperText('Dos dígitos iniciales de las etiquetas de peso de la balanza (BR-18, por defecto 20).')
+                                ->required()
+                                ->regex('/^\d{2}\z/'),
+                            Toggle::make('require_manual_invoice_on_sale')
+                                ->label('Exigir factura manual al confirmar venta')
+                                ->helperText('Desactivado por defecto: el n.º de factura y control es opcional al cobrar (BR-25).'),
                         ]),
                     Section::make('Monedas')
                         ->schema([
@@ -172,19 +223,33 @@ class ManageCompanySettings extends Page
     public function save(): void
     {
         $state = $this->form->getState();
+        $current = app(CompanySettings::class)->toFormState();
 
         $values = [];
         foreach (self::FIELDS as $field => $key) {
-            $value = $state[$field] ?? null;
-            $values[$key] = is_string($value) ? $value : null;
+            $raw = $state[$field] ?? null;
+
+            if (in_array($field, self::BOOLEAN_FIELDS, true)) {
+                $serialized = $raw ? 'true' : 'false';
+            } else {
+                $serialized = is_string($raw) && $raw !== '' ? $raw : null;
+            }
+
+            if ($serialized === $current[$key]) {
+                continue;
+            }
+
+            $values[$key] = $serialized;
         }
 
-        try {
-            app(UpdateSettingsAction::class)->execute($values, Auth::id());
-        } catch (InvalidArgumentException $e) {
-            Notification::make()->danger()->title($e->getMessage())->send();
+        if ($values !== []) {
+            try {
+                app(UpdateSettingsAction::class)->execute($values, Auth::id());
+            } catch (InvalidArgumentException $e) {
+                Notification::make()->danger()->title($e->getMessage())->send();
 
-            return;
+                return;
+            }
         }
 
         Notification::make()->success()->title('Configuración guardada')->send();

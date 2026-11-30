@@ -20,9 +20,17 @@ class UpdateProductAction
         mixed $detailPrice = null,
         mixed $wholesalePrice = null,
         ?string $currency = null,
+        ?string $pluCode = null,
+        bool $updatePluCode = false,
     ): Product {
-        return DB::transaction(function () use ($product, $name, $active, $detailPrice, $wholesalePrice, $currency): Product {
-            $product->update(['name' => $name, 'active' => $active]);
+        return DB::transaction(function () use ($product, $name, $active, $detailPrice, $wholesalePrice, $currency, $pluCode, $updatePluCode): Product {
+            $attributes = ['name' => $name, 'active' => $active];
+
+            if ($updatePluCode) {
+                $attributes['plu_code'] = $pluCode !== null && trim($pluCode) !== '' ? trim($pluCode) : null;
+            }
+
+            $product->update($attributes);
             (new SetProductPricesAction)->execute($product, $detailPrice, $wholesalePrice, $currency);
 
             return $product;

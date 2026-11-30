@@ -77,6 +77,12 @@ class ProductResource extends Resource
         return $schema->components([
             Section::make('Producto')->columns(2)->schema([
                 TextInput::make('name')->label('Nombre')->required()->maxLength(255),
+                TextInput::make('plu_code')
+                    ->label('Código PLU (balanza)')
+                    ->maxLength(20)
+                    ->unique(ignoreRecord: true)
+                    ->placeholder('00105')
+                    ->helperText('Opcional: código de 5 dígitos para etiquetas EAN-13 de balanza (BR-18).'),
                 Select::make('product_type')->label('Tipo')
                     ->options(self::TYPE_LABELS)
                     ->required()
@@ -121,6 +127,11 @@ class ProductResource extends Resource
         return $table
             ->columns([
                 TextColumn::make('name')->label('Nombre')->searchable()->sortable(),
+                TextColumn::make('plu_code')
+                    ->label('PLU')
+                    ->searchable()
+                    ->placeholder('—')
+                    ->extraAttributes(['class' => 'tabular-nums']),
                 TextColumn::make('product_type')->label('Tipo')
                     ->formatStateUsing(fn (ProductType $state): string => self::TYPE_LABELS[$state->value]),
                 TextColumn::make('product_category')->label('Categoría')

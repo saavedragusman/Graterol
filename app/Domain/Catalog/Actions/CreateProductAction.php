@@ -25,13 +25,16 @@ class CreateProductAction
         Unit $unit,
         ProductCategory $category,
         ?string $taxRate = null,
+        ?string $pluCode = null,
     ): Product {
-        return DB::transaction(function () use ($name, $type, $unit, $category, $taxRate) {
+        return DB::transaction(function () use ($name, $type, $unit, $category, $taxRate, $pluCode) {
             $isExempt = $category === ProductCategory::NaturalMeat;
             $rate = $isExempt ? '0.00' : ($taxRate ?? app(CompanySettings::class)->charcuteriaVatRate());
+            $normalizedPlu = $pluCode !== null && trim($pluCode) !== '' ? trim($pluCode) : null;
 
             return Product::create([
                 'name' => $name,
+                'plu_code' => $normalizedPlu,
                 'product_type' => $type,
                 'unit' => $unit,
                 'product_category' => $category,

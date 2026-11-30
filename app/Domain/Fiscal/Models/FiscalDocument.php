@@ -8,6 +8,7 @@ use App\Domain\Fiscal\Enums\FiscalDocumentStatus;
 use App\Domain\Fiscal\Enums\FiscalDocumentType;
 use App\Domain\Sales\Models\Sale;
 use App\Models\User;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -16,6 +17,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  *
  * @property FiscalDocumentType $document_type
  * @property FiscalDocumentStatus $status
+ * @property CarbonImmutable $issued_at
+ * @property ?CarbonImmutable $voided_at
  */
 class FiscalDocument extends Model
 {

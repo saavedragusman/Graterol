@@ -49,6 +49,8 @@ class EditProduct extends EditRecord
             $data['detail_price'] ?? null,
             $data['wholesale_price'] ?? null,
             filled($data['price_currency'] ?? null) ? (string) $data['price_currency'] : null,
+            filled($data['plu_code'] ?? null) ? (string) $data['plu_code'] : null,
+            array_key_exists('plu_code', $data),
         );
     }
 }

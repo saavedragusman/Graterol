@@ -22,6 +22,8 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * @property CarbonImmutable $sold_at
  * @property ?CarbonImmutable $synced_at
  * @property ?CarbonImmutable $voided_at
+ * @property ?array<int, array<string, mixed>> $tax_breakdown
+ * @property ?array<string, mixed> $sync_discrepancy_details
  */
 class Sale extends Model
 {

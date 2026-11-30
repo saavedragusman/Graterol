@@ -386,7 +386,7 @@ Conservará el orden y bloques de un ticket fiscal venezolano para resultar fami
 - [x] **5.3.4** *(BR-18 a BR-26; depende de 5.3.1–5.3.3)* Controladores HTTP + FormRequests + rutas `/pos/*` + payload `bootstrap` + `HandleInertiaRequests` (compartir usuario/permisos/tasa BCV) + tests Pest de endpoints y autorización C14. *(inline)*
 
 ### Tramo 4 — Oficina Filament (~3 h)
-- [ ] **5.4.1** *(BR-19, BR-20, BR-21, BR-23, BR-25; depende de 5.1.3, 5.3.3)* Recursos Filament `PaymentMethodResource`, `CustomerResource`, `SaleResource` (detalle fiscal + discrepancia offline + acción anular/factura manual), `CashSessionResource` (cuadre por método + cerrar caja ajena), campos `plu_code` en `ProductResource` y ajustes M5 en `ManageCompanySettings` + tests Pest. *(inline o delegated si corre en paralelo con 5.5.1 — superficies disjuntas)*
+- [x] **5.4.1** *(BR-19, BR-20, BR-21, BR-23, BR-25; depende de 5.1.3, 5.3.3)* Recursos Filament `PaymentMethodResource`, `CustomerResource`, `SaleResource` (detalle fiscal + discrepancia offline + acción anular/factura manual), `CashSessionResource` (cuadre por método + cerrar caja ajena), campos `plu_code` en `ProductResource` y ajustes M5 en `ManageCompanySettings` + tests Pest. *(delegated en paralelo con 5.5.1 — superficies disjuntas)*
 
 ### Tramo 5 — Componentes UI y POS PWA (Online) (~6 h)
 - [ ] **5.5.1** *(design.md §3; depende de DEC-10)* Crear los 9 componentes Vue faltantes (`WeightDisplay`, `NumericKeypad`, `BottomSheet`, `SegmentedControl`, `TaxBadge`, `ProductTile`, `PaymentMethodTile`, `BottomNav`, `SyncStatus`) con tokens de `design.md` §2 + tests Vitest en `tests/js/`. *(inline o delegated en paralelo con 5.4.1)*
