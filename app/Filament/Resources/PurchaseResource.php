@@ -14,6 +14,7 @@ use App\Filament\Resources\PurchaseResource\Pages\CreatePurchase;
 use App\Filament\Resources\PurchaseResource\Pages\EditPurchase;
 use App\Filament\Resources\PurchaseResource\Pages\ListPurchases;
 use App\Filament\Resources\PurchaseResource\Pages\ViewPurchase;
+use App\Support\Formatting\EsVeNumberFormatter;
 use App\Support\ValueObjects\Money;
 use BackedEnum;
 use Filament\Actions\EditAction;
@@ -59,6 +60,13 @@ class PurchaseResource extends Resource
         'draft' => 'Borrador',
         'received' => 'Recibida',
         'voided' => 'Anulada',
+    ];
+
+    /** Tonos del StatusBadge de docs/design.md §3. @var array<string, string> */
+    public const STATUS_COLORS = [
+        'draft' => 'info',
+        'received' => 'success',
+        'voided' => 'danger',
     ];
 
     /**
@@ -132,9 +140,11 @@ class PurchaseResource extends Resource
                 TextEntry::make('supplier_invoice_number')->label('N.º de factura'),
                 TextEntry::make('supplier_invoice_date')->label('Fecha de la factura')->date(),
                 TextEntry::make('status')->label('Estado')->badge()
-                    ->formatStateUsing(fn (string $state): string => self::STATUS_LABELS[$state] ?? $state),
+                    ->formatStateUsing(fn (string $state): string => self::STATUS_LABELS[$state] ?? $state)
+                    ->color(fn (string $state): string => self::STATUS_COLORS[$state] ?? 'gray'),
                 TextEntry::make('currency')->label('Moneda'),
-                TextEntry::make('exchange_rate')->label('Tasa BCV'),
+                TextEntry::make('exchange_rate')->label('Tasa BCV')
+                    ->formatStateUsing(fn (?string $state): string => $state === null ? '—' : 'Bs '.EsVeNumberFormatter::format($state, 2)),
                 TextEntry::make('freight_amount')->label('Flete')
                     ->formatStateUsing(fn (?string $state, Purchase $record): string => self::dual($state, $record)['main'] ?? '—')
                     ->helperText(fn (?string $state, Purchase $record): ?string => self::dual($state, $record)['secondary']),
@@ -148,14 +158,24 @@ class PurchaseResource extends Resource
             Section::make('Líneas')->schema([
                 RepeatableEntry::make('lines')->label('Líneas')->columns(4)->schema([
                     TextEntry::make('product.name')->label('Producto'),
-                    TextEntry::make('invoiced_weight_kg')->label('Kg facturados'),
+                    TextEntry::make('invoiced_weight_kg')->label('Kg facturados')
+                        ->formatStateUsing(fn (?string $state): ?string => $state === null ? null : EsVeNumberFormatter::format($state, 3)),
                     // BR-06: peso recibido y su diferencia; se resalta si ≠ 0.
-                    TextEntry::make('received_weight_kg')->label('Kg recibidos')->placeholder('Pendiente'),
+                    TextEntry::make('received_weight_kg')->label('Kg recibidos')->placeholder('Pendiente')
+                        ->formatStateUsing(fn (?string $state): ?string => $state === null ? null : EsVeNumberFormatter::format($state, 3)),
                     TextEntry::make('weight_difference_kg')->label('Diferencia (kg)')
                         ->placeholder('—')
-                        ->formatStateUsing(fn (?string $state): string => $state !== null && bccomp($state, '0', 3) !== 0
-                            ? "(diferencia: {$state})"
-                            : (string) $state)
+                        ->formatStateUsing(function (?string $state): ?string {
+                            if ($state === null) {
+                                return null;
+                            }
+
+                            $formatted = EsVeNumberFormatter::format($state, 3);
+
+                            return bccomp($state, '0', 3) !== 0
+                                ? "(diferencia: {$formatted})"
+                                : $formatted;
+                        })
                         ->color(fn (?string $state): ?string => $state !== null && bccomp($state, '0', 3) !== 0 ? 'warning' : null),
                     TextEntry::make('line_amount')->label('Monto de la línea')
                         ->formatStateUsing(fn (?string $state, PurchaseLine $record): string => self::dual($state, $record->purchase)['main'] ?? '—')
@@ -206,8 +226,9 @@ class PurchaseResource extends Resource
                 TextColumn::make('supplier_invoice_number')->label('N.º de factura')->searchable(),
                 TextColumn::make('supplier_invoice_date')->label('Fecha')->date()->sortable(),
                 TextColumn::make('status')->label('Estado')->badge()
-                    ->formatStateUsing(fn (string $state): string => self::STATUS_LABELS[$state] ?? $state),
-                TextColumn::make('lines_count')->label('Líneas'),
+                    ->formatStateUsing(fn (string $state): string => self::STATUS_LABELS[$state] ?? $state)
+                    ->color(fn (string $state): string => self::STATUS_COLORS[$state] ?? 'gray'),
+                TextColumn::make('lines_count')->label('Líneas')->alignEnd(),
             ])
             ->filters([
                 SelectFilter::make('status')->label('Estado')->options(self::STATUS_LABELS),

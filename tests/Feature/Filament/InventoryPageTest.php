@@ -171,3 +171,21 @@ it('loads the table balances in a single aggregate query without N+1 [BR-14]', f
     // Tabla (1 + conteo) y KPI: constante, no crece con el número de lotes.
     expect($movementQueries)->toBeLessThanOrEqual(8);
 });
+
+it('renders accessible filter pills, dark mode classes, expiring count noun and relative expiry descriptions', function () {
+    invScreenUser('administrador');
+    $lots = invScreenScenario();
+
+    $component = Livewire::test(Inventory::class)
+        ->assertSee('1 lote')
+        ->assertSee('Venció hace 3 días')
+        ->assertSee('Vence en 2 días')
+        ->assertSeeHtml('role="group"')
+        ->assertSeeHtml('aria-pressed="true"')
+        ->assertSeeHtml('dark:bg-gray-900')
+        ->assertSeeHtml('dark:bg-amber-950/50')
+        ->callTableAction('select', $lots['a'])
+        ->assertSeeHtml('aria-label="Kardex del lote L-0001"');
+
+    expect($component->html())->toContain('min-h-10');
+});

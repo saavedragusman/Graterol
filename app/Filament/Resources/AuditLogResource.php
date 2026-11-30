@@ -7,7 +7,9 @@ namespace App\Filament\Resources;
 use App\Domain\Settings\Models\AuditLog;
 use App\Filament\Resources\AuditLogResource\Pages\ListAuditLogs;
 use App\Models\User;
+use App\Support\DisplayTimezone;
 use BackedEnum;
+use Carbon\CarbonInterface;
 use Filament\Actions\Action;
 use Filament\Forms\Components\DatePicker;
 use Filament\Resources\Resource;
@@ -44,6 +46,7 @@ class AuditLogResource extends Resource
         'role' => 'Rol', // CreateRoleAction / UpdateRoleAction / DeleteRoleAction
         'exchange_rate' => 'Tasa BCV', // RegisterManualExchangeRateAction
         'user' => 'Usuario', // Create/UpdateUserAction y demás Actions de usuarios
+        'batch' => 'Lote', // RegisterShrinkageAction / ConfirmInventoryCountAction
     ];
 
     /** Acciones auditadas hoy; una acción desconocida se muestra tal cual. */
@@ -61,7 +64,21 @@ class AuditLogResource extends Resource
         'user.reactivated' => 'Reactivación', // ReactivateUserAction
         'user.password_reset' => 'Restablecimiento de contraseña', // ResetUserPasswordAction
         'user.deleted' => 'Borrado', // DeleteUserAction
+        'inventory.count_adjusted' => 'Ajuste por conteo', // ConfirmInventoryCountAction
+        'inventory.shrinkage_registered' => 'Merma registrada', // RegisterShrinkageAction
     ];
+
+    /** Fecha y hora en America/Caracas en formato 12 h («d/m/Y g:i a. m.», docs/design.md §4 y C13). */
+    public static function formatDateTime(?CarbonInterface $at): string
+    {
+        if ($at === null) {
+            return '—';
+        }
+
+        $caracas = $at->copy()->setTimezone(DisplayTimezone::CARACAS);
+
+        return $caracas->format('d/m/Y g:i').' '.($caracas->format('A') === 'AM' ? 'a. m.' : 'p. m.');
+    }
 
     public static function typeLabel(?string $type): string
     {
@@ -91,7 +108,9 @@ class AuditLogResource extends Resource
     {
         return $table
             ->columns([
-                TextColumn::make('created_at')->label('Fecha y hora')->dateTime()->sortable(),
+                TextColumn::make('created_at')->label('Fecha y hora')
+                    ->formatStateUsing(fn (mixed $state): string => $state instanceof CarbonInterface ? self::formatDateTime($state) : '—')
+                    ->sortable(),
                 TextColumn::make('user.name')->label('Usuario')->default('Sistema'),
                 TextColumn::make('auditable_type')->label('Tipo')
                     ->formatStateUsing(fn (?string $state): string => self::typeLabel($state)),

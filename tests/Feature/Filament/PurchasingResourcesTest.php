@@ -196,9 +196,10 @@ it('shows invoiced, received weight, difference and batch cost on a received pur
 
     Livewire::test(ViewPurchase::class, ['record' => $purchase->getKey()])
         ->assertSuccessful()
-        ->assertSee('100.000')
-        ->assertSee('98.400')
-        ->assertSee('(diferencia: -1.600)')
+        ->assertSee('100,000')
+        ->assertSee('98,400')
+        ->assertSee('(diferencia: -1,600)')
+        ->assertSee('Bs 85,50')
         ->assertSee('Costo por kg del lote');
 });
 

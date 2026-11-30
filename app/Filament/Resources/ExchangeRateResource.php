@@ -7,8 +7,10 @@ namespace App\Filament\Resources;
 use App\Domain\Settings\Actions\RegisterExchangeRateAction;
 use App\Domain\Settings\Models\ExchangeRate;
 use App\Filament\Resources\ExchangeRateResource\Pages\ListExchangeRates;
+use App\Support\DisplayTimezone;
 use App\Support\Formatting\EsVeNumberFormatter;
 use BackedEnum;
+use Carbon\CarbonInterface;
 use Filament\Resources\Resource;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
@@ -43,7 +45,18 @@ class ExchangeRateResource extends Resource
     {
         return $table
             ->columns([
-                TextColumn::make('effective_at')->label('Fecha y hora')->dateTime()->sortable(),
+                // C13 y docs/design.md §4: hora en America/Caracas en formato 12 h (a. m. / p. m.).
+                TextColumn::make('effective_at')->label('Fecha y hora')
+                    ->formatStateUsing(function (mixed $state): string {
+                        if (! $state instanceof CarbonInterface) {
+                            return '—';
+                        }
+
+                        $caracas = $state->copy()->setTimezone(DisplayTimezone::CARACAS);
+
+                        return $caracas->format('d/m/Y g:i').' '.($caracas->format('A') === 'AM' ? 'a. m.' : 'p. m.');
+                    })
+                    ->sortable(),
                 TextColumn::make('rate')->label('Tasa (Bs por USD)')
                     ->alignEnd()
                     ->extraAttributes(['class' => 'tabular-nums'])

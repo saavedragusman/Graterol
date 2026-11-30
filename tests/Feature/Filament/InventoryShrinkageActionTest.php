@@ -232,3 +232,19 @@ it('searches lots by code or product with balance in the label and skips empty l
         ->and($field->getSearchResults('costilla'))->toBe([$expired->id => 'L-0002 · Costilla · 10,000 kg'])
         ->and($field->getSearchResults('L-0006'))->toBe([]);
 });
+
+it('accepts es-VE decimal comma when registering shrinkage [BR-15][BR-01]', function () {
+    invScreenUser('administrador');
+    $lot = invScreenLot('L-0001', 'Pollo entero', ProductType::RawMaterial, '100.000', '95.00', '0.9500');
+
+    Livewire::test(Inventory::class)
+        ->callAction('registerShrinkage', shrinkageData([
+            'batch_id' => $lot->id,
+            'kg' => '2,500',
+            'responsible_user_id' => auth()->id(),
+        ]))
+        ->assertHasNoActionErrors()
+        ->assertNotified('Merma registrada');
+
+    expect((new StockBalance)->forBatch($lot->id))->toBe('97.500');
+});

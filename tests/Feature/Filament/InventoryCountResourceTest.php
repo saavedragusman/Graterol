@@ -439,6 +439,20 @@ it('accepts zero as a counted weight [BR-16]', function () {
         ->assertTableColumnFormattedStateSet('difference_kg', '-100,000', $line);
 });
 
+it('accepts es-VE decimal comma when weighing a count line [BR-16][BR-01]', function () {
+    $admin = invScreenUser('administrador');
+    [$count, $a] = invCountSession($admin);
+    $line = $count->lines()->where('batch_id', $a->id)->first();
+
+    invViewCount($count)
+        ->callTableAction('weigh', $line, ['counted_kg' => '95,250', 'responsible_user_id' => $admin->id])
+        ->assertHasNoTableActionErrors()
+        ->assertTableColumnFormattedStateSet('counted_weight_kg', '95,250', $line)
+        ->assertTableColumnFormattedStateSet('difference_kg', '-4,750', $line);
+
+    expect((string) $line->fresh()->counted_weight_kg)->toBe('95.250');
+});
+
 it('rejects an inactive or missing responsible when weighing [DEC-05]', function () {
     $admin = invScreenUser('administrador');
     [$count, $a] = invCountSession($admin);
@@ -582,6 +596,19 @@ it('renders the list, create and detail pages over HTTP [BR-16]', function () {
     $this->get(InventoryCountResource::getUrl('view', ['record' => $count]))
         ->assertOk()
         ->assertSee('1 de 2 lotes pesados')
+        ->assertSeeHtml('aria-label="1 de 2 lotes pesados"')
         ->assertSee('Confirmar conteo')
         ->assertSee('Descartar');
+});
+
+it('renders a visible search label and dark mode classes in the batch picker [BR-16]', function () {
+    invScreenUser('administrador');
+    invScreenLot('L-0001', 'Pollo entero', ProductType::RawMaterial, '100.000', '95.00', '0.9500');
+
+    $xpath = invScreenCreateDocument($this);
+    $label = $xpath->query('//*[@data-batch-picker]//label[normalize-space()="Buscar lote por código o producto"]')->item(0);
+
+    expect($label)->not->toBeNull();
+    expect(invScreenClasses($label))->not->toContain('sr-only')
+        ->toContain('dark:text-gray-200');
 });

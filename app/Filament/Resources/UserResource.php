@@ -110,7 +110,7 @@ class UserResource extends Resource
                         fn () => app(ReactivateUserAction::class)->execute($record, auth()->id()),
                         'No se pudo reactivar el usuario',
                     )),
-                Action::make('resetPassword')->label('Restablecer contraseña')->icon('heroicon-o-key')
+                Action::make('resetPassword')->label('Restablecer contraseña')->icon('heroicon-o-key')->color('gray')
                     ->authorize('update')
                     ->modalHeading('Restablecer contraseña')
                     ->schema([

@@ -91,7 +91,7 @@ class Inventory extends Page implements HasTable
             Action::make('physicalCount')
                 ->label('Conteo físico')
                 ->icon('heroicon-o-clipboard-document-check')
-                ->color('gray')
+                ->color('primary')
                 ->outlined()
                 ->visible(fn (): bool => InventoryCountResource::canViewAny())
                 ->url(fn (): string => InventoryCountResource::getUrl('index')),
@@ -131,7 +131,7 @@ class Inventory extends Page implements HasTable
                     ->required()
                     ->inputMode('decimal')
                     ->suffix('kg')
-                    ->placeholder('0.000')
+                    ->placeholder('0,000')
                     ->rules([
                         fn (Get $get): \Closure => function (string $attribute, mixed $value, \Closure $fail) use ($get): void {
                             $message = $this->shrinkageWeightError((string) $value, $get('batch_id'));
@@ -159,7 +159,7 @@ class Inventory extends Page implements HasTable
                     $movement = app(RegisterShrinkageAction::class)->execute(
                         batchId: (int) $data['batch_id'],
                         type: MovementType::from((string) $data['type']),
-                        kg: (string) $data['kg'],
+                        kg: $this->normalizeWeightInput((string) $data['kg']),
                         reason: (string) $data['reason'],
                         responsibleUserId: (int) $data['responsible_user_id'],
                         userId: (int) auth()->id(),
@@ -227,16 +227,16 @@ class Inventory extends Page implements HasTable
         return 'Saldo del lote: '.EsVeNumberFormatter::format($balance, 3).' kg';
     }
 
-    /** Mensaje bajo el campo de peso: formato, mayor a cero y no mayor al saldo del lote. */
+    /** Mensaje bajo el campo de peso: formato (coma o punto), mayor a cero y no mayor al saldo del lote. */
     private function shrinkageWeightError(string $value, mixed $batchId): ?string
     {
         $value = trim($value);
 
-        if (preg_match('/^\d+(\.\d{1,3})?$/', $value) !== 1) {
-            return 'Escriba el peso con punto y hasta 3 decimales (por ejemplo 10.500).';
+        if (preg_match('/^\d+([.,]\d{1,3})?$/', $value) !== 1) {
+            return 'Escriba el peso con coma o punto y hasta 3 decimales (por ejemplo 10,500).';
         }
 
-        $kg = new Number($value);
+        $kg = new Number($this->normalizeWeightInput($value));
 
         if ($kg->compare(new Number('0')) <= 0) {
             return 'El peso debe ser mayor a cero.';
@@ -251,6 +251,12 @@ class Inventory extends Page implements HasTable
         return $kg->compare($balance) > 0
             ? 'El peso supera el saldo del lote ('.EsVeNumberFormatter::format((string) $balance, 3).' kg).'
             : null;
+    }
+
+    /** Normaliza coma decimal es-VE a punto interno sin pasar por float (C9). */
+    private function normalizeWeightInput(string $value): string
+    {
+        return str_replace(',', '.', trim($value));
     }
 
     public function getSubheading(): string|Htmlable|null
@@ -299,12 +305,14 @@ class Inventory extends Page implements HasTable
             ? [Money::display('0.00', app(CompanySettings::class)->defaultCurrency())]
             : array_map(fn (string $currency, string $amount) => Money::display($amount, $currency), array_keys($values), array_values($values));
 
+        $expiring = $overview->expiringCount($days);
+
         return [
             ['label' => 'Lotes activos', 'lines' => [(string) $overview->activeBatchCount()], 'tone' => 'default'],
             ['label' => 'Valorizado al costo', 'lines' => $valueLines, 'tone' => 'default'],
             [
                 'label' => $days === 1 ? 'Vencen en 1 día' : "Vencen en {$days} días",
-                'lines' => [(string) $overview->expiringCount($days)],
+                'lines' => [$expiring === 1 ? '1 lote' : "{$expiring} lotes"],
                 'tone' => 'warning',
             ],
             [
@@ -352,7 +360,11 @@ class Inventory extends Page implements HasTable
                     ->label('Lote')
                     ->searchable()
                     ->sortable()
-                    ->weight('bold'),
+                    ->weight('bold')
+                    ->color(fn (Batch $record): ?string => $this->selectedBatchId === $record->id ? 'primary' : null)
+                    ->extraAttributes(fn (Batch $record): array => $this->selectedBatchId === $record->id
+                        ? ['class' => 'text-brand font-bold']
+                        : []),
                 TextColumn::make('product.name')
                     ->label('Producto')
                     ->searchable()
@@ -388,6 +400,7 @@ class Inventory extends Page implements HasTable
                     ->label('Vence')
                     ->sortable()
                     ->formatStateUsing(fn (mixed $state, Batch $record): string => $this->expiryDate($record)?->format('d/m/Y') ?? 'Sin fecha')
+                    ->description(fn (Batch $record): ?string => $this->expiryDescription($record))
                     ->color(fn (Batch $record): string => $this->expiryState($record) === 'expiring' ? 'warning' : 'gray'),
                 TextColumn::make('status')
                     ->label('Estado')
@@ -409,8 +422,8 @@ class Inventory extends Page implements HasTable
             ])
             ->recordClasses(fn (Batch $record): array => [
                 'ring-2 ring-inset ring-brand' => $record->id === $this->selectedBatchId,
-                'bg-brand-soft' => $this->expiryState($record) === 'expired',
-                'bg-warning-soft' => $this->isNegative($record),
+                'bg-brand-soft dark:bg-red-950/40' => $this->expiryState($record) === 'expired',
+                'bg-warning-soft dark:bg-amber-950/40' => $this->isNegative($record),
             ])
             ->emptyStateHeading('Sin lotes con existencias')
             ->emptyStateDescription('Cuando se reciba una compra o se cierre un despiece, sus lotes aparecerán aquí.')
@@ -453,6 +466,27 @@ class Inventory extends Page implements HasTable
         }
 
         return $date->lte($today->addDays($this->alertDays())) ? 'expiring' : null;
+    }
+
+    /** Días restantes o transcurridos frente a hoy en UTC, como apoyo visual bajo la fecha. */
+    private function expiryDescription(Batch $batch): ?string
+    {
+        $date = $this->expiryDate($batch);
+
+        if ($date === null) {
+            return null;
+        }
+
+        $today = CarbonImmutable::now('UTC')->startOfDay();
+        $days = (int) (($date->timestamp - $today->timestamp) / 86400);
+
+        return match (true) {
+            $days < -1 => 'Venció hace '.abs($days).' días',
+            $days === -1 => 'Venció ayer',
+            $days === 0 => 'Vence hoy',
+            $days === 1 => 'Vence mañana',
+            default => "Vence en {$days} días",
+        };
     }
 
     private function isNegative(Batch $batch): bool

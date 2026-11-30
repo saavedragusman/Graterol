@@ -129,3 +129,36 @@ it('is read-only: no create or edit pages and the policy denies writes [C15]', f
         ->and($admin->can('forceDelete', $log))->toBeFalse()
         ->and(PermissionKey::AuditView->value)->toBe('audit.view');
 });
+
+it('labels M4 inventory audit types and actions in Spanish and formats Caracas 12h time [C13][C15]', function () {
+    $admin = auditUser('administrador');
+    // 2026-11-23 19:05 UTC = 23/11/2026 3:05 p. m. en America/Caracas.
+    $shrinkage = auditRow([
+        'auditable_type' => 'batch',
+        'action' => 'inventory.shrinkage_registered',
+        'user_id' => $admin->id,
+        'reason' => 'Merma de prueba',
+        'created_at' => '2026-11-23 19:05:00',
+    ]);
+    $count = auditRow([
+        'auditable_type' => 'batch',
+        'action' => 'inventory.count_adjusted',
+        'user_id' => $admin->id,
+        'created_at' => '2026-11-23 12:30:00', // 8:30 a. m. en Caracas
+    ]);
+
+    expect(AuditLogResource::typeLabel('batch'))->toBe('Lote')
+        ->and(AuditLogResource::actionLabel('inventory.shrinkage_registered'))->toBe('Merma registrada')
+        ->and(AuditLogResource::actionLabel('inventory.count_adjusted'))->toBe('Ajuste por conteo');
+
+    Livewire::test(ListAuditLogs::class)
+        ->assertCanSeeTableRecords([$shrinkage, $count])
+        ->assertSee('Lote')
+        ->assertSee('Merma registrada')
+        ->assertSee('Ajuste por conteo')
+        ->assertSee('23/11/2026 3:05 p. m.')
+        ->assertSee('23/11/2026 8:30 a. m.')
+        ->mountTableAction('view', $shrinkage)
+        ->call('forceRender')
+        ->assertSee('23/11/2026 3:05 p. m.');
+});

@@ -61,7 +61,7 @@ class ViewInventoryCount extends ViewRecord implements HasTable
             Action::make('confirm')
                 ->label('Confirmar conteo')
                 ->icon('heroicon-o-check-circle')
-                ->color('primary')
+                ->color('accent')
                 ->visible(fn (): bool => $this->isDraft())
                 ->authorize(fn (): bool => Gate::allows('confirm', $this->count()))
                 ->requiresConfirmation()
@@ -171,9 +171,9 @@ class ViewInventoryCount extends ViewRecord implements HasTable
                             ->required()
                             ->inputMode('decimal')
                             ->suffix('kg')
-                            ->placeholder('0.000')
-                            ->rule('regex:/^\d+(\.\d{1,3})?$/')
-                            ->validationMessages(['regex' => 'Escriba el peso con punto, hasta 3 decimales y sin signo (por ejemplo 95.500). Cero es válido.']),
+                            ->placeholder('0,000')
+                            ->rule('regex:/^\d+([.,]\d{1,3})?$/')
+                            ->validationMessages(['regex' => 'Escriba el peso con coma o punto, hasta 3 decimales y sin signo (por ejemplo 95,500). Cero es válido.']),
                         Select::make('responsible_user_id')
                             ->label('Responsable')
                             ->required()
@@ -184,7 +184,7 @@ class ViewInventoryCount extends ViewRecord implements HasTable
                         try {
                             app(RegisterCountedWeightAction::class)->execute(
                                 lineId: $record->id,
-                                countedKg: (string) $data['counted_kg'],
+                                countedKg: str_replace(',', '.', trim((string) $data['counted_kg'])),
                                 responsibleUserId: (int) $data['responsible_user_id'],
                                 userId: (int) auth()->id(),
                             );
