@@ -11,8 +11,8 @@ const STORE_SNAPSHOT = 'snapshot';
 const STORE_QUEUE = 'pending_queue';
 const SNAPSHOT_KEY = 'current';
 
-/** Convierte proxies reactivos de Vue a objetos planos clonables para IndexedDB. */
-function clonePlain<T>(value: T): T {
+/** Convierte proxies reactivos de Vue a objetos planos clonables para IndexedDB y estado inicial. */
+export function clonePlain<T>(value: T): T {
     return JSON.parse(JSON.stringify(value)) as T;
 }
 

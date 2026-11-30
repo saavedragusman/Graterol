@@ -1,4 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils';
+import { reactive } from 'vue';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { offlineDb } from '@/lib/offlineDb';
 import type { PosBootstrapSnapshot } from '@/lib/posTypes';
@@ -180,5 +181,21 @@ describe('PosWorkspace (BR-18, BR-19, BR-22, BR-25, BR-26)', () => {
         expect(wrapper.text()).toContain('Caja abierta');
         expect(wrapper.text()).toContain('Filete de pollo');
         expect((await offlineDb.loadSnapshot())?.cash_session?.id).toBe(7);
+    });
+
+    it('monta correctamente cuando Inertia entrega bootstrap como Proxy reactivo de Vue', async () => {
+        Object.defineProperty(window.navigator, 'onLine', { value: true, configurable: true });
+
+        const reactiveBootstrap = reactive(makeSnapshot());
+        const wrapper = mount(PosWorkspace, {
+            props: {
+                bootstrap: reactiveBootstrap,
+                auth: { user: { id: 2, name: 'Ana Cajera', permissions: ['pos.sell', 'pos.close-own'] } },
+            },
+        });
+        await flushPromises();
+
+        expect(wrapper.text()).toContain('Distribuidora Demo, C.A.');
+        expect(wrapper.text()).toContain('Filete de pollo');
     });
 });

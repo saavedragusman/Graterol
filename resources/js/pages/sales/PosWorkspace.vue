@@ -18,7 +18,7 @@ import SyncStatus, { type SyncState } from '@/components/SyncStatus.vue';
 import TaxBadge from '@/components/TaxBadge.vue';
 import WeightDisplay from '@/components/WeightDisplay.vue';
 import { formatKg, formatMoney, formatShortDate, formatTime, normalizeDecimal } from '@/lib/format';
-import { offlineDb } from '@/lib/offlineDb';
+import { clonePlain, offlineDb } from '@/lib/offlineDb';
 import { calculateProvisionalSale, formatScaled, parseScaled } from '@/lib/posCalculator';
 import type {
     CurrencyCode,
@@ -70,7 +70,7 @@ interface DraftPayment {
 type ActiveView = 'sell' | 'checkout' | 'receipt' | 'history' | 'cash';
 type CategoryFilter = 'all' | 'natural_meat' | 'charcuteria' | 'other';
 
-const snapshot = ref<PosBootstrapSnapshot>(structuredClone(props.bootstrap));
+const snapshot = ref<PosBootstrapSnapshot>(clonePlain(props.bootstrap));
 const activeView = ref<ActiveView>('sell');
 const isOnline = ref<boolean>(typeof navigator !== 'undefined' ? navigator.onLine : true);
 const syncState = ref<SyncState>(isOnline.value ? 'online' : 'offline');
