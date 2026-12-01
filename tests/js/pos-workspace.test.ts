@@ -227,4 +227,59 @@ describe('PosWorkspace (BR-18, BR-19, BR-22, BR-25, BR-26)', () => {
         expect(wrapper.text()).toContain('1,500 kg');
         wrapper.unmount();
     });
+
+    it('al cerrar caja con esperado negativo prellena 0,00 en Contado y envía montos válidos >= 0 [BR-21]', async () => {
+        Object.defineProperty(window.navigator, 'onLine', { value: true, configurable: true });
+
+        const snap = makeSnapshot();
+        snap.cash_session!.expected = [
+            {
+                payment_method_id: 1,
+                code: 'cash_ves',
+                name: 'Efectivo Bs',
+                currency: 'VES',
+                is_cash: true,
+                opening_amount: '1500.00',
+                payments_in: '0.00',
+                change_out: '4300.92',
+                expected_amount: '-2800.92',
+            },
+        ];
+
+        const fetchMock = vi.fn(async (url: string) => {
+            if (url.includes('/summary')) {
+                return new Response(JSON.stringify({ expected: snap.cash_session!.expected }), { status: 200 });
+            }
+            if (url.includes('/close')) {
+                return new Response(JSON.stringify({ id: 7, status: 'closed' }), { status: 200 });
+            }
+            return new Response(JSON.stringify({ ...snap, cash_session: null }), { status: 200 });
+        });
+        vi.stubGlobal('fetch', fetchMock);
+
+        const wrapper = mount(PosWorkspace, {
+            props: {
+                bootstrap: snap,
+                auth: { user: { id: 2, name: 'Ana Cajera', permissions: ['pos.sell', 'pos.close-own'] } },
+            },
+        });
+        await flushPromises();
+
+        await wrapper.findAll('button').find((b) => b.text().includes('Cierre de caja'))!.trigger('click');
+        await flushPromises();
+
+        const countedInput = wrapper.find('#counted-1').element as HTMLInputElement;
+        expect(countedInput.value).toBe('0,00');
+
+        await wrapper.find('[data-testid="close-cash-submit"]').trigger('click');
+        await flushPromises();
+
+        const closeCall = fetchMock.mock.calls.find(([url]) => String(url).includes('/close'));
+        expect(closeCall).toBeDefined();
+        const sentBody = JSON.parse(String((closeCall![1] as RequestInit).body));
+        expect(sentBody.counted_amounts['1']).toBe('0.00');
+        expect(wrapper.text()).toContain('Cierre de caja registrado');
+
+        wrapper.unmount();
+    });
 });

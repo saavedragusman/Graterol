@@ -78,7 +78,7 @@ const pendingQueue = ref<OfflineQueueItem[]>([]);
 const syncManager = createSyncManager(offlineDb);
 
 // Banner / mensajes operativos.
-const feedbackNotice = ref<{ tone: 'success' | 'warning' | 'danger' | 'info'; message: string } | null>(null);
+const feedbackNotice = ref<{ tone: 'success' | 'warning' | 'error' | 'info'; message: string } | null>(null);
 const submitting = ref(false);
 
 // Catálogo y carrito.
@@ -141,6 +141,7 @@ const countedAmounts = ref<Record<number, string>>({});
 const closingNotes = ref('');
 const cashExpectedRows = ref<PosExpectedRow[]>(snapshot.value.cash_session?.expected ?? []);
 const loadingCashSummary = ref(false);
+const cashCloseError = ref<string | null>(null);
 
 // Prompt de instalación PWA (Android / Windows / Linux).
 interface BeforeInstallPromptEvent extends Event {
@@ -380,7 +381,7 @@ const bottomNavItems = computed<BottomNavItem[]>(() => [
     { key: 'cash', label: 'Caja', icon: 'lock' },
 ]);
 
-function setFeedback(tone: 'success' | 'warning' | 'danger' | 'info', message: string): void {
+function setFeedback(tone: 'success' | 'warning' | 'error' | 'info', message: string): void {
     feedbackNotice.value = { tone, message };
 }
 
@@ -918,7 +919,7 @@ async function openCashSession(): Promise<void> {
         });
         const body = (await res.json()) as { message?: string };
         if (!res.ok) {
-            setFeedback('danger', body.message ?? 'No se pudo abrir la caja.');
+            setFeedback('error', body.message ?? 'No se pudo abrir la caja.');
             return;
         }
 
@@ -928,13 +929,14 @@ async function openCashSession(): Promise<void> {
         setFeedback('success', 'Sesión de caja abierta. Ya puedes vender.');
         activeView.value = 'sell';
     } catch {
-        setFeedback('danger', 'Sin conexión para abrir la caja.');
+        setFeedback('error', 'Sin conexión para abrir la caja.');
     } finally {
         submitting.value = false;
     }
 }
 
 async function loadCashSummary(): Promise<void> {
+    cashCloseError.value = null;
     if (!isOnline.value || !snapshot.value.cash_session) {
         return;
     }
@@ -951,7 +953,11 @@ async function loadCashSummary(): Promise<void> {
         cashExpectedRows.value = body.expected ?? [];
         for (const row of cashExpectedRows.value) {
             if (countedAmounts.value[row.payment_method_id] === undefined) {
-                countedAmounts.value[row.payment_method_id] = row.expected_amount.replace('.', ',');
+                // El conteo físico en gaveta nunca es negativo; si lo esperado es negativo (p. ej. vueltos en Bs > fondo), prellenar 0,00.
+                const isNegative = parseScaled(row.expected_amount, 2) < 0n;
+                countedAmounts.value[row.payment_method_id] = isNegative
+                    ? '0,00'
+                    : row.expected_amount.replace('.', ',');
             }
         }
     } finally {
@@ -967,27 +973,39 @@ function differenceForMethod(row: PosExpectedRow): string {
 }
 
 async function closeCashSession(): Promise<void> {
+    cashCloseError.value = null;
+
     if (!snapshot.value.cash_session) {
         return;
     }
     if (pendingQueue.value.length > 0) {
-        setFeedback('warning', `Hay ${pendingQueue.value.length} ventas sin sincronizar. Conéctate para cerrar la caja.`);
+        const msg = `Hay ${pendingQueue.value.length} ventas sin sincronizar. Conéctate para cerrar la caja.`;
+        cashCloseError.value = msg;
+        setFeedback('warning', msg);
         return;
     }
     if (!isOnline.value) {
-        setFeedback('warning', 'Necesitas conexión para cerrar la caja.');
+        const msg = 'Necesitas conexión para cerrar la caja.';
+        cashCloseError.value = msg;
+        setFeedback('warning', msg);
         return;
+    }
+
+    const payloadCounts: Record<number, string> = {};
+    for (const row of cashExpectedRows.value) {
+        const raw = (countedAmounts.value[row.payment_method_id] ?? '0').trim();
+        const scaled = parseScaled(normalizeDecimal(raw || '0'), 2);
+        if (scaled < 0n) {
+            const msg = `El monto contado de ${row.name} no puede ser negativo (ingresa 0,00 si la gaveta quedó vacía).`;
+            cashCloseError.value = msg;
+            setFeedback('error', msg);
+            return;
+        }
+        payloadCounts[row.payment_method_id] = formatScaled(scaled, 2);
     }
 
     submitting.value = true;
     try {
-        const payloadCounts: Record<number, string> = {};
-        for (const row of cashExpectedRows.value) {
-            const raw = countedAmounts.value[row.payment_method_id] ?? '0';
-            const scaled = parseScaled(normalizeDecimal(raw), 2);
-            payloadCounts[row.payment_method_id] = formatScaled(scaled, 2);
-        }
-
         const res = await fetch(`/pos/cash-sessions/${snapshot.value.cash_session.id}/close`, {
             method: 'POST',
             credentials: 'same-origin',
@@ -1003,19 +1021,31 @@ async function closeCashSession(): Promise<void> {
                 has_pending_offline_sales: pendingQueue.value.length > 0,
             }),
         });
-        const body = (await res.json()) as { message?: string };
+        const body = (await res.json()) as {
+            message?: string;
+            errors?: Record<string, string[]>;
+        };
         if (!res.ok) {
-            setFeedback('danger', body.message ?? 'No se pudo cerrar la caja.');
+            const firstFieldError = body.errors ? Object.values(body.errors).flat()[0] : null;
+            const msg = firstFieldError ?? body.message ?? 'No se pudo cerrar la caja.';
+            cashCloseError.value = msg;
+            setFeedback('error', msg);
             return;
         }
 
         countedAmounts.value = {};
         closingNotes.value = '';
+        cashCloseError.value = null;
         await refreshBootstrapFromServer();
         setFeedback('success', 'Cierre de caja registrado y auditado correctamente.');
         activeView.value = 'sell';
+        if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
     } catch {
-        setFeedback('danger', 'Error de red al cerrar la caja.');
+        const msg = 'Error de red al cerrar la caja.';
+        cashCloseError.value = msg;
+        setFeedback('error', msg);
     } finally {
         submitting.value = false;
     }
@@ -1681,7 +1711,7 @@ onUnmounted(() => {
                             />
                         </div>
 
-                        <AppNotice v-if="paymentError" tone="danger" class="mt-3">
+                        <AppNotice v-if="paymentError" tone="error" class="mt-3">
                             {{ paymentError }}
                         </AppNotice>
 
@@ -2061,6 +2091,10 @@ onUnmounted(() => {
                             placeholder="Ej. Sin novedades"
                         />
 
+                        <AppNotice v-if="cashCloseError" tone="error">
+                            {{ cashCloseError }}
+                        </AppNotice>
+
                         <AppButton
                             variant="accent"
                             size="lg"
@@ -2132,7 +2166,7 @@ onUnmounted(() => {
                         inputmode="numeric"
                         @keyup.enter="applyScaleBarcode"
                     />
-                    <AppNotice v-if="barcodeError" tone="danger">
+                    <AppNotice v-if="barcodeError" tone="error">
                         {{ barcodeError }}
                     </AppNotice>
                     <AppButton variant="primary" size="lg" block @click="applyScaleBarcode">
@@ -2247,7 +2281,7 @@ onUnmounted(() => {
                         />
                     </div>
 
-                    <AppNotice v-if="customerError" tone="danger" class="mt-3">
+                    <AppNotice v-if="customerError" tone="error" class="mt-3">
                         {{ customerError }}
                     </AppNotice>
 
@@ -2285,7 +2319,7 @@ onUnmounted(() => {
                     label="N.º de control"
                     placeholder="00-001245"
                 />
-                <AppNotice v-if="attachInvoiceError" tone="danger">
+                <AppNotice v-if="attachInvoiceError" tone="error">
                     {{ attachInvoiceError }}
                 </AppNotice>
             </div>

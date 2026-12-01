@@ -29,4 +29,15 @@ class CloseCashSessionRequest extends FormRequest
             'has_pending_offline_sales' => ['nullable', 'boolean'],
         ];
     }
+
+    /**
+     * @return array<string, string>
+     */
+    public function messages(): array
+    {
+        return [
+            'counted_amounts.*.required' => 'Indique el monto contado para cada método de pago.',
+            'counted_amounts.*.regex' => 'Cada monto contado debe ser mayor o igual a 0,00 (hasta 2 decimales).',
+        ];
+    }
 }
