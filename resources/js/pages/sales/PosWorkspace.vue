@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import AppButton from '@/components/AppButton.vue';
 import AppIcon from '@/components/AppIcon.vue';
 import AppInput from '@/components/AppInput.vue';
@@ -126,6 +126,15 @@ const changeCurrency = ref<CurrencyCode>('VES');
 const invoiceNumberInput = ref('');
 const controlNumberInput = ref('');
 const showManualInvoiceFields = ref(false);
+const manualInvoiceCardRef = ref<HTMLElement | null>(null);
+
+async function toggleManualInvoiceFields(): Promise<void> {
+    showManualInvoiceFields.value = !showManualInvoiceFields.value;
+    if (showManualInvoiceFields.value) {
+        await nextTick();
+        manualInvoiceCardRef.value?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+    }
+}
 
 // Recibo actual y carga diferida de talonario (BR-22, DEC-07 A).
 const currentReceipt = ref<PosSaleDto | null>(null);
@@ -1612,7 +1621,7 @@ onUnmounted(() => {
             <!-- 3. COBRO MIXTO + VUELTO + TALONARIO MANUAL OPCIONAL (m-cobro.html) -->
             <section
                 v-else-if="activeView === 'checkout'"
-                class="mx-auto max-w-3xl space-y-4"
+                class="mx-auto max-w-3xl space-y-4 pb-8 lg:pb-32"
             >
                 <!-- Cabecera de total -->
                 <div class="rounded-[24px] bg-brand p-5 text-white">
@@ -1815,7 +1824,10 @@ onUnmounted(() => {
                 </div>
 
                 <!-- Talonario manual opcional (BR-25, DEC-07) -->
-                <div class="rounded-[24px] border border-line bg-surface p-5">
+                <div
+                    ref="manualInvoiceCardRef"
+                    class="scroll-mb-32 rounded-[24px] border border-line bg-surface p-5"
+                >
                     <div class="flex items-center justify-between gap-2">
                         <div>
                             <h3 class="text-sm font-bold text-ink">
@@ -1831,8 +1843,8 @@ onUnmounted(() => {
                         <button
                             v-if="!snapshot.settings.require_manual_invoice"
                             type="button"
-                            class="text-xs font-bold text-brand underline"
-                            @click="showManualInvoiceFields = !showManualInvoiceFields"
+                            class="shrink-0 text-xs font-bold text-brand underline"
+                            @click="toggleManualInvoiceFields"
                         >
                             {{ showManualInvoiceFields ? 'Ocultar' : 'Cargar ahora' }}
                         </button>
