@@ -30,7 +30,7 @@ class OpenButcheryOrderAction
     public function execute(int $batchId, string $inputWeightKg, int $butcherId): ButcheryOrder
     {
         if ((new Number($inputWeightKg))->compare(new Number('0')) <= 0) {
-            throw new InvalidArgumentException('Los kg de entrada deben ser mayores a cero (BR-09).');
+            throw new InvalidArgumentException('Los kg de entrada deben ser mayores a cero.');
         }
 
         return DB::transaction(function () use ($batchId, $inputWeightKg, $butcherId) {
@@ -46,7 +46,7 @@ class OpenButcheryOrderAction
                     ->exists();
 
             if (! $isRawMaterial) {
-                throw new InvalidArgumentException('Solo se puede despiezar un lote de materia prima (BR-04/BR-08).');
+                throw new InvalidArgumentException('Solo se puede despiezar un lote de materia prima.');
             }
 
             $template = ButcheryTemplate::with('lines')
@@ -55,14 +55,14 @@ class OpenButcheryOrderAction
                 ->first();
 
             if ($template === null) {
-                throw new RuntimeException('No hay una plantilla activa para esta materia prima (BR-08).');
+                throw new RuntimeException('No hay una plantilla activa para esta materia prima.');
             }
 
             $available = $this->availableBalance($batch->id);
             $input = new Number($inputWeightKg);
 
             if ($input->compare($available) > 0) {
-                throw new RuntimeException("Los kg de entrada ({$inputWeightKg}) superan el saldo disponible del lote ({$available}) (DEC-07).");
+                throw new RuntimeException("Los kg de entrada ({$inputWeightKg}) superan el saldo disponible del lote ({$available}).");
             }
 
             $order = ButcheryOrder::create([

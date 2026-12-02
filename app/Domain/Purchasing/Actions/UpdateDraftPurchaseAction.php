@@ -43,7 +43,7 @@ class UpdateDraftPurchaseAction
             $locked = Purchase::whereKey($purchase->id)->lockForUpdate()->first();
 
             if ($locked === null || $locked->status !== 'draft') {
-                throw new RuntimeException('Solo se puede editar una compra en borrador (C12).');
+                throw new RuntimeException('Solo se puede editar una compra en borrador.');
             }
 
             $safeAttributes = Arr::only($headerAttributes, self::EDITABLE_HEADER_FIELDS);

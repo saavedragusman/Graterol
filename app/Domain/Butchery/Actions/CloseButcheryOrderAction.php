@@ -28,14 +28,14 @@ class CloseButcheryOrderAction
             $order = ButcheryOrder::with(['lines', 'batch'])->whereKey($orderId)->lockForUpdate()->first();
 
             if ($order === null || $order->status !== 'open') {
-                throw new RuntimeException('Solo se puede cerrar una orden abierta (C12).');
+                throw new RuntimeException('Solo se puede cerrar una orden abierta.');
             }
 
             $lines = $order->lines;
 
             foreach ($lines as $line) {
                 if ($line->actual_weight_kg === null) {
-                    throw new RuntimeException("El corte {$line->cut_product_id} todavía no tiene peso real registrado (BR-10).");
+                    throw new RuntimeException("El corte {$line->cut_product_id} todavía no tiene peso real registrado.");
                 }
             }
 
@@ -47,7 +47,7 @@ class CloseButcheryOrderAction
             $inputWeight = new Number((string) $order->input_weight_kg);
 
             if ($totalOutput->compare($inputWeight) > 0) {
-                throw new RuntimeException('Las salidas no pueden superar los kg de entrada (BR-10).');
+                throw new RuntimeException('Las salidas no pueden superar los kg de entrada.');
             }
 
             $cutsByKey = [];
@@ -63,7 +63,7 @@ class CloseButcheryOrderAction
                 $price = Product::find($line->cut_product_id)?->priceFor(PriceList::Detail->value);
 
                 if ($price === null) {
-                    throw new RuntimeException("El corte {$line->cut_product_id} no tiene precio de lista detal configurado; no se puede costear (DEC-01).");
+                    throw new RuntimeException("El corte {$line->cut_product_id} no tiene precio de lista detal configurado; no se puede costear.");
                 }
 
                 $cutsByKey[$line->id] = [

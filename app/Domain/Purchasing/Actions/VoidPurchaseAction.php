@@ -25,7 +25,7 @@ class VoidPurchaseAction
             $locked = Purchase::whereKey($purchase->id)->lockForUpdate()->first();
 
             if ($locked === null || $locked->status !== 'received') {
-                throw new RuntimeException('Solo se puede anular una compra ya recibida (C12).');
+                throw new RuntimeException('Solo se puede anular una compra ya recibida.');
             }
 
             $lines = $locked->lines()->with('batch.movements')->get();

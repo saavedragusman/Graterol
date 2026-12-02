@@ -60,7 +60,7 @@ class StockBalance
     public function forBatchLocked(int $batchId): string
     {
         if (DB::transactionLevel() < 1) {
-            throw new LogicException('forBatchLocked() debe llamarse dentro de una transacción con el lote bloqueado (BR-14).');
+            throw new LogicException('forBatchLocked() debe llamarse dentro de una transacción con el lote bloqueado.');
         }
 
         return $this->forBatch($batchId);
@@ -99,7 +99,7 @@ class StockBalance
     public function valueForBatchLocked(int $batchId): Money
     {
         if (DB::transactionLevel() < 1) {
-            throw new LogicException('valueForBatchLocked() debe llamarse dentro de una transacción con el lote bloqueado (C11).');
+            throw new LogicException('valueForBatchLocked() debe llamarse dentro de una transacción con el lote bloqueado.');
         }
 
         return $this->valueForBatch($batchId);

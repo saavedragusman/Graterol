@@ -35,7 +35,7 @@ class CreateButcheryTemplateAction
             ->exists();
 
         if (! $isRawMaterial) {
-            throw new InvalidArgumentException('La plantilla solo se puede crear para un producto de tipo materia prima (BR-04).');
+            throw new InvalidArgumentException('La plantilla solo se puede crear para un producto de tipo materia prima.');
         }
 
         $this->assertLinesSumTo100($expectedShrinkagePercent, $lines);
