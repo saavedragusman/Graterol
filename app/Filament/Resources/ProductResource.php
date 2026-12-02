@@ -114,14 +114,14 @@ class ProductResource extends Resource
                 Toggle::make('active')->label('Activo')->default(true)->visibleOn('edit'),
             ]),
             Section::make('Precios')
-                ->description('El precio detal es el que usa el costeo del despiece. Se puede dejar vacío y configurarlo después.')
+                ->description('Los precios se ingresan sin IVA (base imponible). El precio detal es el que usa el costeo del despiece. Se puede dejar vacío y configurarlo después.')
                 ->columns(3)
                 ->schema([
                     Select::make('price_currency')->label('Moneda')
                         ->options(['USD' => '$ (USD)', 'VES' => 'Bs (VES)'])
                         ->default(fn (): string => app(CompanySettings::class)->defaultCurrency()),
-                    TextInput::make('detail_price')->label('Precio detal')->numeric()->minValue(0)->step('0.0001'),
-                    TextInput::make('wholesale_price')->label('Precio mayor')->numeric()->minValue(0)->step('0.0001'),
+                    TextInput::make('detail_price')->label('Precio detal (sin IVA)')->numeric()->minValue(0)->step('0.0001'),
+                    TextInput::make('wholesale_price')->label('Precio mayor (sin IVA)')->numeric()->minValue(0)->step('0.0001'),
                 ]),
         ]);
     }

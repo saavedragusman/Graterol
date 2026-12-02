@@ -75,12 +75,34 @@ const subtotalBeforeTaxVes = computed(() => {
 
 const hasIgtf = computed(() => props.sale.igtf_amount_ves !== '0.00' && Number(props.sale.igtf_amount_ves) > 0);
 const hasChange = computed(() => props.sale.change_amount !== '0.00' && Number(props.sale.change_amount) > 0);
+
+/**
+ * Prefijo de alícuota fiscal venezolana (SNAT/2011/0071):
+ * G = General (16 %), R = Reducida (8 %), A = Adicional (31 %).
+ */
+function taxBracketPrefix(rate: string): string {
+    const scaled = parseScaled(rate, 2);
+
+    if (scaled === 1600n) {
+        return 'G';
+    }
+
+    if (scaled === 800n) {
+        return 'R';
+    }
+
+    if (scaled === 3100n) {
+        return 'A';
+    }
+
+    return '';
+}
 </script>
 
 <template>
     <article
         data-testid="pos-receipt"
-        class="mx-auto w-full max-w-md rounded-[24px] border border-line bg-surface p-5 text-ink sm:p-6"
+        class="receipt-paper mx-auto my-2 w-full max-w-md px-5 py-6 text-ink sm:px-6 sm:py-7"
     >
         <!-- Encabezado de empresa (C6: siempre desde CompanySettings) -->
         <header class="border-b border-dashed border-line pb-4 text-center">
@@ -204,7 +226,7 @@ const hasChange = computed(() => props.sale.change_amount !== '0.00' && Number(p
                 </div>
                 <template v-for="bucket in sale.tax_breakdown" :key="bucket.rate">
                     <div class="flex justify-between">
-                        <dt class="text-ink-muted">BASE IMPONIBLE G{{ fmtMoney(bucket.rate) }}% (Bs):</dt>
+                        <dt class="text-ink-muted">BASE IMPONIBLE {{ taxBracketPrefix(bucket.rate) }}{{ fmtMoney(bucket.rate) }}% (Bs):</dt>
                         <dd class="font-semibold text-ink">Bs {{ fmtMoney(bucket.base_ves) }}</dd>
                     </div>
                     <div class="flex justify-between">
@@ -212,10 +234,16 @@ const hasChange = computed(() => props.sale.change_amount !== '0.00' && Number(p
                         <dd class="font-semibold text-ink">Bs {{ fmtMoney(bucket.tax_ves) }}</dd>
                     </div>
                 </template>
-                <div v-if="hasIgtf" class="flex justify-between">
-                    <dt class="text-ink-muted">IGTF ({{ fmtMoney(sale.igtf_rate) }}%) (Bs):</dt>
-                    <dd class="font-semibold text-ink">Bs {{ fmtMoney(sale.igtf_amount_ves) }}</dd>
-                </div>
+                <template v-if="hasIgtf">
+                    <div class="flex justify-between">
+                        <dt class="text-ink-muted">BI IGTF (Bs):</dt>
+                        <dd class="font-semibold text-ink">Bs {{ fmtMoney(sale.igtf_base_ves) }}</dd>
+                    </div>
+                    <div class="flex justify-between">
+                        <dt class="text-ink-muted">IGTF ({{ fmtMoney(sale.igtf_rate) }}%) (Bs):</dt>
+                        <dd class="font-semibold text-ink">Bs {{ fmtMoney(sale.igtf_amount_ves) }}</dd>
+                    </div>
+                </template>
             </dl>
 
             <div class="mt-3 flex items-baseline justify-between border-t border-line-soft pt-3">

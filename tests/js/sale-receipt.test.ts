@@ -118,9 +118,43 @@ describe('SaleReceipt (BR-22, BR-23, BR-24)', () => {
         expect(text).toContain('El ticket no es comprobante fiscal');
         expect(text).toContain('(E)');
         expect(text).toContain('EXENTO (E)');
-        expect(text).toContain('BASE IMPONIBLE');
+        expect(text).toContain('BASE IMPONIBLE G16,00%');
         expect(text).toContain('IVA');
+        expect(text).not.toContain('BI IGTF');
+        expect(text).not.toContain('IGTF');
         expect(text).toContain('Vuelto entregado (VES)');
+        expect(text).not.toMatch(/factura/i);
+        expect(text).not.toMatch(/seniat/i);
+    });
+
+    it('mapea prefijos de alícuota SNAT (G 16%, R 8%, A 31%) y muestra BI IGTF solo cuando aplica IGTF [BR-20][BR-24]', () => {
+        const saleWithRatesAndIgtf: PosSaleDto = {
+            ...sampleSale,
+            tax_breakdown: [
+                { rate: '8.00', base_ves: '1000.00', tax_ves: '80.00', base_usd: '5.00', tax_usd: '0.40' },
+                { rate: '16.00', base_ves: '2000.00', tax_ves: '320.00', base_usd: '10.00', tax_usd: '1.60' },
+                { rate: '31.00', base_ves: '500.00', tax_ves: '155.00', base_usd: '2.50', tax_usd: '0.78' },
+            ],
+            igtf_rate: '3.00',
+            igtf_base_ves: '3000.00',
+            igtf_amount_ves: '90.00',
+            igtf_amount_usd: '0.45',
+            total_ves: '4010.00',
+            total_usd: '20.05',
+        };
+
+        const wrapper = mount(SaleReceipt, {
+            props: { sale: saleWithRatesAndIgtf, company },
+        });
+
+        const text = wrapper.text();
+        expect(text).toContain('BASE IMPONIBLE R8,00%');
+        expect(text).toContain('BASE IMPONIBLE G16,00%');
+        expect(text).toContain('BASE IMPONIBLE A31,00%');
+        expect(text).toContain('BI IGTF (Bs):');
+        expect(text).toContain('Bs 3.000,00');
+        expect(text).toContain('IGTF (3,00%) (Bs):');
+        expect(text).toContain('Bs 90,00');
         expect(text).not.toMatch(/factura/i);
         expect(text).not.toMatch(/seniat/i);
     });

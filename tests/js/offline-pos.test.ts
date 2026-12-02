@@ -86,6 +86,75 @@ describe('posCalculator (paridad con SaleCalculator PHP, BR-01 / BR-19 / BR-20 /
         expect(result.changeAmount).toBe('970.00');
         expect(result.changeCurrency).toBe('VES');
     });
+
+    it('redondea remainingUsd hacia arriba (ceil) en cobro mixto Bs + USD para cubrir el saldo exacto en Bs [BR-19][BR-24]', () => {
+        const lines = [
+            {
+                productId: 1,
+                productName: 'Pollo entero',
+                unit: 'kg' as const,
+                quantity: '10.100',
+                unitPrice: '5.0000',
+                priceCurrency: 'USD' as const,
+                taxRate: '0.00',
+                isTaxExempt: true,
+            },
+        ];
+
+        // Total: $50,50 = Bs 46.409,50 a tasa 919,00. Pagos parciales Bs 2.500 + Bs 2.560 = Bs 5.060,00.
+        // Restante: Bs 41.349,50 ($44,994015...). Debe sugerir $45,00 (ceil), nunca $44,99.
+        const partial = calculateProvisionalSale({
+            exchangeRate: '919.00',
+            lines,
+            payments: [
+                { paymentMethodId: 1, currency: 'VES', amount: '2500.00', appliesIgtf: false },
+                { paymentMethodId: 2, currency: 'VES', amount: '2560.00', appliesIgtf: false },
+            ],
+            igtfEnabled: false,
+            igtfRate: '3.00',
+        });
+
+        expect(partial.totalVes).toBe('46409.50');
+        expect(partial.remainingVes).toBe('41349.50');
+        expect(partial.remainingUsd).toBe('45.00');
+        expect(partial.isCovered).toBe(false);
+
+        // Si manualmente se cargan $44,99 (Bs 41.345,81), faltan Bs 3,69 ($0,0040...): debe sugerir $0,01, nunca $0,00.
+        const subCentShortfall = calculateProvisionalSale({
+            exchangeRate: '919.00',
+            lines,
+            payments: [
+                { paymentMethodId: 1, currency: 'VES', amount: '2500.00', appliesIgtf: false },
+                { paymentMethodId: 2, currency: 'VES', amount: '2560.00', appliesIgtf: false },
+                { paymentMethodId: 6, currency: 'USD', amount: '44.99', appliesIgtf: false },
+            ],
+            igtfEnabled: false,
+            igtfRate: '3.00',
+        });
+
+        expect(subCentShortfall.remainingVes).toBe('3.69');
+        expect(subCentShortfall.remainingUsd).toBe('0.01');
+        expect(subCentShortfall.isCovered).toBe(false);
+
+        // Al completar con los $45,00 sugeridos, la venta queda cubierta con vuelto de Bs 5,50.
+        const covered = calculateProvisionalSale({
+            exchangeRate: '919.00',
+            lines,
+            payments: [
+                { paymentMethodId: 1, currency: 'VES', amount: '2500.00', appliesIgtf: false },
+                { paymentMethodId: 2, currency: 'VES', amount: '2560.00', appliesIgtf: false },
+                { paymentMethodId: 6, currency: 'USD', amount: '45.00', appliesIgtf: false },
+            ],
+            igtfEnabled: false,
+            igtfRate: '3.00',
+            changeCurrency: 'VES',
+        });
+
+        expect(covered.isCovered).toBe(true);
+        expect(covered.remainingVes).toBe('0.00');
+        expect(covered.remainingUsd).toBe('0.00');
+        expect(covered.changeAmount).toBe('5.50');
+    });
 });
 
 describe('scaleBarcode (BR-18)', () => {

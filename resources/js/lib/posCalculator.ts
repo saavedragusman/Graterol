@@ -126,6 +126,15 @@ export function divRoundHalfUp(numerator: bigint, denominator: bigint): bigint {
     return negative ? -rounded : rounded;
 }
 
+/** Divide dos BigInt no negativos redondeando hacia arriba (ceil) a entero. */
+export function divRoundUp(numerator: bigint, denominator: bigint): bigint {
+    if (denominator <= 0n || numerator <= 0n) {
+        return 0n;
+    }
+
+    return (numerator + denominator - 1n) / denominator;
+}
+
 /** Convierte un BigInt escalado a texto con `scale` decimales exactos ('7.98'). */
 export function formatScaled(value: bigint, scale: number): string {
     const negative = value < 0n;
@@ -291,7 +300,8 @@ export function calculateProvisionalSale(params: {
     const totalUsd2 = divRoundHalfUp(totalVes2 * 100n, safeRate2);
 
     const remainingVes2 = totalVes2 > paidTotalVes2 ? totalVes2 - paidTotalVes2 : 0n;
-    const remainingUsd2 = divRoundHalfUp(remainingVes2 * 100n, safeRate2);
+    // Redondeo hacia arriba (ceil) solo para sugerir el pago restante en USD y garantizar cubrir el saldo en Bs (BR-19 / BR-24).
+    const remainingUsd2 = divRoundUp(remainingVes2 * 100n, safeRate2);
     const isCovered = calculatedLines.length > 0 && calculatedPayments.length > 0 && paidTotalVes2 >= totalVes2;
 
     const changeEquivalentVes2 = paidTotalVes2 > totalVes2 ? paidTotalVes2 - totalVes2 : 0n;

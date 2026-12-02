@@ -9,6 +9,7 @@ use App\Domain\Fiscal\Enums\FiscalDocumentStatus;
 use App\Domain\Fiscal\Enums\FiscalDocumentType;
 use App\Domain\Fiscal\Models\FiscalDocument;
 use App\Domain\Sales\Models\Sale;
+use App\Domain\Sales\Models\SaleLine;
 use App\Support\DisplayTimezone;
 use Carbon\CarbonImmutable;
 use InvalidArgumentException;
@@ -53,6 +54,8 @@ class ManualBookletFiscalGateway implements FiscalGateway
             })
             ->exists();
 
+        $sale->loadMissing('lines');
+
         return FiscalDocument::create([
             'sale_id' => $sale->id,
             'document_type' => FiscalDocumentType::ManualInvoice,
@@ -66,13 +69,27 @@ class ManualBookletFiscalGateway implements FiscalGateway
             'payload_snapshot' => [
                 'sale_code' => $sale->code,
                 'exchange_rate' => (string) $sale->exchange_rate,
-                'exempt_subtotal_ves' => (string) $sale->exempt_subtotal_ves,
-                'taxable_subtotal_ves' => (string) $sale->taxable_subtotal_ves,
-                'tax_total_ves' => (string) $sale->tax_total_ves,
+                'exempt_subtotal_ves' => (string) ($sale->exempt_subtotal_ves ?? '0.00'),
+                'taxable_subtotal_ves' => (string) ($sale->taxable_subtotal_ves ?? '0.00'),
+                'tax_total_ves' => (string) ($sale->tax_total_ves ?? '0.00'),
                 'tax_breakdown' => $sale->tax_breakdown ?? [],
-                'igtf_amount_ves' => (string) $sale->igtf_amount_ves,
+                'igtf_rate' => (string) ($sale->igtf_rate ?? '0.00'),
+                'igtf_base_ves' => (string) ($sale->igtf_base_ves ?? '0.00'),
+                'igtf_amount_ves' => (string) ($sale->igtf_amount_ves ?? '0.00'),
                 'total_ves' => (string) $sale->total_ves,
                 'total_usd' => (string) $sale->total_usd,
+                'lines' => $sale->lines->map(static fn (SaleLine $line): array => [
+                    'product_id' => $line->product_id,
+                    'product_name' => $line->product_name_snapshot,
+                    'unit' => $line->unit->value,
+                    'quantity' => (string) $line->quantity,
+                    'unit_price_usd' => (string) $line->unit_price_usd,
+                    'unit_price_ves' => (string) $line->unit_price_ves,
+                    'tax_rate' => (string) $line->tax_rate,
+                    'is_tax_exempt' => $line->is_tax_exempt,
+                    'line_subtotal_ves' => (string) $line->line_subtotal_ves,
+                    'line_subtotal_usd' => (string) $line->line_subtotal_usd,
+                ])->values()->all(),
             ],
         ]);
     }
