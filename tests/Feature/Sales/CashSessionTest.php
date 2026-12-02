@@ -94,6 +94,11 @@ it('opens a cash session, deducts cross-currency change from expected cash, regi
     // Cliente paga $20.00 en Efectivo USD (= Bs 4000.00) y recibe vuelto Bs 1000.00 en Efectivo Bs.
     app(CreateSaleAction::class)->execute([
         'cash_session_id' => $session->id,
+        'customer' => [
+            'type' => 'final_consumer',
+            'document_id' => 'V-15222333',
+            'name' => 'Cliente Caja',
+        ],
         'lines' => [['product_id' => $product->id, 'quantity' => '2.000']],
         'payments' => [['payment_method_id' => $cashUsd->id, 'amount' => '20.00']],
         'change_currency' => 'VES',

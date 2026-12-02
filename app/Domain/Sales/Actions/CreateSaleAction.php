@@ -325,7 +325,7 @@ class CreateSaleAction
     /**
      * @param  array<string, mixed>  $data
      */
-    private function resolveCustomerId(array $data): ?int
+    private function resolveCustomerId(array $data): int
     {
         if (isset($data['customer_id'])) {
             $customer = Customer::find((int) $data['customer_id']);
@@ -362,7 +362,7 @@ class CreateSaleAction
             return $created->id;
         }
 
-        return null;
+        throw new InvalidArgumentException('Debe seleccionar o registrar un cliente antes de confirmar la venta.');
     }
 
     /**

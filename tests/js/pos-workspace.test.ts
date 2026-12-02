@@ -141,8 +141,21 @@ describe('PosWorkspace (BR-18, BR-19, BR-22, BR-25, BR-26)', () => {
         await wrapper.find('#payment-amount').setValue('10,00');
         await wrapper.findAll('button').find((b) => b.text().includes('Agregar pago'))!.trigger('click');
 
-        // Confirma venta offline.
-        await wrapper.findAll('button').find((b) => b.text().includes('Guardar venta sin conexión'))!.trigger('click');
+        // Sin cliente registrado/seleccionado NO permite confirmar la compra (BR-23).
+        expect((wrapper.find('[data-testid="confirm-sale-submit"]').element as HTMLButtonElement).disabled).toBe(true);
+
+        // Registra cliente offline desde el cobro (sin opción "sin registro").
+        await wrapper.find('[data-testid="checkout-select-customer"]').trigger('click');
+        expect(wrapper.text()).not.toContain('sin registro');
+        await wrapper.find('#new-customer-doc').setValue('V-21367322');
+        await wrapper.find('#new-customer-name').setValue('Carlos Pérez');
+        await wrapper.findAll('button').find((b) => b.text().includes('Guardar y seleccionar'))!.trigger('click');
+        await flushPromises();
+
+        // Ahora sí permite confirmar venta offline.
+        const confirmBtn = wrapper.find('[data-testid="confirm-sale-submit"]');
+        expect((confirmBtn.element as HTMLButtonElement).disabled).toBe(false);
+        await confirmBtn.trigger('click');
         await flushPromises();
 
         // Recibo visual nunca contiene la palabra «factura» (BR-22) y queda 1 venta en cola.
@@ -279,6 +292,52 @@ describe('PosWorkspace (BR-18, BR-19, BR-22, BR-25, BR-26)', () => {
         const sentBody = JSON.parse(String((closeCall![1] as RequestInit).body));
         expect(sentBody.counted_amounts['1']).toBe('0.00');
         expect(wrapper.text()).toContain('Cierre de caja registrado');
+
+        wrapper.unmount();
+    });
+
+    it('muestra símbolo Bs en tarjeta y hoja de pesaje para productos con precio en VES', async () => {
+        Object.defineProperty(window.navigator, 'onLine', { value: true, configurable: true });
+
+        const snap = makeSnapshot();
+        snap.products[0].prices.detail = { amount: '850.0000', currency: 'VES' };
+
+        const wrapper = mount(PosWorkspace, {
+            props: {
+                bootstrap: snap,
+                auth: { user: { id: 2, name: 'Ana Cajera', permissions: ['pos.sell', 'pos.close-own'] } },
+            },
+        });
+        await flushPromises();
+
+        const tile = wrapper.findAll('button').find((b) => b.text().includes('Filete de pollo'))!;
+        expect(tile.text()).toContain('Bs 850,00');
+        expect(tile.text()).not.toContain('$ 850,00');
+
+        await tile.trigger('click');
+        await flushPromises();
+
+        expect(wrapper.text()).toContain('Bs 850,00 / kg');
+        expect(wrapper.text()).not.toContain('$ 850,00 / kg');
+
+        wrapper.unmount();
+    });
+
+    it('muestra el botón para volver al Dashboard también para usuarios cajero (no admin)', async () => {
+        Object.defineProperty(window.navigator, 'onLine', { value: true, configurable: true });
+
+        const wrapper = mount(PosWorkspace, {
+            props: {
+                bootstrap: makeSnapshot(),
+                auth: { user: { id: 2, name: 'Ana Cajera', permissions: ['pos.sell', 'pos.close-own'] } },
+            },
+        });
+        await flushPromises();
+
+        const dashboardLink = wrapper.find('[data-testid="pos-dashboard-link"]');
+        expect(dashboardLink.exists()).toBe(true);
+        expect(dashboardLink.attributes('href')).toBe('/admin');
+        expect(dashboardLink.text()).toContain('Dashboard');
 
         wrapper.unmount();
     });

@@ -212,6 +212,11 @@ it('syncs offline sales idempotently, recalculates server totals and records pri
         'sales' => [[
             'client_uuid' => $uuid,
             'cash_session_id' => $session->id,
+            'customer' => [
+                'type' => 'final_consumer',
+                'document_id' => 'V-19111222',
+                'name' => 'Cliente Offline',
+            ],
             'lines' => [['product_id' => $exempt->id, 'quantity' => '1.000']],
             // El cajero cobró Bs 800.00 con la tasa vieja (200.00), pero el servidor ahora calcula Bs 840.00 (210.00).
             'payments' => [['payment_method_id' => $cashVes->id, 'amount' => '800.00']],
@@ -253,6 +258,11 @@ it('voids a sale restoring kardex and voiding fiscal document with audit log [BR
 
     $result = app(CreateSaleAction::class)->execute([
         'cash_session_id' => $session->id,
+        'customer' => [
+            'type' => 'final_consumer',
+            'document_id' => 'V-19222333',
+            'name' => 'Cliente Anulación',
+        ],
         'lines' => [['product_id' => $exempt->id, 'quantity' => '2.500']],
         'payments' => [['payment_method_id' => $cashVes->id, 'amount' => '2000.00']],
         'invoice_number' => '000900',
@@ -278,6 +288,11 @@ it('registers partial returns with optional restock and prevents over-returning 
 
     $result = app(CreateSaleAction::class)->execute([
         'cash_session_id' => $session->id,
+        'customer' => [
+            'type' => 'final_consumer',
+            'document_id' => 'V-19333444',
+            'name' => 'Cliente Devolución',
+        ],
         'lines' => [['product_id' => $exempt->id, 'quantity' => '4.000']],
         'payments' => [['payment_method_id' => $cashVes->id, 'amount' => '3200.00']],
     ], $admin->id);
@@ -326,6 +341,11 @@ it('forbids a cashier from attaching a manual invoice to another cashier sale [B
 
     $sale = app(CreateSaleAction::class)->execute([
         'cash_session_id' => $sessionA->id,
+        'customer' => [
+            'type' => 'final_consumer',
+            'document_id' => 'V-19444555',
+            'name' => 'Cliente Factura',
+        ],
         'lines' => [['product_id' => $exempt->id, 'quantity' => '1.000']],
         'payments' => [['payment_method_id' => $cashVes->id, 'amount' => '800.00']],
     ], $cashierA->id)->sale;
@@ -430,6 +450,11 @@ it('keeps exact cent sum and multi-batch kardex integrity across successive part
     // Venta de 3 piezas (consume 2 del lote A y 1 del lote B): subtotal exacto = 10.00 Bs.
     $sale = app(CreateSaleAction::class)->execute([
         'cash_session_id' => $session->id,
+        'customer' => [
+            'type' => 'final_consumer',
+            'document_id' => 'V-19555666',
+            'name' => 'Cliente Parcial',
+        ],
         'lines' => [['product_id' => $product->id, 'quantity' => '3.000']],
         'payments' => [['payment_method_id' => $cashVes->id, 'amount' => '10.00']],
     ], $admin->id)->sale;
@@ -450,4 +475,32 @@ it('keeps exact cent sum and multi-batch kardex integrity across successive part
         // C10: cada lote vuelve exactamente a su saldo original sin desbordar el último lote.
         ->and((new StockBalance)->forBatch($batchA->id))->toBe('2.000')
         ->and((new StockBalance)->forBatch($batchB->id))->toBe('2.000');
+});
+
+it('redirects unauthenticated guests from /pos to /admin/login and returns 401 on JSON endpoints', function () {
+    $this->get(route('pos.index'))->assertRedirect('/admin/login');
+    $this->postJson(route('pos.sales.store'), [])->assertUnauthorized();
+});
+
+it('requires a registered or inline customer to confirm a sale [BR-23]', function () {
+    $cashier = User::factory()->create();
+    $cashier->roles()->attach(Role::where('name', 'cajero')->first());
+    [$exempt, , , , $session] = setupPosFixture($cashier);
+
+    $cashVes = PaymentMethod::where('code', 'cash_ves')->firstOrFail();
+
+    $this->actingAs($cashier)
+        ->postJson(route('pos.sales.store'), [
+            'cash_session_id' => $session->id,
+            'lines' => [['product_id' => $exempt->id, 'quantity' => '1.000']],
+            'payments' => [['payment_method_id' => $cashVes->id, 'amount' => '800.00']],
+        ])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['customer_id']);
+
+    expect(fn () => app(CreateSaleAction::class)->execute([
+        'cash_session_id' => $session->id,
+        'lines' => [['product_id' => $exempt->id, 'quantity' => '1.000']],
+        'payments' => [['payment_method_id' => $cashVes->id, 'amount' => '800.00']],
+    ], $cashier->id))->toThrow(InvalidArgumentException::class, 'cliente');
 });

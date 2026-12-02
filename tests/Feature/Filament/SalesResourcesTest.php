@@ -177,6 +177,11 @@ function srCreateConfirmedSale(User $cashier, bool $withInvoice = false): array
     $payload = [
         'client_uuid' => (string) Str::uuid(),
         'cash_session_id' => $session->id,
+        'customer' => [
+            'type' => 'final_consumer',
+            'document_id' => 'V-18999000',
+            'name' => 'Cliente Filament',
+        ],
         'price_list' => PriceList::Detail->value,
         'lines' => [
             ['product_id' => $exempt->id, 'quantity' => '2.000'],

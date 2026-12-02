@@ -22,8 +22,8 @@ class StoreSaleRequest extends FormRequest
         return [
             'client_uuid' => ['nullable', 'uuid'],
             'cash_session_id' => ['nullable', 'integer', 'exists:cash_sessions,id'],
-            'customer_id' => ['nullable', 'integer', 'exists:customers,id'],
-            'customer' => ['nullable', 'array'],
+            'customer_id' => ['required_without:customer', 'nullable', 'integer', 'exists:customers,id'],
+            'customer' => ['required_without:customer_id', 'nullable', 'array'],
             'customer.type' => ['required_with:customer', 'string', 'in:final_consumer,taxpayer'],
             'customer.document_id' => ['required_with:customer', 'string', 'max:30'],
             'customer.name' => ['required_with:customer', 'string', 'max:180'],
@@ -43,6 +43,17 @@ class StoreSaleRequest extends FormRequest
             'invoice_number' => ['nullable', 'string', 'max:40'],
             'control_number' => ['nullable', 'string', 'max:40'],
             'sold_at' => ['nullable', 'date'],
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function messages(): array
+    {
+        return [
+            'customer_id.required_without' => 'Debe seleccionar o registrar un cliente antes de confirmar la venta.',
+            'customer.required_without' => 'Debe seleccionar o registrar un cliente antes de confirmar la venta.',
         ];
     }
 }

@@ -6,7 +6,6 @@ import AppInput from '@/components/AppInput.vue';
 import AppNotice from '@/components/AppNotice.vue';
 import BottomNav, { type BottomNavItem } from '@/components/BottomNav.vue';
 import BottomSheet from '@/components/BottomSheet.vue';
-import MoneyAmount from '@/components/MoneyAmount.vue';
 import NumericKeypad from '@/components/NumericKeypad.vue';
 import PaymentMethodTile from '@/components/PaymentMethodTile.vue';
 import ProductTile from '@/components/ProductTile.vue';
@@ -160,10 +159,6 @@ interface BeforeInstallPromptEvent extends Event {
 const deferredInstallPrompt = ref<BeforeInstallPromptEvent | null>(null);
 
 const cashierName = computed(() => props.auth?.user?.name ?? 'Cajero');
-const canAccessAdmin = computed(() => {
-    const perms = props.auth?.user?.permissions ?? [];
-    return perms.some((p) => p !== 'pos.sell' && p !== 'pos.close-own');
-});
 
 const effectiveRate = computed(() => snapshot.value.exchange_rate?.rate ?? '0.00');
 const isRateStaleOffline = computed(() => {
@@ -193,6 +188,11 @@ const rateChipLabel = computed(() => {
 
 function resolvePrice(product: PosProduct, list: PriceListCode) {
     return product.prices[list] ?? product.prices.detail;
+}
+
+function formatCatalogPrice(product: PosProduct, list: PriceListCode): string {
+    const price = resolvePrice(product, list);
+    return formatMoney(price?.amount ?? '0.00', price?.currency ?? 'USD');
 }
 
 const filteredProducts = computed(() => {
@@ -631,6 +631,11 @@ async function confirmSale(): Promise<void> {
 
     if (!snapshot.value.cash_session) {
         paymentError.value = 'Debe abrir una sesión de caja antes de confirmar ventas.';
+        return;
+    }
+    if (!selectedCustomer.value) {
+        paymentError.value = 'Debe seleccionar o registrar un cliente antes de confirmar la venta.';
+        customerSheetOpen.value = true;
         return;
     }
     if (!provisionalSale.value.isCovered) {
@@ -1286,11 +1291,12 @@ onUnmounted(() => {
                     </button>
 
                     <a
-                        v-if="canAccessAdmin && isOnline"
+                        v-if="isOnline"
                         href="/admin"
-                        class="hidden min-h-[36px] items-center rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-white hover:bg-white/25 lg:inline-flex"
+                        data-testid="pos-dashboard-link"
+                        class="inline-flex min-h-[36px] items-center rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-white hover:bg-white/25"
                     >
-                        Oficina
+                        Dashboard
                     </a>
                 </div>
             </div>
@@ -1476,13 +1482,13 @@ onUnmounted(() => {
                     <!-- Grilla de productos -->
                     <div
                         v-if="filteredProducts.length > 0"
-                        class="grid grid-cols-2 gap-3 sm:grid-cols-3"
+                        class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4"
                     >
                         <ProductTile
                             v-for="product in filteredProducts"
                             :key="product.id"
                             :name="product.name"
-                            :price-usd="resolvePrice(product, priceList)?.amount ?? '0.00'"
+                            :price-usd="formatCatalogPrice(product, priceList)"
                             :unit="product.unit"
                             :stock="product.stock"
                             :is-exempt="product.is_tax_exempt"
@@ -1505,22 +1511,25 @@ onUnmounted(() => {
 
                 <!-- Columna Ticket / Carrito (fija en tablet/escritorio según d-pos.html) -->
                 <aside class="lg:col-span-5 xl:col-span-4">
-                    <div class="sticky top-4 flex flex-col rounded-[24px] border border-line bg-surface p-4 sm:p-5">
+                    <div class="receipt-paper sticky top-4 my-2 flex flex-col px-4 py-5 sm:px-5 sm:py-6">
                         <!-- Cliente (BR-23) -->
-                        <div class="flex items-center justify-between gap-2 border-b border-line-soft pb-3">
+                        <div class="flex items-center justify-between gap-2 border-b border-dashed border-line pb-3">
                             <div class="min-w-0">
                                 <p class="text-[11px] font-semibold tracking-wider text-ink-muted uppercase">
-                                    Cliente
+                                    Cliente (obligatorio)
                                 </p>
-                                <p class="truncate text-sm font-bold text-ink">
-                                    {{ selectedCustomer ? selectedCustomer.name : 'Consumidor final' }}
+                                <p
+                                    class="truncate text-sm font-bold"
+                                    :class="selectedCustomer ? 'text-ink' : 'text-warning'"
+                                >
+                                    {{ selectedCustomer ? selectedCustomer.name : 'Sin cliente seleccionado' }}
                                 </p>
                                 <p v-if="selectedCustomer" class="text-xs text-ink-muted tabular-nums">
                                     {{ selectedCustomer.document_id }}
                                 </p>
                             </div>
                             <AppButton variant="neutral" size="md" @click="customerSheetOpen = true">
-                                Cambiar
+                                {{ selectedCustomer ? 'Cambiar' : 'Seleccionar' }}
                             </AppButton>
                         </div>
 
@@ -1530,7 +1539,7 @@ onUnmounted(() => {
                                 Toca un producto para pesar o agregar al ticket.
                             </div>
 
-                            <ul v-else class="divide-y divide-line-soft">
+                            <ul v-else class="divide-y divide-dashed divide-line-soft">
                                 <li
                                     v-for="(line, idx) in provisionalSale.lines"
                                     :key="cart[idx]?.key ?? idx"
@@ -1565,7 +1574,7 @@ onUnmounted(() => {
                         </div>
 
                         <!-- Totales fiscales + CTA Cobrar -->
-                        <div class="border-t border-line-soft pt-3">
+                        <div class="border-t border-dashed border-line pt-3">
                             <dl class="space-y-1 text-xs tabular-nums">
                                 <div class="flex justify-between text-ink-muted">
                                     <dt>Exento (E)</dt>
@@ -1579,15 +1588,16 @@ onUnmounted(() => {
                                 </div>
                             </dl>
 
-                            <div class="mt-3 flex items-end justify-between border-t border-line-soft pt-3">
+                            <div class="mt-3 flex items-end justify-between border-t border-dashed border-line pt-3 tabular-nums">
                                 <span class="text-sm font-bold text-ink">Total</span>
-                                <MoneyAmount
-                                    :usd="`$ ${formatMoney(provisionalSale.totalUsd)}`"
-                                    :bs="`Bs ${formatMoney(provisionalSale.totalVes)}`"
-                                    :rate="formatMoney(provisionalSale.exchangeRate)"
-                                    size="lg"
-                                    align="right"
-                                />
+                                <div class="flex min-w-0 flex-col text-right">
+                                    <strong class="font-display text-[22px] font-bold text-brand-strong">
+                                        Bs {{ formatMoney(provisionalSale.totalVes) }}
+                                    </strong>
+                                    <span class="text-[13px] text-ink-muted">
+                                        Ref. $ {{ formatMoney(provisionalSale.totalUsd) }} · tasa {{ formatMoney(provisionalSale.exchangeRate) }}
+                                    </span>
+                                </div>
                             </div>
 
                             <p class="mt-2.5 text-center text-[11px] text-ink-muted">
@@ -1642,10 +1652,10 @@ onUnmounted(() => {
                         <div>
                             <p class="text-xs font-semibold tracking-wider text-white/80 uppercase">Total a cobrar</p>
                             <p class="font-display text-4xl font-extrabold leading-none">
-                                $ {{ formatMoney(provisionalSale.totalUsd) }}
+                                Bs {{ formatMoney(provisionalSale.totalVes) }}
                             </p>
                             <p class="mt-1 text-sm text-white/90">
-                                Bs {{ formatMoney(provisionalSale.totalVes) }} · tasa {{ formatMoney(provisionalSale.exchangeRate) }}
+                                Ref. $ {{ formatMoney(provisionalSale.totalUsd) }} · tasa {{ formatMoney(provisionalSale.exchangeRate) }}
                             </p>
                         </div>
                         <div class="text-right text-xs text-white/85">
@@ -1660,6 +1670,40 @@ onUnmounted(() => {
                                 IGTF ({{ formatMoney(provisionalSale.igtfRate) }}%): Bs {{ formatMoney(provisionalSale.igtfAmountVes) }}
                             </p>
                         </div>
+                    </div>
+                </div>
+
+                <!-- Cliente obligatorio antes de cerrar la compra (BR-23) -->
+                <div
+                    data-testid="checkout-customer-card"
+                    class="rounded-[24px] border bg-surface p-5"
+                    :class="selectedCustomer ? 'border-line' : 'border-warning bg-warning-soft/40'"
+                >
+                    <div class="flex flex-wrap items-center justify-between gap-3">
+                        <div class="min-w-0">
+                            <p class="text-xs font-bold tracking-wider text-ink-muted uppercase">
+                                Cliente (obligatorio)
+                            </p>
+                            <template v-if="selectedCustomer">
+                                <p class="mt-0.5 truncate text-base font-bold text-ink">
+                                    {{ selectedCustomer.name }}
+                                </p>
+                                <p class="text-xs text-ink-muted tabular-nums">
+                                    {{ selectedCustomer.document_id }}
+                                </p>
+                            </template>
+                            <p v-else class="mt-0.5 text-sm font-semibold text-warning">
+                                Debe seleccionar o registrar un cliente antes de confirmar la venta.
+                            </p>
+                        </div>
+                        <AppButton
+                            :variant="selectedCustomer ? 'neutral' : 'primary'"
+                            size="md"
+                            data-testid="checkout-select-customer"
+                            @click="customerSheetOpen = true"
+                        >
+                            {{ selectedCustomer ? 'Cambiar' : 'Seleccionar o registrar cliente' }}
+                        </AppButton>
                     </div>
                 </div>
 
@@ -1882,15 +1926,18 @@ onUnmounted(() => {
                         variant="accent"
                         size="lg"
                         block
-                        :disabled="!provisionalSale.isCovered || submitting"
+                        data-testid="confirm-sale-submit"
+                        :disabled="!provisionalSale.isCovered || !selectedCustomer || submitting"
                         @click="confirmSale"
                     >
                         {{
                             submitting
                                 ? 'Confirmando…'
-                                : isOnline
-                                    ? 'Confirmar venta'
-                                    : 'Guardar venta sin conexión'
+                                : !selectedCustomer
+                                    ? 'Selecciona o registra un cliente para confirmar'
+                                    : isOnline
+                                        ? 'Confirmar venta'
+                                        : 'Guardar venta sin conexión'
                         }}
                     </AppButton>
                 </StickyActionBar>
@@ -2142,7 +2189,7 @@ onUnmounted(() => {
             :title="activeProduct ? activeProduct.name : 'Leer etiqueta de balanza'"
             :subtitle="
                 activeProduct
-                    ? `$ ${formatMoney(resolvePrice(activeProduct, priceList)?.amount ?? '0.00')} / ${activeProduct.unit === 'piece' ? 'und' : 'kg'}`
+                    ? `${formatCatalogPrice(activeProduct, priceList)} / ${activeProduct.unit === 'piece' ? 'und' : 'kg'}`
                     : `EAN-13 con prefijo ${snapshot.settings.scale_ean13_prefix}`
             "
         >
@@ -2230,19 +2277,6 @@ onUnmounted(() => {
                     label="Buscar cliente registrado"
                     placeholder="Nombre, cédula o RIF…"
                 />
-
-                <div class="flex flex-wrap gap-2">
-                    <button
-                        type="button"
-                        class="min-h-[40px] rounded-full border border-line bg-canvas px-3.5 text-xs font-semibold text-ink"
-                        @click="
-                            selectedCustomer = null;
-                            customerSheetOpen = false;
-                        "
-                    >
-                        Usar consumidor final sin registro
-                    </button>
-                </div>
 
                 <ul v-if="filteredCustomers.length > 0" class="max-h-40 divide-y divide-line-soft overflow-y-auto rounded-[16px] border border-line-soft">
                     <li v-for="c in filteredCustomers" :key="c.id">
