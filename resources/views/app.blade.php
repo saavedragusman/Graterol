@@ -7,7 +7,7 @@
         <meta name="csrf-token" content="{{ csrf_token() }}">
         <meta name="theme-color" content="{{ $company->brandColor() }}">
         <link rel="manifest" href="/manifest.webmanifest">
-        <link rel="apple-touch-icon" href="/icons/pwa-icon.svg">
+        <link rel="apple-touch-icon" href="/pwa-icon/192.png">
 
         <title inertia>{{ $company->name() }}</title>
         @if ($company->faviconUrl())

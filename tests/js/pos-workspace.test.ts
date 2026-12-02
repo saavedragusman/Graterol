@@ -341,4 +341,34 @@ describe('PosWorkspace (BR-18, BR-19, BR-22, BR-25, BR-26)', () => {
 
         wrapper.unmount();
     });
+
+    it('muestra el botón Instalar POS incluso si beforeinstallprompt se capturó antes de montar [BR-26]', async () => {
+        Object.defineProperty(window.navigator, 'onLine', { value: true, configurable: true });
+
+        const promptMock = vi.fn(async () => {});
+        const fakeEvent = Object.assign(new Event('beforeinstallprompt'), {
+            prompt: promptMock,
+            userChoice: Promise.resolve({ outcome: 'accepted' as const }),
+        });
+        window.__deferredPwaInstallPrompt = fakeEvent;
+
+        const wrapper = mount(PosWorkspace, {
+            props: {
+                bootstrap: makeSnapshot(),
+                auth: { user: { id: 2, name: 'Ana Cajera', permissions: ['pos.sell', 'pos.close-own'] } },
+            },
+        });
+        await flushPromises();
+
+        const installBtn = wrapper.findAll('button').find((b) => b.text().includes('Instalar POS'));
+        expect(installBtn).toBeDefined();
+
+        await installBtn!.trigger('click');
+        await flushPromises();
+
+        expect(promptMock).toHaveBeenCalledOnce();
+        expect(window.__deferredPwaInstallPrompt).toBeNull();
+
+        wrapper.unmount();
+    });
 });

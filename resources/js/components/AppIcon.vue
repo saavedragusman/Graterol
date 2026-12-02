@@ -37,7 +37,8 @@ export type IconName =
     | 'credit-card'
     | 'building-library'
     | 'arrow-left-right'
-    | 'bolt';
+    | 'bolt'
+    | 'download';
 
 const paths: Record<IconName, string[]> = {
     'arrow-left': ['M19 12H5', 'M11 18l-6-6 6-6'],
@@ -93,6 +94,7 @@ const paths: Record<IconName, string[]> = {
     'building-library': ['M3 21h18', 'M3 10h18', 'M5 6l7-3 7 3', 'M4 10v11', 'M20 10v11', 'M8 14v3', 'M12 14v3', 'M16 14v3'],
     'arrow-left-right': ['M4 7h16', 'M4 7l4-4', 'M20 17H4', 'M20 17l-4 4'],
     bolt: ['M13 2 3 14h9l-1 8 10-12h-9z'],
+    download: ['M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4', 'M7 10l5 5 5-5', 'M12 15V3'],
 };
 
 const props = withDefaults(defineProps<{ name: IconName; size?: number }>(), { size: 22 });

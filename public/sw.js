@@ -1,8 +1,10 @@
 /* BR-26 (DEC-11 A): Service Worker nativo sin dependencias externas para el POS PWA. */
-const CACHE_NAME = 'erp-pos-shell-v1';
+const CACHE_NAME = 'erp-pos-shell-v3';
 const PRECACHE_URLS = [
     '/manifest.webmanifest',
-    '/icons/pwa-icon.svg',
+    '/pwa-icon/192.png',
+    '/pwa-icon/512.png',
+    '/pwa-icon/512-maskable.png',
     '/fonts/baloo-2-latin-700.woff2',
     '/fonts/baloo-2-latin-800.woff2',
     '/fonts/figtree-latin-400.woff2',
@@ -73,14 +75,29 @@ self.addEventListener('fetch', (event) => {
         return;
     }
 
+    // Manifest e íconos PWA dinámicos (C6): network-first para reflejar cambios de logo/marca sin perder soporte offline.
+    if (url.pathname === '/manifest.webmanifest' || url.pathname.startsWith('/pwa-icon/')) {
+        event.respondWith(
+            fetch(request)
+                .then((response) => {
+                    if (response.ok) {
+                        const clone = response.clone();
+                        caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+                    }
+                    return response;
+                })
+                .catch(() => caches.match(request)),
+        );
+        return;
+    }
+
     // Assets compilados de Vite, fuentes, íconos e imágenes de productos: cache-first para uso offline (BR-26).
     if (
         url.pathname.startsWith('/build/') ||
         url.pathname.startsWith('/fonts/') ||
         url.pathname.startsWith('/icons/') ||
         url.pathname.startsWith('/storage/products/') ||
-        url.pathname.startsWith('/storage/branding/') ||
-        url.pathname === '/manifest.webmanifest'
+        url.pathname.startsWith('/storage/branding/')
     ) {
         event.respondWith(
             caches.match(request).then((cached) => {

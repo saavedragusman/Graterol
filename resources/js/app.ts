@@ -1,6 +1,26 @@
 import { createApp, h } from 'vue';
 import { createInertiaApp } from '@inertiajs/vue3';
 
+declare global {
+    interface Window {
+        __deferredPwaInstallPrompt?: Event | null;
+    }
+}
+
+// Captura temprana de beforeinstallprompt antes de que Inertia cargue PosWorkspace (BR-26).
+if (typeof window !== 'undefined') {
+    window.addEventListener('beforeinstallprompt', (event) => {
+        event.preventDefault();
+        window.__deferredPwaInstallPrompt = event;
+        window.dispatchEvent(new CustomEvent('pwa-install-available'));
+    });
+
+    window.addEventListener('appinstalled', () => {
+        window.__deferredPwaInstallPrompt = null;
+        window.dispatchEvent(new CustomEvent('pwa-install-available'));
+    });
+}
+
 createInertiaApp({
     resolve: (name) => {
         const pages = import.meta.glob<{ default: object }>('./pages/**/*.vue');

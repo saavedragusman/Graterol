@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Butchery\OrderController as ButcheryOrderController;
 use App\Http\Controllers\Purchasing\ReceiptController;
+use App\Http\Controllers\PwaManifestController;
 use App\Http\Controllers\Sales\CashSessionController;
 use App\Http\Controllers\Sales\CustomerController;
 use App\Http\Controllers\Sales\FiscalDocumentController;
@@ -10,6 +11,10 @@ use App\Http\Controllers\Sales\SaleController;
 use Illuminate\Support\Facades\Route;
 
 Route::redirect('/', '/admin');
+
+// C6 / BR-26: manifest e íconos PWA dinámicos con la marca configurada en CompanySettings.
+Route::get('/manifest.webmanifest', [PwaManifestController::class, 'manifest'])->name('pwa.manifest');
+Route::get('/pwa-icon/{variant}.png', [PwaManifestController::class, 'icon'])->name('pwa.icon');
 
 // M2/DEC-01: recepción con pesaje, PWA (Inertia). Comparte la sesión
 // autenticada del panel; la PWA sin conexión completa es de M5.

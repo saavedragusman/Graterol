@@ -1133,6 +1133,16 @@ function handleOffline(): void {
 function handleBeforeInstallPrompt(event: Event): void {
     event.preventDefault();
     deferredInstallPrompt.value = event as BeforeInstallPromptEvent;
+    window.__deferredPwaInstallPrompt = event;
+}
+
+function syncDeferredInstallPrompt(): void {
+    deferredInstallPrompt.value = (window.__deferredPwaInstallPrompt as BeforeInstallPromptEvent | null) ?? null;
+}
+
+function handleAppInstalled(): void {
+    deferredInstallPrompt.value = null;
+    window.__deferredPwaInstallPrompt = null;
 }
 
 function handlePhysicalKeydown(event: KeyboardEvent): void {
@@ -1183,7 +1193,9 @@ async function triggerInstallPwa(): Promise<void> {
         return;
     }
     await deferredInstallPrompt.value.prompt();
+    await deferredInstallPrompt.value.userChoice.catch(() => null);
     deferredInstallPrompt.value = null;
+    window.__deferredPwaInstallPrompt = null;
 }
 
 watch(activeView, (view) => {
@@ -1193,6 +1205,15 @@ watch(activeView, (view) => {
 });
 
 onMounted(async () => {
+    // Registro síncrono antes de cualquier await para no perder beforeinstallprompt ni eventos de red (BR-26).
+    syncDeferredInstallPrompt();
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+    window.addEventListener('pwa-install-available', syncDeferredInstallPrompt);
+    window.addEventListener('appinstalled', handleAppInstalled);
+    window.addEventListener('keydown', handlePhysicalKeydown);
+
     const cached = await offlineDb.loadSnapshot();
     const shouldRestoreCached =
         cached !== null &&
@@ -1210,17 +1231,14 @@ onMounted(async () => {
     if (isOnline.value && pendingQueue.value.length > 0) {
         void runSync();
     }
-
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
-    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
-    window.addEventListener('keydown', handlePhysicalKeydown);
 });
 
 onUnmounted(() => {
     window.removeEventListener('online', handleOnline);
     window.removeEventListener('offline', handleOffline);
     window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+    window.removeEventListener('pwa-install-available', syncDeferredInstallPrompt);
+    window.removeEventListener('appinstalled', handleAppInstalled);
     window.removeEventListener('keydown', handlePhysicalKeydown);
 });
 </script>
@@ -1287,7 +1305,8 @@ onUnmounted(() => {
                         class="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-accent px-3 py-1 text-xs font-bold text-on-accent"
                         @click="triggerInstallPwa"
                     >
-                        Instalar POS
+                        <AppIcon name="download" :size="15" />
+                        <span>Instalar POS</span>
                     </button>
 
                     <a
