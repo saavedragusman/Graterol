@@ -12,6 +12,7 @@ use App\Domain\Purchasing\Actions\CreatePurchaseAction;
 use App\Domain\Purchasing\Models\Purchase;
 use App\Domain\Purchasing\Models\Supplier;
 use App\Domain\Settings\Actions\RegisterExchangeRateAction;
+use App\Domain\Settings\Models\Permission;
 use App\Domain\Settings\Models\Role;
 use App\Models\User;
 use Database\Seeders\RolePermissionSeeder;
@@ -74,6 +75,26 @@ it('lists draft purchases pending reception [BR-06]', function () {
             ->has('purchases', 1)
             ->where('purchases.0.id', $purchase->id)
         );
+});
+
+it('authorizes /purchasing/receipts strictly with purchasing.receive [BR-03][C14]', function () {
+    (new RolePermissionSeeder)->run();
+    $receiverRole = Role::create(['name' => 'solo-recepcion']);
+    $receiverRole->permissions()->attach(
+        Permission::where('name', 'purchasing.receive')->firstOrFail()
+    );
+    $receiver = User::factory()->create();
+    $receiver->roles()->attach($receiverRole);
+
+    $viewerRole = Role::create(['name' => 'solo-ver-compras']);
+    $viewerRole->permissions()->attach(
+        Permission::where('name', 'purchasing.view')->firstOrFail()
+    );
+    $viewer = User::factory()->create();
+    $viewer->roles()->attach($viewerRole);
+
+    $this->actingAs($receiver->fresh())->get('/purchasing/receipts')->assertOk();
+    $this->actingAs($viewer->fresh())->get('/purchasing/receipts')->assertForbidden();
 });
 
 it('shows a draft purchase with its lines to weigh', function () {

@@ -2,6 +2,8 @@
 
 namespace App\Providers\Filament;
 
+use App\Domain\Butchery\Models\ButcheryOrder;
+use App\Domain\Purchasing\Models\Purchase;
 use App\Domain\Sales\Models\Sale;
 use App\Domain\Settings\CompanySettings;
 use App\Filament\Pages\Dashboard;
@@ -91,6 +93,18 @@ class AdminPanelProvider extends PanelProvider
                     ->group('Ventas')
                     ->sort(1)
                     ->visible(fn (): bool => Gate::allows('create', Sale::class)),
+                NavigationItem::make('Recepción con pesaje')
+                    ->url('/purchasing/receipts')
+                    ->icon('heroicon-o-truck')
+                    ->group('Compras')
+                    ->sort(2)
+                    ->visible(fn (): bool => Gate::allows('receiveAny', Purchase::class)),
+                NavigationItem::make('Despiece (piso)')
+                    ->url('/butchery/orders')
+                    ->icon('heroicon-o-scale')
+                    ->group('Despiece')
+                    ->sort(1)
+                    ->visible(fn (): bool => Gate::allows('create', ButcheryOrder::class)),
             ])
             ->discoverWidgets(in: app_path('Filament/Widgets'), for: 'App\Filament\Widgets')
             ->widgets([])

@@ -22,7 +22,7 @@ class ReceiptController extends Controller
 {
     public function index(): Response
     {
-        Gate::authorize('viewAny', Purchase::class);
+        Gate::authorize('receiveAny', Purchase::class);
 
         $purchases = Purchase::query()
             ->where('status', 'draft')

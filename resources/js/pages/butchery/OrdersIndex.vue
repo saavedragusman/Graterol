@@ -75,7 +75,17 @@ function batchError(batchId: number): string | undefined {
 
 <template>
     <div class="flex min-h-screen flex-col bg-canvas text-ink">
-        <AppHeader variant="floor" title="Despiece" subtitle="Órdenes y lotes disponibles" />
+        <AppHeader variant="floor" title="Despiece" subtitle="Órdenes y lotes disponibles">
+            <template #trailing>
+                <a
+                    href="/admin"
+                    data-testid="dashboard-link"
+                    class="inline-flex min-h-[36px] shrink-0 items-center rounded-full bg-surface/15 px-3 py-1 text-xs font-semibold text-surface hover:bg-surface/25"
+                >
+                    Dashboard
+                </a>
+            </template>
+        </AppHeader>
 
         <main class="mx-auto flex w-full max-w-xl flex-1 flex-col gap-4 px-4 pb-8 pt-3.5">
             <AppNotice v-if="flashStatus" tone="success">{{ flashStatus }}</AppNotice>
