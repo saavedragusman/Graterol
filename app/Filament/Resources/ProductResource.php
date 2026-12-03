@@ -83,6 +83,9 @@ class ProductResource extends Resource
                     ->label('Código PLU (balanza)')
                     ->maxLength(20)
                     ->unique(ignoreRecord: true)
+                    ->validationMessages([
+                        'unique' => 'Este código PLU ya está asignado a otro producto.',
+                    ])
                     ->placeholder('00105')
                     ->helperText('Opcional: código de 5 dígitos para etiquetas EAN-13 de balanza.'),
                 Select::make('product_type')->label('Tipo')
