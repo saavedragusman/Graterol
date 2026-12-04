@@ -157,6 +157,10 @@ class SaleCalculator
                 ? $totalUsd
                 : Money::rounded($creditVes->div($rateStr, 10));
 
+            if ($creditAmountUsd->compareTo(Money::zero()) <= 0) {
+                throw new InvalidArgumentException('El saldo restante a crédito convertido a USD es menor a $ 0,01; registre la venta de contado.');
+            }
+
             return new CalculatedSale(
                 exchangeRate: $rateStr,
                 lines: $calculatedLines,

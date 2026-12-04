@@ -48,7 +48,7 @@ class StoreSaleRequest extends FormRequest
             'credit_override.approved' => ['nullable', 'boolean'],
             'credit_override.email' => ['nullable', 'email', 'max:255'],
             'credit_override.password' => ['nullable', 'string', 'max:255'],
-            'credit_override.reason' => ['nullable', 'string', 'max:500'],
+            'credit_override.reason' => ['nullable', 'string', 'max:255'],
             'lines' => ['required', 'array', 'min:1'],
             'lines.*.product_id' => ['required', 'integer', 'exists:products,id'],
             'lines.*.quantity' => ['required', 'regex:/^\d+(?:\.\d{1,3})?\z/'],

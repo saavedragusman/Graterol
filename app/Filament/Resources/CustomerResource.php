@@ -33,6 +33,7 @@ use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
 use InvalidArgumentException;
@@ -174,6 +175,7 @@ class CustomerResource extends Resource
     public static function table(Table $table): Table
     {
         return $table
+            ->modifyQueryUsing(fn (Builder $query) => app(CustomerReceivablesQuery::class)->scopeTableSummary($query))
             ->columns([
                 TextColumn::make('document_id')
                     ->label('Cédula / RIF')
@@ -206,11 +208,10 @@ class CustomerResource extends Resource
                     ->label('Saldo pendiente')
                     ->alignEnd()
                     ->extraAttributes(['class' => 'tabular-nums font-semibold'])
-                    ->state(function (Customer $record): string {
-                        $summary = self::customerSummary($record);
-
-                        return Money::display($summary['balance_usd'], 'USD');
-                    }),
+                    ->state(fn (Customer $record): string => Money::display(
+                        Money::rounded((string) ($record->getAttribute('credit_balance_usd') ?? '0.00'))->toInternalString(),
+                        'USD',
+                    )),
                 TextColumn::make('credit_status')
                     ->label('Estado crédito')
                     ->badge()
@@ -219,13 +220,13 @@ class CustomerResource extends Resource
                             return 'Contado';
                         }
 
-                        $summary = self::customerSummary($record);
-
-                        if ($summary['overdue_count'] > 0) {
+                        if ((int) ($record->getAttribute('credit_overdue_count') ?? 0) > 0) {
                             return 'Vencido';
                         }
 
-                        return Money::fromString($summary['balance_usd'])->compareTo(Money::zero()) > 0
+                        $balance = Money::rounded((string) ($record->getAttribute('credit_balance_usd') ?? '0.00'));
+
+                        return $balance->compareTo(Money::zero()) > 0
                             ? 'Al día'
                             : 'Sin saldo';
                     })
@@ -259,20 +260,6 @@ class CustomerResource extends Resource
             'create' => CreateCustomer::route('/create'),
             'edit' => EditCustomer::route('/{record}/edit'),
             'statement' => ViewCustomerStatement::route('/{record}/estado-de-cuenta'),
-        ];
-    }
-
-    /**
-     * @return array{balance_usd: string, overdue_usd: string, overdue_count: int}
-     */
-    private static function customerSummary(Customer $record): array
-    {
-        $summary = app(CustomerReceivablesQuery::class)->summaryForCustomers([$record->id]);
-
-        return $summary[$record->id] ?? [
-            'balance_usd' => '0.00',
-            'overdue_usd' => '0.00',
-            'overdue_count' => 0,
         ];
     }
 

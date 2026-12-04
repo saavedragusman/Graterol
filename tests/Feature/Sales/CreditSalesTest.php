@@ -256,6 +256,16 @@ it('rejects credit sales when offline, unauthorized customer, missing permission
         'payments' => [['payment_method_id' => $cashUsd->id, 'amount' => '10.00']],
     ], $cashier->id))->toThrow(InvalidArgumentException::class);
 
+    // Fracción restante en Bs menor a $ 0,005 USD (redondea a $0.00 USD): rechaza.
+    $cashVes = PaymentMethod::where('code', 'cash_ves')->firstOrFail();
+    expect(fn () => app(CreateSaleAction::class)->execute([
+        'cash_session_id' => $session->id,
+        'customer_id' => $authorized->id,
+        'payment_condition' => PaymentCondition::Credit->value,
+        'lines' => [['product_id' => $product->id, 'quantity' => '1.000']],
+        'payments' => [['payment_method_id' => $cashVes->id, 'amount' => '1999.50']],
+    ], $cashier->id))->toThrow(InvalidArgumentException::class, '0,01');
+
     // Usuario sin permiso sales.credit-sell.
     $regularCashier = User::factory()->create();
     $regularCashier->roles()->attach(Role::where('name', 'cajero')->first());

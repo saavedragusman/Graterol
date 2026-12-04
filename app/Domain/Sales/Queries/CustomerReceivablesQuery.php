@@ -15,8 +15,10 @@ use App\Domain\Sales\Models\SaleReturn;
 use App\Support\DisplayTimezone;
 use App\Support\ValueObjects\Money;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 /**
  * BR-29 a BR-35 / C5 / C9: única fuente de cálculo de saldos por cobrar, estado de cuenta
@@ -72,15 +74,20 @@ class CustomerReceivablesQuery
      *     is_overdue: bool,
      * }>
      */
-    public function openCreditSalesForCustomer(int $customerId, ?CarbonImmutable $asOf = null): Collection
+    public function openCreditSalesForCustomer(int $customerId, ?CarbonImmutable $asOf = null, bool $lockForUpdate = false): Collection
     {
-        $sales = Sale::query()
+        $query = Sale::query()
             ->where('customer_id', $customerId)
             ->where('payment_condition', PaymentCondition::Credit->value)
             ->where('status', SaleStatus::Confirmed->value)
             ->orderBy('sold_at')
-            ->orderBy('id')
-            ->get();
+            ->orderBy('id');
+
+        if ($lockForUpdate) {
+            $query->lockForUpdate();
+        }
+
+        $sales = $query->get();
 
         if ($sales->isEmpty()) {
             return collect();
@@ -204,6 +211,49 @@ class CustomerReceivablesQuery
         }
 
         return $summary;
+    }
+
+    /**
+     * Agrega en una sola consulta SQL (sin N+1) el saldo pendiente y conteo de vencidas
+     * para listados paginados de clientes (`credit_balance_usd`, `credit_overdue_count`).
+     *
+     * @param  Builder<Customer>  $query
+     * @return Builder<Customer>
+     */
+    public function scopeTableSummary(Builder $query, ?CarbonImmutable $asOf = null): Builder
+    {
+        $todayDate = $this->caracasToday($asOf)->toDateString();
+
+        $returnsSub = DB::table('sale_returns')
+            ->selectRaw('sale_id, COALESCE(SUM(total_usd), 0) AS returned_usd')
+            ->groupBy('sale_id');
+
+        $allocsSub = DB::table('customer_payment_allocations')
+            ->join('customer_payments', 'customer_payments.id', '=', 'customer_payment_allocations.customer_payment_id')
+            ->where('customer_payments.status', CustomerPaymentStatus::Confirmed->value)
+            ->selectRaw('customer_payment_allocations.sale_id, COALESCE(SUM(customer_payment_allocations.amount_usd), 0) AS paid_usd')
+            ->groupBy('customer_payment_allocations.sale_id');
+
+        $pendingExpr = 'GREATEST(0, sales.credit_amount_usd - COALESCE(ret.returned_usd, 0) - COALESCE(alloc.paid_usd, 0))';
+
+        $perCustomer = DB::table('sales')
+            ->leftJoinSub($returnsSub, 'ret', 'ret.sale_id', '=', 'sales.id')
+            ->leftJoinSub($allocsSub, 'alloc', 'alloc.sale_id', '=', 'sales.id')
+            ->where('sales.payment_condition', PaymentCondition::Credit->value)
+            ->where('sales.status', SaleStatus::Confirmed->value)
+            ->whereNotNull('sales.customer_id')
+            ->selectRaw("sales.customer_id, COALESCE(SUM({$pendingExpr}), 0) AS balance_usd")
+            ->selectRaw(
+                "COALESCE(SUM(CASE WHEN sales.credit_due_at IS NOT NULL AND sales.credit_due_at < ? AND {$pendingExpr} > 0 THEN 1 ELSE 0 END), 0) AS overdue_count",
+                [$todayDate]
+            )
+            ->groupBy('sales.customer_id');
+
+        return $query
+            ->leftJoinSub($perCustomer, 'receivables', 'receivables.customer_id', '=', 'customers.id')
+            ->select('customers.*')
+            ->selectRaw('COALESCE(receivables.balance_usd, 0) AS credit_balance_usd')
+            ->selectRaw('COALESCE(receivables.overdue_count, 0) AS credit_overdue_count');
     }
 
     /**

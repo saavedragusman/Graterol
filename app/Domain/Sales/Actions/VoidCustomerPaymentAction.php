@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Domain\Sales\Actions;
 
 use App\Domain\Sales\Enums\CustomerPaymentStatus;
+use App\Domain\Sales\Models\Customer;
 use App\Domain\Sales\Models\CustomerPayment;
 use App\Domain\Settings\Models\AuditLog;
 use Carbon\CarbonImmutable;
@@ -27,6 +28,9 @@ class VoidCustomerPaymentAction
         }
 
         return DB::transaction(function () use ($payment, $userId, $cleanReason): CustomerPayment {
+            // Orden canónico de bloqueos C11 (Customer -> CustomerPayment).
+            Customer::query()->whereKey($payment->customer_id)->lockForUpdate()->first();
+
             /** @var CustomerPayment $locked */
             $locked = CustomerPayment::query()
                 ->with('allocations')
@@ -57,7 +61,7 @@ class VoidCustomerPaymentAction
                 'auditable_id' => $locked->id,
                 'action' => 'voided',
                 'user_id' => $userId,
-                'reason' => $cleanReason,
+                'reason' => mb_substr($cleanReason, 0, 255),
                 'before' => $before,
                 'after' => [
                     'status' => CustomerPaymentStatus::Voided->value,

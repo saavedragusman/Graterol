@@ -384,7 +384,7 @@ class CreateSaleAction
                     'auditable_id' => $sale->id,
                     'action' => 'credit_limit_overridden',
                     'user_id' => $overrideApprover->id,
-                    'reason' => $overrideReason,
+                    'reason' => mb_substr($overrideReason, 0, 255),
                     'before' => $overrideAuditBefore,
                     'after' => $overrideAuditAfter,
                 ]);

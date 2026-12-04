@@ -8,6 +8,7 @@ use App\Domain\Catalog\Unit;
 use App\Domain\Inventory\Actions\RestoreStockFromSaleAction;
 use App\Domain\Sales\Enums\PaymentCondition;
 use App\Domain\Sales\Enums\SaleStatus;
+use App\Domain\Sales\Models\Customer;
 use App\Domain\Sales\Models\Sale;
 use App\Domain\Sales\Models\SaleLine;
 use App\Domain\Sales\Models\SaleReturn;
@@ -49,6 +50,11 @@ class ReturnSaleAction
         }
 
         return DB::transaction(function () use ($sale, $lines, $userId, $cleanReason): SaleReturn {
+            // Orden canónico de bloqueos C11 (Customer -> Sale) evita carreras y deadlocks con abonos concurrentes.
+            if ($sale->customer_id !== null) {
+                Customer::query()->whereKey($sale->customer_id)->lockForUpdate()->first();
+            }
+
             /** @var Sale $locked */
             $locked = Sale::query()
                 ->with('lines')
@@ -142,6 +148,35 @@ class ReturnSaleAction
 
             if ($locked->payment_condition === PaymentCondition::Credit) {
                 $pendingUsd = $this->receivables->pendingForSale($locked);
+
+                $allFullyReturned = true;
+                foreach ($saleLines as $sLine) {
+                    $returnedQty = $returnedQtyByLine[$sLine->id] ?? new Number('0');
+                    if ($returnedQty->compare(new Number((string) $sLine->quantity)) !== 0) {
+                        $allFullyReturned = false;
+                        break;
+                    }
+                }
+
+                // C9: si se devuelve el 100 % de una venta a crédito sin abonos ni pago inicial y la suma
+                // por línea difiere por redondeo del total en USD del documento, se ajusta la última línea.
+                if (
+                    $allFullyReturned
+                    && Money::fromString((string) $locked->paid_total_ves)->compareTo(Money::zero()) === 0
+                    && Money::fromString((string) $locked->tax_total_ves)->compareTo(Money::zero()) === 0
+                    && Money::fromString((string) $locked->igtf_amount_ves)->compareTo(Money::zero()) === 0
+                    && $locked->returns()->doesntExist()
+                    && $totalUsd->compareTo($pendingUsd) > 0
+                    && $totalUsd->sub($pendingUsd)->compareTo(Money::fromString('0.05')) <= 0
+                ) {
+                    $diff = $totalUsd->sub($pendingUsd);
+                    $lastIdx = count($preparedLines) - 1;
+                    $adjustedLast = $preparedLines[$lastIdx]['amount_usd']->sub($diff);
+                    if (! $adjustedLast->isNegative()) {
+                        $preparedLines[$lastIdx]['amount_usd'] = $adjustedLast;
+                        $totalUsd = $pendingUsd;
+                    }
+                }
 
                 if ($totalUsd->compareTo($pendingUsd) > 0) {
                     throw new InvalidArgumentException(

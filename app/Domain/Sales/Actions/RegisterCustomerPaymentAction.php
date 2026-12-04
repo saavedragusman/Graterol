@@ -122,7 +122,7 @@ class RegisterCustomerPaymentAction
                 $amountVes = Money::rounded($amount->mul($rateStr));
             }
 
-            $openSales = $this->receivables->openCreditSalesForCustomer($customer->id, $paidAt);
+            $openSales = $this->receivables->openCreditSalesForCustomer($customer->id, $paidAt, lockForUpdate: true);
 
             if ($openSales->isEmpty()) {
                 throw new InvalidArgumentException('El cliente no tiene ventas a crédito con saldo pendiente.');

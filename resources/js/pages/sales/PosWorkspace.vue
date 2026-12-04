@@ -285,16 +285,16 @@ const provisionalSale = computed(() => {
 
 // Crédito en mostrador (BR-29, BR-32): solo con conexión, permiso y cliente autorizado.
 const canSellCredit = computed<boolean>(() => {
-    if (snapshot.value.permissions?.can_sell_credit) {
-        return true;
+    if (snapshot.value.permissions?.can_sell_credit !== undefined) {
+        return snapshot.value.permissions.can_sell_credit;
     }
 
     return props.auth?.user?.permissions?.includes('sales.credit-sell') ?? false;
 });
 
 const canOverrideCredit = computed<boolean>(() => {
-    if (snapshot.value.permissions?.can_override_credit) {
-        return true;
+    if (snapshot.value.permissions?.can_override_credit !== undefined) {
+        return snapshot.value.permissions.can_override_credit;
     }
 
     return props.auth?.user?.permissions?.includes('sales.credit-override') ?? false;

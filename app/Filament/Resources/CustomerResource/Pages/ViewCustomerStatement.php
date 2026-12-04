@@ -116,7 +116,7 @@ class ViewCustomerStatement extends Page
                     ->label('Motivo de anulación')
                     ->required()
                     ->rule('regex:/\S/')
-                    ->maxLength(500),
+                    ->maxLength(255),
             ])
             ->action(function (array $data, array $arguments): void {
                 $paymentId = (int) ($arguments['paymentId'] ?? 0);

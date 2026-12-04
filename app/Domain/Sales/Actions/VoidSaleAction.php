@@ -9,6 +9,7 @@ use App\Domain\Fiscal\Enums\FiscalDocumentStatus;
 use App\Domain\Inventory\Actions\RestoreStockFromSaleAction;
 use App\Domain\Sales\Enums\CustomerPaymentStatus;
 use App\Domain\Sales\Enums\SaleStatus;
+use App\Domain\Sales\Models\Customer;
 use App\Domain\Sales\Models\Sale;
 use App\Domain\Settings\Models\AuditLog;
 use Carbon\CarbonImmutable;
@@ -36,6 +37,11 @@ class VoidSaleAction
         }
 
         return DB::transaction(function () use ($sale, $userId, $cleanReason): Sale {
+            // Orden canónico de bloqueos C11 (Customer -> Sale) evita carreras y deadlocks con abonos concurrentes.
+            if ($sale->customer_id !== null) {
+                Customer::query()->whereKey($sale->customer_id)->lockForUpdate()->first();
+            }
+
             /** @var Sale $locked */
             $locked = Sale::query()
                 ->with(['fiscalDocument', 'returns'])

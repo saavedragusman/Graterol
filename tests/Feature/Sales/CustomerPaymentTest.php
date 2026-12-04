@@ -272,14 +272,95 @@ it('voids a customer payment with audit log and guards void/return on credit sal
     $query = app(CustomerReceivablesQuery::class);
     expect($query->pendingForSale($sale)->toInternalString())->toBe('5.00');
 
-    // Anular el abono libera los $25.00 (saldo vuelve a $30.00) y deja auditoría C15.
-    $voided = app(VoidCustomerPaymentAction::class)->execute($payment, $admin->id, 'Zelle rechazado');
+    // Anular el abono libera los $25.00 (saldo vuelve a $30.00) y deja auditoría C15 (soporta motivos > 255 caracteres).
+    $longReason = str_repeat('Zelle rechazado por banco receptor. ', 10);
+    $voided = app(VoidCustomerPaymentAction::class)->execute($payment, $admin->id, $longReason);
     expect($voided->status)->toBe(CustomerPaymentStatus::Voided)
         ->and($query->pendingForSale($sale)->toInternalString())->toBe('30.00')
         ->and(AuditLog::where('auditable_type', 'customer_payment')
             ->where('auditable_id', $payment->id)
             ->where('action', 'voided')
             ->exists())->toBeTrue();
+});
+
+it('handles 100% return on multi-line credit sales when per-line USD rounding exceeds document credit_amount_usd by 1 cent [C9][DEC-04]', function () {
+    $admin = User::factory()->create();
+    $admin->roles()->attach(Role::where('is_system', true)->first());
+    [$product, $session, $customer] = setupReceivablesFixture($admin);
+
+    ExchangeRate::create([
+        'rate' => '36.55',
+        'source' => 'manual',
+        'registered_by' => $admin->id,
+        'effective_at' => now()->subMinute(),
+    ]);
+
+    // 3 líneas de 0.110 kg a $10.00 * 36.55 = Bs 40.21 -> total Bs 120.63 -> $3.30, pero 0.110 kg * 3 = Bs 40.21 ($1.10 c/u).
+    // Con 0.109 kg: 0.109 * 10 * 36.55 = 39.8395 -> Bs 39.84 ($1.09 c/u = $3.27) vs 3 * 39.84 = Bs 119.52 / 36.55 = $3.27.
+    // Con Bs 40.10: precio = 1.0971 -> usemos 3 productos con precio 1.0971 USD (Bs 40.10) para reproducir 3.30 vs 3.29.
+    $pList = [];
+    foreach (['A', 'B', 'C'] as $suffix) {
+        $p = Product::create([
+            'name' => "Corte {$suffix}",
+            'product_type' => ProductType::Derived,
+            'unit' => Unit::Kilogram,
+            'product_category' => ProductCategory::NaturalMeat,
+            'tax_rate' => '0.00',
+            'is_tax_exempt' => true,
+            'active' => true,
+        ]);
+        ProductPrice::create([
+            'product_id' => $p->id,
+            'price_list' => PriceList::Detail->value,
+            'amount' => '1.0971',
+            'currency' => 'USD',
+        ]);
+        $b = Batch::create([
+            'code' => "L-96{$suffix}",
+            'product_id' => $p->id,
+            'source_type' => 'purchase_line',
+            'source_id' => 9600 + count($pList),
+            'unit' => 'kg',
+            'unit_cost' => '0.5000',
+            'total_cost' => '5.00',
+            'currency' => 'USD',
+            'received_at' => now()->subHour(),
+        ]);
+        InventoryMovement::create([
+            'batch_id' => $b->id,
+            'quantity' => '10.000',
+            'type' => MovementType::PurchaseIn->value,
+            'unit_cost' => '0.5000',
+            'total_cost' => '5.00',
+            'user_id' => $admin->id,
+            'reference_type' => 'purchase',
+            'reference_id' => 9600,
+            'reason' => 'Stock',
+            'occurred_at' => now()->subHour(),
+        ]);
+        $pList[] = $p;
+    }
+
+    $sale = app(CreateSaleAction::class)->execute([
+        'cash_session_id' => $session->id,
+        'customer_id' => $customer->id,
+        'payment_condition' => PaymentCondition::Credit->value,
+        'lines' => array_map(fn (Product $p): array => ['product_id' => $p->id, 'quantity' => '1.000'], $pList),
+        'payments' => [],
+    ], $admin->id)->sale;
+
+    expect((string) $sale->credit_amount_usd)->toBe('3.29');
+
+    $returnLines = $sale->lines->map(fn ($line): array => [
+        'sale_line_id' => $line->id,
+        'quantity' => '1.000',
+        'restock' => true,
+    ])->all();
+
+    $return = app(ReturnSaleAction::class)->execute($sale, $returnLines, $admin->id, 'Devolución total');
+
+    expect((string) $return->total_usd)->toBe('3.29')
+        ->and(app(CustomerReceivablesQuery::class)->pendingForSale($sale)->toInternalString())->toBe('0.00');
 });
 
 it('builds customer statement and aging report across the 4 exact overdue buckets in Caracas timezone [BR-35][C9][C13]', function () {

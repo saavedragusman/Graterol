@@ -43,8 +43,11 @@ class UserHistory
         // 2026_11_30_000004_create_cash_sessions_tables.php
         'cash_sessions' => ['user_id', 'closed_by'],
         // 2026_11_30_000005_create_sales_tables.php
-        'sales' => ['user_id', 'voided_by'],
+        // 2026_12_04_000002_add_credit_columns_to_sales_table.php (credit_override_by)
+        'sales' => ['user_id', 'voided_by', 'credit_override_by'],
         'sale_returns' => ['user_id'],
+        // 2026_12_04_000003_create_customer_payments_tables.php
+        'customer_payments' => ['user_id', 'voided_by'],
         // 2026_11_30_000006_create_fiscal_documents_table.php
         'fiscal_documents' => ['registered_by', 'voided_by'],
     ];
