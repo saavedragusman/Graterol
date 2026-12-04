@@ -276,3 +276,54 @@ Ordenadas por dependencia y tramos revisables (TDD estricto en dominio/crédito 
   - `688824d` `feat(M5b): venta a credito online y autorizacion de limite en POS PWA [BR-29][BR-32]`
   - `0333a89` `fix(M5b): registrar claves foraneas de usuarios y corregir hallazgos C18`
 - **Siguiente paso:** revisión con `gentle-review` y confirmación de cierre del humano (Puerta 2) antes de integrar `feat/m5b-receivables` y retomar M6.
+
+---
+
+## 7. Correcciones de la revisión de cierre (2026-12-04)
+
+La revisión exhaustiva sobre `main..b9e0612` (4 auditorías read-only + lectura directa del orquestador) concluyó **Puerta 2 NO PASA**. La revisión nativa 4R no pudo ejecutarse sobre el rango completo: `review.start` → `lens_context_budget_exceeded` (preflight, sin autoridad creada); el rango se revisará encadenado commit por commit una vez aplicadas estas correcciones.
+
+### 7.1 Hallazgos que originan las tareas
+
+| ID | Severidad | Hallazgo | Evidencia |
+|---|---|---|---|
+| C-1 | CRITICAL | El USD de la devolución se redondea por línea y la reconciliación contra `credit_amount_usd` está condicionada a `paid_total_ves = 0`, `tax_total_ves = 0`, `igtf = 0` y sin devoluciones previas. Con IVA (caso normal) nunca reconcilia: si Σ líneas USD < pendiente queda un céntimo fantasma permanente y la venta no cierra nunca; si Σ líneas USD > pendiente y la diferencia excede la última línea, el ajuste da negativo y lanza excepción, impidiendo la devolución del 100 %. | `app/Domain/Sales/Actions/ReturnSaleAction.php:138`, `:160-184` |
+| W-1 | WARNING | Sin tasa con `effective_at <= fin del día del abono`, cae en `ExchangeRate::current()` y guarda esa tasa posterior como `exchange_rate_date`. Viola BR-30 («la tasa BCV del día del abono»). | `app/Domain/Sales/Actions/RegisterCustomerPaymentAction.php:242-253` |
+| W-2 | WARNING | `total_usd` se redondea del total Bs y `credit_amount_usd` del saldo Bs por separado: 1,67 + 1,67 = 3,34 contra `total_usd` 3,33. Viola C9 («la suma de las partes es exactamente el total»). | `app/Domain/Sales/Services/SaleCalculator.php:148`, `:156-158`, `:326` |
+| W-3 | WARNING | Con tasa 0 o ausente el preview calcula a 100,00 ficticios mientras el servidor lanza. | `resources/js/lib/posCalculator.ts:160` |
+| W-4 | WARNING | `LOCK TABLE … SHARE ROW EXCLUSIVE` sostenido durante todo el checkout serializa los INSERT/UPDATE de `sales` y `customer_payments`; diverge del diseño aprobado (§4.3). | `CreateSaleAction.php:664`, `RegisterCustomerPaymentAction.php:258` |
+| W-5 | WARNING | El lock de `Customer` se decide sobre la instancia en memoria y `exists()` de abonos activos corre sin `lockForUpdate`. | `app/Domain/Sales/Actions/VoidSaleAction.php:41-42`, `:60-63` |
+| W-6 | WARNING | El endpoint de saldos autoriza con `create` sobre `Sale` (`pos.sell`) en vez de `view` sobre el `Customer`. | `app/Http/Controllers/Sales/CustomerController.php:49-51` |
+| W-7 | WARNING | Rutas POS sin throttle y respuestas distinguibles permiten probar contraseñas de supervisores una por request. | `routes/web.php:57-62`, `SaleController@store` |
+| W-8 | WARNING (corregido) | `sold_at` viaja en el request y el servidor lo acepta sin acotar (`StoreSaleRequest`: `nullable\|date`), pero el POS lo genera solo con `new Date().toISOString()` al confirmar: no hay campo, picker ni parámetro editable, y Filament no tiene alta/edición de ventas. El riesgo real no es que el cajero elija la fecha, sino que el servidor confía en el reloj del dispositivo y en el campo tal como llega: un reloj desfasado fechas la venta mal, y un request armado fuera de la pantalla permite cualquier fecha. | `PosWorkspace.vue:898,933`, `StoreSaleRequest.php:64`, `CreateSaleAction.php:222-225` |
+| W-9 | WARNING | `paid_at` sin offset se interpreta como UTC; un llamador que pase hora de Caracas desplaza 4 h. | `RegisterCustomerPaymentAction.php:76-78` |
+| W-10 | WARNING | Ninguna prueba de concurrencia para las cinco Actions que mueven dinero, pese a existir `tests/Concurrency/Harness.php`. | `tests/Feature/Sales/*` |
+
+Sin cambios (verificado limpio): cero `float`/`double` en `app/Domain` y migraciones, cero N+1, cero identificadores internos en texto visible, C14 sin `hasRole`/`Gate::before`/`abort(403)` en `app/`, sin saldo desnormalizado, FIFO exacto con invariante de suma.
+
+### 7.2 Decisiones resueltas en esta ronda
+
+- **[DEC-07]** Autorización del endpoint de saldos del POS. **Resuelta: A** (humano, 2026-12-04). Se autoriza con `view` sobre el `Customer`; el cajero con `pos.sell` conserva exactamente el alcance que tiene hoy y sólo se corrige la semántica C14. No se restringe el vencido a `receivables.view`.
+- **[DEC-08]** Estrategia de bloqueo del correlativo. **Resuelta: A** (humano, 2026-12-04). Se alinea el código al diseño aprobado: `pg_advisory_xact_lock` por recurso de correlativo, sin `LOCK TABLE`. Se actualiza la Evidencia de §4.3 si el texto difiere de la implementación final.
+- **[DEC-09]** Ventana de sanidad de `sold_at`. **Resuelta: A** (humano, 2026-12-04). Se rechaza `sold_at` futuro (tolerancia de reloj incluida). **Enmendada el 2026-12-04** tras verificarse que el POS no permite editar la fecha: la cota inferior deja de depender del último cierre de caja (rompía la sincronización legítima de una venta hecha sin conexión y sólo era alcanzable armando el request a mano) y pasa a ser una antigüedad máxima de 7 días, que cubre el mismo riesgo de reloj desfasado sin depender del turno de otro cajero.
+- **[DEC-10]** Alcance del reintegro en una devolución. **Resuelta: A** (humano, 2026-12-04). La devolución reintegra **base + IVA de la línea**, no sólo `line_subtotal_ves`; una devolución del 100 % de una venta a crédito con IVA cierra la deuda. El IGTF no se reintegra: BR-20 lo tiene `[abierto]` y desactivado por defecto, y el crédito no genera IGTF; si se habilita, esta decisión debe revisarse.
+- **[DEC-11]** Devolución total de una venta a crédito con pago inicial. **Resuelta: A** (humano, 2026-12-04). Se reintegra el pago inicial al cliente y se cierra la deuda a crédito; la devolución total deja de lanzar. Queda abierta la mecánica del reintegro como **[DEC-PENDIENTE]** (ver 7.4), que debe resolverse antes de implementar 5b.15.
+
+### 7.3 Tareas
+
+- [ ] **5b.7 Devolución total a crédito sin fuga ni creación de centavos** *(BR-31, C9)* — `ReturnSaleAction`: redondear el USD **una sola vez sobre el total Bs de la devolución** y asignar el residuo a una sola línea, quitando la dependencia de `tax_total_ves`/`igtf`/`paid_total_ves` para reconciliar. Tests RED primero: (a) venta a crédito con IVA y 2 líneas de Bs 3,33 a tasa 233,50 devuelta al 100 % deja `pendingForSale = '0.00'`; (b) 4 líneas de Bs 0,50 a tasa 100,00 devueltas al 100 % no lanzan y dejan pendiente `'0.00'`.
+- [ ] **5b.8 Tasa del abono sin fallback al presente** *(BR-30, C13)* — `RegisterCustomerPaymentAction`: exigir una tasa con `effective_at <= fin del día (America/Caracas) del abono` y lanzar excepción de dominio si no existe, sin usar `ExchangeRate::current()`; interpretar `paid_at` con zona explícita. Test del caso «no hay tasa para la fecha» y del desplazamiento horario.
+- [ ] **5b.9 `total_usd` como suma exacta de sus partes** *(C9)* — `SaleCalculator`: garantizar que `Σ pagos USD + credit_amount_usd = total_usd` exactamente, con el residuo en una sola parte. Test con tasa 3,00 y total Bs 10,00 con pago inicial de Bs 5,00.
+- [ ] **5b.10 Autorización y throttle del POS** *(C14, C5)* — `CustomerController@receivables`: `Gate::authorize('view', $customer)`; throttle en las rutas POS para cortar el oráculo de credenciales. Tests de denegación (usuario sin `pos.sell` y sin `receivables.view`) y de 429.
+- [ ] **5b.11 Preview del POS sin tasa ficticia** *(C5, C9)* — `posCalculator.ts`: no calcular con 100,00 cuando la tasa falta o es 0; exponer el estado «sin tasa» y cubrirlo en Vitest.
+- [ ] **5b.12 Disciplina de bloqueos y ventana de `sold_at`** *(C11, C5)* — `pg_advisory_xact_lock` para los correlativos de venta y abono (reemplaza `LOCK TABLE`); `VoidSaleAction` toma el `Customer` desde la fila persistida antes de bloquear la venta y verifica los abonos activos dentro del lock; `CreateSaleAction` rechaza `sold_at` futuro o anterior al último cierre de caja (DEC-09).
+- [ ] **5b.13 Pruebas de concurrencia de las rutas de dinero** *(C18, C11)* — `tests/Concurrency/`: carrera de límite de crédito entre dos ventas simultáneas y carrera entre abono y anulación de venta, usando el `Harness` existente.
+
+- [ ] **5b.14 Devolución reintegra base + IVA de la línea** *(BR-31, BR-24, C9)* — `ReturnSaleAction`: el monto reintegrado por línea incluye su IVA, manteniendo el reparto telescópico de USD de 5b.7 (un solo redondeo sobre el total, residuo en una sola línea). Tests: venta a crédito con IVA devuelta al 100 % deja `pendingForSale = '0.00'`; devolución parcial reintegra la proporción de IVA de la cantidad devuelta.
+- [ ] **5b.15 Devolución total con pago inicial** *(BR-31, C12, C15)* — `ReturnSaleAction`: una devolución total de una venta a crédito con pago inicial deja de lanzar, reintegra el pago inicial y cierra la deuda, según la mecánica que resuelva 7.4. Requiere registro del reintegro y su auditoría (C15).
+
+Cada tarea cierra con sus pruebas en verde y su tramo en un commit revisable. La Evidencia de §6 se actualiza al final, con los comandos de `AGENTS.md` §2 y la revisión nativa encadenada.
+
+### 7.4 Decisiones pendientes
+
+- **[DEC-PENDIENTE] M5b/BR-31 — mecánica del reintegro del pago inicial.** Contexto: 5b.15 debe devolver el pago inicial al cliente y cerrar la deuda (DEC-11). Duda: por qué vía se devuelve el dinero y cómo queda registrado. Opciones: **A)** egreso de caja por el método original del pago inicial, dentro de la sesión de caja abierta, con su movimiento auditado; **B)** saldo a favor del cliente, sin movimiento de caja, consumible en ventas futuras; **C)** registro manual fuera del sistema, con la devolución limitada a dejar constancia en la venta. Recomendación técnica: **A**, porque es la única que cuadra el arqueo de caja (BR-21) y deja rastro para C15; **B** requiere un saldo a favor que hoy no existe en el modelo. Bloquea sólo 5b.15.
