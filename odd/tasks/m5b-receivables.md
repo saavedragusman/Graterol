@@ -373,7 +373,10 @@ La rama acumula **7693 líneas autoradas en 14 commits** desde `main`, muy por e
 
 ### 8.5 Puerta 2
 
-Bloqueante de código: **cumplido**. La revisión 4R de riesgo alto está aprobada y la suite completa está en verde. Queda la **confirmación explícita del humano** y la decisión de forma de entrega de §8.4.
+- Rango `b9e0612..aa19b36`: revisión 4R de riesgo alto **aprobada** y autoridad quemada.
+- Rango `0b2d0f0..5da70ba` (ventana de `sold_at` configurable): el `assess` nativo devolvió `risk: high` / `nativeRisk: high`, `reviewDue: true` con `reviewDueReason: high_risk`, por `executable_change` en `CreateSaleAction.php` y por escalada del orquestador al ítem 3 (contratos que otros ya consumen: `CompanySettings` y la rama compartida de `ManageCompanySettings::save()`).
+- **Decisión del humano (2026-12-04):** publicar ese tramo con **assess + verificador independiente**, sin correr la 4R. Es una brecha declarada, no un olvido: el tramo queda con verificación independiente en verde (8/8 claims) y **sin revisión 4R**. Si se quiere cerrar formalmente más adelante, la 4R se corre sobre ese mismo rango ya commiteado.
+- Bloqueante de código del hito: **cumplido** para el rango revisado; la suite completa está en verde (693 tests). Queda la **confirmación explícita del humano** y la decisión de forma de entrega de §8.4.
 
 ### 8.6 Tramo configurable de `sold_at` (DEC-12, tarea 5b.16)
 
