@@ -7,6 +7,7 @@ namespace App\Domain\Sales\Actions;
 use App\Domain\Fiscal\Contracts\FiscalGateway;
 use App\Domain\Fiscal\Enums\FiscalDocumentStatus;
 use App\Domain\Inventory\Actions\RestoreStockFromSaleAction;
+use App\Domain\Sales\Enums\CustomerPaymentStatus;
 use App\Domain\Sales\Enums\SaleStatus;
 use App\Domain\Sales\Models\Sale;
 use App\Domain\Settings\Models\AuditLog;
@@ -48,6 +49,14 @@ class VoidSaleAction
 
             if ($locked->returns->isNotEmpty()) {
                 throw new RuntimeException('No se puede anular una venta que ya tiene devoluciones registradas.');
+            }
+
+            $hasActivePayments = $locked->paymentAllocations()
+                ->whereHas('payment', fn ($query) => $query->where('status', CustomerPaymentStatus::Confirmed->value))
+                ->exists();
+
+            if ($hasActivePayments) {
+                throw new RuntimeException('No se puede anular una venta a crédito que tiene abonos activos aplicados; anule primero los abonos.');
             }
 
             $before = [

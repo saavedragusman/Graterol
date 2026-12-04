@@ -6,11 +6,13 @@ namespace App\Domain\Sales\Actions;
 
 use App\Domain\Catalog\Unit;
 use App\Domain\Inventory\Actions\RestoreStockFromSaleAction;
+use App\Domain\Sales\Enums\PaymentCondition;
 use App\Domain\Sales\Enums\SaleStatus;
 use App\Domain\Sales\Models\Sale;
 use App\Domain\Sales\Models\SaleLine;
 use App\Domain\Sales\Models\SaleReturn;
 use App\Domain\Sales\Models\SaleReturnLine;
+use App\Domain\Sales\Queries\CustomerReceivablesQuery;
 use App\Domain\Settings\Models\AuditLog;
 use App\Support\ValueObjects\DecimalScale;
 use App\Support\ValueObjects\Money;
@@ -28,6 +30,7 @@ class ReturnSaleAction
 {
     public function __construct(
         private readonly RestoreStockFromSaleAction $restoreStock,
+        private readonly CustomerReceivablesQuery $receivables = new CustomerReceivablesQuery,
     ) {}
 
     /**
@@ -135,6 +138,16 @@ class ReturnSaleAction
                     'amount_ves' => $amountVes,
                     'amount_usd' => $amountUsd,
                 ];
+            }
+
+            if ($locked->payment_condition === PaymentCondition::Credit) {
+                $pendingUsd = $this->receivables->pendingForSale($locked);
+
+                if ($totalUsd->compareTo($pendingUsd) > 0) {
+                    throw new InvalidArgumentException(
+                        "El monto devuelto ($ {$totalUsd->toDisplayString()}) supera el saldo pendiente de la venta a crédito ($ {$pendingUsd->toDisplayString()})."
+                    );
+                }
             }
 
             $saleReturn = SaleReturn::create([
