@@ -25,6 +25,9 @@ use InvalidArgumentException;
  * - Exento y base gravable son sumas exactas de líneas; el IVA se calcula sobre el subtotal de cada
  *   alícuota, redondeado una vez half-up.
  * - Pagos mixtos en Bs y USD se llevan a equivalente en Bs a la tasa de la venta; Σ pagos ≥ total.
+ * - Crédito (C9): `total_usd` es la autoridad; `credit_amount_usd` se deriva de él
+ *   (total_usd − Σ equivalente USD de los pagos), así la suma de las partes es exacta y el
+ *   residuo del redondeo queda en una sola parte.
  * - IGTF (si está activo) grava solo la porción efectivamente cubierta por métodos sujetos a IGTF,
  *   nunca el excedente entregado como vuelto.
  */
@@ -152,10 +155,16 @@ class SaleCalculator
                 throw new InvalidArgumentException('Si el pago inicial cubre el total, registre la venta de contado.');
             }
 
-            $creditVes = $totalVes->sub($paidTotalVes);
-            $creditAmountUsd = $paidTotalVes->compareTo(Money::zero()) === 0
-                ? $totalUsd
-                : Money::rounded($creditVes->div($rateStr, 10));
+            // C9: `total_usd` es la autoridad y el saldo a crédito es exactamente lo que falta
+            // (total_usd − Σ equivalente USD de los pagos). El residuo del redondeo queda en una
+            // sola parte —el crédito— y ningún monto se redondea dos veces.
+            $paymentsUsd = Money::zero();
+
+            foreach ($calculatedPayments as $calculatedPayment) {
+                $paymentsUsd = $paymentsUsd->add($calculatedPayment->equivalentUsd);
+            }
+
+            $creditAmountUsd = $totalUsd->sub($paymentsUsd);
 
             if ($creditAmountUsd->compareTo(Money::zero()) <= 0) {
                 throw new InvalidArgumentException('El saldo restante a crédito convertido a USD es menor a $ 0,01; registre la venta de contado.');

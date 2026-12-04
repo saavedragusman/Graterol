@@ -14,6 +14,7 @@ use App\Domain\Settings\Models\PaymentMethod;
 use App\Support\DisplayTimezone;
 use App\Support\ValueObjects\Money;
 use Carbon\CarbonImmutable;
+use DateTimeInterface;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -23,7 +24,9 @@ use RuntimeException;
 /**
  * BR-30 / BR-31 / BR-34 (DEC-02) / C9 / C11: registra un abono de cliente desde oficina.
  *
- * - Convierte abonos en Bs a USD usando la tasa BCV del día del abono (BR-30).
+ * - Convierte abonos en Bs a USD usando la tasa BCV del día del abono (BR-30); si no existe
+ *   tasa con vigencia hasta el fin de ese día (America/Caracas) el abono se rechaza, sin
+ *   caer en la tasa vigente ni en una posterior (C13).
  * - Aplica automáticamente FIFO a la venta más antigua o a una venta específica elegida (BR-31).
  * - Valida estrictamente que el abono no supere el saldo pendiente y conserva suma exacta C9.
  * - No entra en sesiones de caja POS (BR-34 / DEC-02).
@@ -42,7 +45,7 @@ class RegisterCustomerPaymentAction
      *     reference?: string|null,
      *     notes?: string|null,
      *     target_sale_id?: int|null,
-     *     paid_at?: string|null,
+     *     paid_at?: string|DateTimeInterface|null,
      * }  $data
      */
     public function execute(array $data, int $userId): CustomerPayment
@@ -73,9 +76,7 @@ class RegisterCustomerPaymentAction
             ? trim((string) $data['notes'])
             : null;
 
-        $paidAt = isset($data['paid_at']) && trim((string) $data['paid_at']) !== ''
-            ? CarbonImmutable::parse((string) $data['paid_at'])->utc()
-            : CarbonImmutable::now('UTC');
+        $paidAt = $this->resolvePaidAt($data['paid_at'] ?? null);
 
         $targetSaleId = isset($data['target_sale_id']) && (int) $data['target_sale_id'] > 0
             ? (int) $data['target_sale_id']
@@ -102,10 +103,6 @@ class RegisterCustomerPaymentAction
             }
 
             $rateModel = $this->resolveRateForDate($paidAt);
-
-            if ($rateModel === null) {
-                throw new RuntimeException('No hay una tasa BCV registrada para convertir el abono.');
-            }
 
             $rateStr = (string) $rateModel->rate;
             $rateDate = $rateModel->effective_at->setTimezone(DisplayTimezone::CARACAS)->toDateString();
@@ -239,23 +236,49 @@ class RegisterCustomerPaymentAction
         return $plan;
     }
 
-    private function resolveRateForDate(CarbonImmutable $paidAt): ?ExchangeRate
+    private function resolveRateForDate(CarbonImmutable $paidAt): ExchangeRate
     {
-        $endOfDayUtc = $paidAt
-            ->setTimezone(DisplayTimezone::CARACAS)
-            ->endOfDay()
-            ->utc();
+        $caracas = $paidAt->setTimezone(DisplayTimezone::CARACAS);
+        $endOfDayUtc = $caracas->endOfDay()->utc();
 
-        return ExchangeRate::query()
+        $rate = ExchangeRate::query()
             ->where('effective_at', '<=', $endOfDayUtc)
             ->orderByDesc('effective_at')
-            ->first()
-            ?? ExchangeRate::current();
+            ->first();
+
+        if ($rate === null) {
+            throw new RuntimeException(
+                "No hay una tasa BCV registrada para la fecha del abono ({$caracas->format('d/m/Y')}). El abono no se puede registrar."
+            );
+        }
+
+        return $rate;
+    }
+
+    /**
+     * C13: contrato único de zona horaria para `paid_at`; los llamadores no vuelven a convertirla.
+     * - Un `DateTimeInterface` ya es un instante absoluto: se guarda en UTC tal cual.
+     * - Una cadena sin offset es hora de pared de America/Caracas (la que se escribe en oficina).
+     * - Una cadena con offset explícito (`Z`, `-04:00`) conserva su instante.
+     */
+    private function resolvePaidAt(mixed $raw): CarbonImmutable
+    {
+        if ($raw instanceof DateTimeInterface) {
+            return CarbonImmutable::instance($raw)->utc();
+        }
+
+        if (is_string($raw) && trim($raw) !== '') {
+            return CarbonImmutable::parse(trim($raw), DisplayTimezone::CARACAS)->utc();
+        }
+
+        return CarbonImmutable::now('UTC');
     }
 
     private function nextPaymentCode(): string
     {
-        DB::statement('LOCK TABLE customer_payments IN SHARE ROW EXCLUSIVE MODE');
+        // DEC-08 (A): advisory lock transaccional por recurso de correlativo. Serializa el cálculo
+        // de max(id) + 1 sin bloquear los INSERT/UPDATE concurrentes de `customer_payments`.
+        DB::statement('SELECT pg_advisory_xact_lock(hashtext(?))', ['customer_payments:code']);
         $nextId = ((int) CustomerPayment::query()->max('id')) + 1;
 
         return 'AB-'.str_pad((string) $nextId, 6, '0', STR_PAD_LEFT);

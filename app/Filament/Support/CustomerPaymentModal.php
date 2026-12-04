@@ -97,12 +97,15 @@ final class CustomerPaymentModal
     public static function submit(int $customerId, array $data): bool
     {
         try {
+            // C13: el DateTimePicker de Filament ya convirtió la hora de Caracas al instante en
+            // la zona de la app (UTC). Aquí solo se hace explícito ese instante para que la Action
+            // no lo reinterprete como hora de pared de Caracas: una sola conversión, en el picker.
             $paidAtRaw = $data['paid_at'] ?? null;
-            $paidAtIso = $paidAtRaw instanceof \DateTimeInterface
-                ? CarbonImmutable::instance($paidAtRaw)->utc()->toIso8601String()
-                : (is_string($paidAtRaw) && trim($paidAtRaw) !== ''
-                    ? CarbonImmutable::parse($paidAtRaw, DisplayTimezone::CARACAS)->utc()->toIso8601String()
-                    : null);
+            $paidAt = match (true) {
+                $paidAtRaw instanceof \DateTimeInterface => CarbonImmutable::instance($paidAtRaw),
+                is_string($paidAtRaw) && trim($paidAtRaw) !== '' => CarbonImmutable::parse(trim($paidAtRaw), (string) config('app.timezone')),
+                default => null,
+            };
 
             $payment = app(RegisterCustomerPaymentAction::class)->execute([
                 'customer_id' => $customerId,
@@ -112,7 +115,7 @@ final class CustomerPaymentModal
                 'target_sale_id' => isset($data['target_sale_id']) && $data['target_sale_id'] !== ''
                     ? (int) $data['target_sale_id']
                     : null,
-                'paid_at' => $paidAtIso,
+                'paid_at' => $paidAt,
                 'notes' => isset($data['notes']) ? (string) $data['notes'] : null,
             ], (int) Auth::id());
         } catch (InvalidArgumentException|RuntimeException $e) {
