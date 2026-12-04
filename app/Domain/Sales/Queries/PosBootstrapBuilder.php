@@ -192,7 +192,7 @@ class PosBootstrapBuilder
             'client_uuid' => $sale->client_uuid,
             'status' => $sale->status->value,
             'price_list' => $sale->price_list,
-            'payment_condition' => $sale->payment_condition,
+            'payment_condition' => $sale->payment_condition->value,
             'exchange_rate' => (string) $sale->exchange_rate,
             'exchange_rate_date' => $sale->exchange_rate_date?->toDateString(),
             'exempt_subtotal_ves' => (string) $sale->exempt_subtotal_ves,

@@ -22,8 +22,10 @@ use App\Domain\Purchasing\Policies\PurchasePolicy;
 use App\Domain\Purchasing\Policies\SupplierPolicy;
 use App\Domain\Sales\Models\CashSession;
 use App\Domain\Sales\Models\Customer;
+use App\Domain\Sales\Models\CustomerPayment;
 use App\Domain\Sales\Models\Sale;
 use App\Domain\Sales\Policies\CashSessionPolicy;
+use App\Domain\Sales\Policies\CustomerPaymentPolicy;
 use App\Domain\Sales\Policies\CustomerPolicy;
 use App\Domain\Sales\Policies\SalePolicy;
 use App\Domain\Settings\CompanySettings;
@@ -74,6 +76,7 @@ class AppServiceProvider extends ServiceProvider
         Gate::policy(ExchangeRate::class, ExchangeRatePolicy::class);
         Gate::policy(PaymentMethod::class, PaymentMethodPolicy::class);
         Gate::policy(Customer::class, CustomerPolicy::class);
+        Gate::policy(CustomerPayment::class, CustomerPaymentPolicy::class);
         Gate::policy(CashSession::class, CashSessionPolicy::class);
         Gate::policy(Sale::class, SalePolicy::class);
         Gate::policy(FiscalDocument::class, FiscalDocumentPolicy::class);
