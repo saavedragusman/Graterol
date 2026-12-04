@@ -93,14 +93,14 @@ html:not(.dark) .fi-header-subheading {
     color: color-mix(in oklab, white 70%, var(--brand-night));
 }
 
-/* --- Tablas y secciones: planas en modo claro, filas de 44 px, divisores line-soft --- */
+/* --- Tablas y secciones: planas en modo claro, filas de 44 px, borde line y divisores line-soft --- */
 html:not(.dark) .fi-ta-ctn,
 html:not(.dark) .fi-section:not(.fi-section-not-contained):not(.fi-aside),
 html:not(.dark) .fi-section:not(.fi-section-not-contained).fi-aside > .fi-section-content-ctn {
     background-color: var(--surface);
+    border: 1px solid var(--line);
     border-radius: 1.375rem;
     box-shadow: none;
-    --tw-ring-color: var(--line);
 }
 html:not(.dark) .fi-ta-ctn .fi-ta-header,
 html:not(.dark) .fi-ta-ctn .fi-ta-header-toolbar,
@@ -275,25 +275,48 @@ html:not(.dark) .fi-btn:not(.fi-color):not(.fi-outlined):not(label):not([aria-pr
 html:not(.dark) .fi-btn:not(.fi-color):not(.fi-outlined):not(label):not([aria-pressed]):not(.fi-disabled):not([disabled]):hover {
     background-color: var(--canvas);
 }
+/* --- Campos de formulario (inputs, selects, textareas, filtros): borde real visible y consistente (§4) --- */
 .fi-input-wrp {
-    min-height: 2.5rem;
+    min-height: 2.625rem; /* 42 px */
     border-radius: 0.75rem;
+    transition: border-color 120ms ease, box-shadow 120ms ease, background-color 120ms ease;
 }
 html:not(.dark) .fi-input-wrp {
+    background-color: var(--surface);
+    border: 1.5px solid var(--line);
     box-shadow: none;
-    --tw-ring-color: var(--line);
+}
+html:not(.dark) .fi-input-wrp:not(.fi-disabled):not(.fi-invalid):hover {
+    border-color: color-mix(in oklab, var(--ink-muted) 45%, var(--line));
+}
+html:not(.dark) .fi-input-wrp.fi-disabled {
+    background-color: var(--canvas);
+    border-color: var(--line-soft);
+}
+html:not(.dark) .fi-input-wrp.fi-invalid {
+    border-color: var(--brand);
 }
 html:not(.dark) .fi-input-wrp:not(.fi-disabled):not(:has(.fi-ac-action:focus)):focus-within {
-    --tw-ring-color: var(--brand);
-    --tw-ring-width: 2px;
+    border-color: var(--brand);
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--brand) 14%, transparent);
+}
+/* Selects y campos con prefijo/sufijo alineados verticalmente dentro del wrapper. */
+.fi-input-wrp .fi-select-input,
+.fi-input-wrp .fi-input {
+    min-height: 2.375rem;
+}
+/* Etiquetas visibles y legibles (§4). */
+html:not(.dark) .fi-fo-field-label-content {
+    color: var(--ink);
+    font-weight: 600;
 }
 
 /* --- Tarjetas de estadísticas (KpiCard, §3): rótulo 14/600 muted, valor display 26–36 --- */
 html:not(.dark) .fi-wi-stats-overview-stat {
     background-color: var(--surface);
+    border: 1px solid var(--line);
     border-radius: 1.25rem;
     box-shadow: none;
-    --tw-ring-color: transparent;
 }
 .fi-wi-stats-overview-stat-label {
     font-size: 0.875rem;

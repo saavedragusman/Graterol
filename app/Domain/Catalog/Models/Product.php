@@ -9,11 +9,21 @@ use App\Domain\Catalog\ProductType;
 use App\Domain\Catalog\Unit;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\Storage;
 
+/**
+ * @property ProductType $product_type
+ * @property Unit $unit
+ * @property ProductCategory $product_category
+ */
 class Product extends Model
 {
+    public const IMAGE_DIRECTORY = 'products';
+
     protected $fillable = [
         'name',
+        'plu_code',
+        'image_path',
         'product_type',
         'unit',
         'product_category',
@@ -45,5 +55,14 @@ class Product extends Model
     public function priceFor(string $priceList): ?ProductPrice
     {
         return $this->prices()->where('price_list', $priceList)->first();
+    }
+
+    public function imageUrl(): ?string
+    {
+        if ($this->image_path === null || $this->image_path === '') {
+            return null;
+        }
+
+        return Storage::disk('public')->url($this->image_path);
     }
 }

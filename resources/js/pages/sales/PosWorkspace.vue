@@ -1,0 +1,2398 @@
+<script setup lang="ts">
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import AppButton from '@/components/AppButton.vue';
+import AppIcon from '@/components/AppIcon.vue';
+import AppInput from '@/components/AppInput.vue';
+import AppNotice from '@/components/AppNotice.vue';
+import BottomNav, { type BottomNavItem } from '@/components/BottomNav.vue';
+import BottomSheet from '@/components/BottomSheet.vue';
+import NumericKeypad from '@/components/NumericKeypad.vue';
+import PaymentMethodTile from '@/components/PaymentMethodTile.vue';
+import ProductTile from '@/components/ProductTile.vue';
+import ProgressBar from '@/components/ProgressBar.vue';
+import SegmentedControl from '@/components/SegmentedControl.vue';
+import StatusBadge from '@/components/StatusBadge.vue';
+import StickyActionBar from '@/components/StickyActionBar.vue';
+import SyncStatus, { type SyncState } from '@/components/SyncStatus.vue';
+import TaxBadge from '@/components/TaxBadge.vue';
+import WeightDisplay from '@/components/WeightDisplay.vue';
+import { formatKg, formatMoney, formatShortDate, formatTime, normalizeDecimal } from '@/lib/format';
+import { clonePlain, offlineDb } from '@/lib/offlineDb';
+import { calculateProvisionalSale, formatScaled, parseScaled } from '@/lib/posCalculator';
+import type {
+    CurrencyCode,
+    CustomerTypeCode,
+    OfflineQueueItem,
+    PendingOfflineSalePayload,
+    PosBootstrapSnapshot,
+    PosCustomer,
+    PosExpectedRow,
+    PosPaymentMethod,
+    PosProduct,
+    PosSaleDto,
+    PriceListCode,
+} from '@/lib/posTypes';
+import { parseScaleBarcode } from '@/lib/scaleBarcode';
+import { createSyncManager, generateClientUuid, getCsrfToken } from '@/lib/syncQueue';
+import SaleReceipt from '@/pages/sales/SaleReceipt.vue';
+
+/**
+ * M5 (BR-18 a BR-26): Shell único del POS PWA.
+ * Toda la operación de venta, pesaje/EAN-13, cobro mixto, vuelto, recibo visual y cola offline
+ * vive dentro de esta vista para operar sin red sin disparar navegaciones Inertia (BR-26).
+ */
+const props = defineProps<{
+    bootstrap: PosBootstrapSnapshot;
+    auth?: {
+        user?: {
+            id: number;
+            name: string;
+            permissions?: string[];
+        } | null;
+    };
+}>();
+
+interface CartLine {
+    key: string;
+    productId: number;
+    quantity: string;
+    scaleBarcode: string | null;
+}
+
+interface DraftPayment {
+    id: string;
+    paymentMethodId: number;
+    amount: string;
+    reference: string;
+}
+
+type ActiveView = 'sell' | 'checkout' | 'receipt' | 'history' | 'cash';
+type CategoryFilter = 'all' | 'natural_meat' | 'charcuteria' | 'other';
+
+const snapshot = ref<PosBootstrapSnapshot>(clonePlain(props.bootstrap));
+const activeView = ref<ActiveView>('sell');
+const isOnline = ref<boolean>(typeof navigator !== 'undefined' ? navigator.onLine : true);
+const syncState = ref<SyncState>(isOnline.value ? 'online' : 'offline');
+const pendingQueue = ref<OfflineQueueItem[]>([]);
+const syncManager = createSyncManager(offlineDb);
+
+// Banner / mensajes operativos.
+const feedbackNotice = ref<{ tone: 'success' | 'warning' | 'error' | 'info'; message: string } | null>(null);
+const submitting = ref(false);
+
+// Catálogo y carrito.
+const searchQuery = ref('');
+const categoryFilter = ref<CategoryFilter>('all');
+const priceList = ref<PriceListCode>('detail');
+const cart = ref<CartLine[]>([]);
+
+// Cliente seleccionado (BR-23).
+const selectedCustomer = ref<PosCustomer | null>(null);
+const customerSheetOpen = ref(false);
+const customerSearch = ref('');
+const newCustomerForm = ref<{
+    type: CustomerTypeCode;
+    document_id: string;
+    name: string;
+    phone: string;
+    address: string;
+}>({
+    type: 'final_consumer',
+    document_id: '',
+    name: '',
+    phone: '',
+    address: '',
+});
+const customerError = ref<string | null>(null);
+const creatingCustomer = ref(false);
+
+// Hoja de pesaje / piezas / EAN-13 (BR-18).
+const weighSheetOpen = ref(false);
+const activeProduct = ref<PosProduct | null>(null);
+const weighMode = ref<'manual' | 'barcode'>('manual');
+const keypadInput = ref('');
+const barcodeInput = ref('');
+const barcodeError = ref<string | null>(null);
+const scannedBarcode = ref<string | null>(null);
+
+// Cobro mixto, vuelto y talonario manual opcional (BR-19, BR-20, BR-25).
+const draftPayments = ref<DraftPayment[]>([]);
+const selectedMethodId = ref<number | null>(null);
+const paymentAmountInput = ref('');
+const paymentReferenceInput = ref('');
+const paymentError = ref<string | null>(null);
+const changeCurrency = ref<CurrencyCode>('VES');
+const invoiceNumberInput = ref('');
+const controlNumberInput = ref('');
+const showManualInvoiceFields = ref(false);
+const manualInvoiceCardRef = ref<HTMLElement | null>(null);
+
+async function toggleManualInvoiceFields(): Promise<void> {
+    showManualInvoiceFields.value = !showManualInvoiceFields.value;
+    if (showManualInvoiceFields.value) {
+        await nextTick();
+        manualInvoiceCardRef.value?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+    }
+}
+
+// Recibo actual y carga diferida de talonario (BR-22, DEC-07 A).
+const currentReceipt = ref<PosSaleDto | null>(null);
+const attachInvoiceOpen = ref(false);
+const attachInvoiceNumber = ref('');
+const attachControlNumber = ref('');
+const attachInvoiceError = ref<string | null>(null);
+
+// Apertura y cierre de caja (BR-21, BR-26).
+const openingAmounts = ref<Record<number, string>>({});
+const openingNotes = ref('');
+const countedAmounts = ref<Record<number, string>>({});
+const closingNotes = ref('');
+const cashExpectedRows = ref<PosExpectedRow[]>(snapshot.value.cash_session?.expected ?? []);
+const loadingCashSummary = ref(false);
+const cashCloseError = ref<string | null>(null);
+
+// Prompt de instalación PWA (Android / Windows / Linux).
+interface BeforeInstallPromptEvent extends Event {
+    prompt: () => Promise<void>;
+    userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+const deferredInstallPrompt = ref<BeforeInstallPromptEvent | null>(null);
+
+const cashierName = computed(() => props.auth?.user?.name ?? 'Cajero');
+
+const effectiveRate = computed(() => snapshot.value.exchange_rate?.rate ?? '0.00');
+const isRateStaleOffline = computed(() => {
+    if (isOnline.value || !snapshot.value.exchange_rate?.date) {
+        return false;
+    }
+    const todayCaracas = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/Caracas',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+    }).format(new Date());
+
+    return snapshot.value.exchange_rate.date !== todayCaracas;
+});
+
+const rateChipLabel = computed(() => {
+    if (!snapshot.value.exchange_rate) {
+        return 'Sin tasa BCV';
+    }
+    const formatted = formatMoney(snapshot.value.exchange_rate.rate);
+    if (isRateStaleOffline.value) {
+        return `Tasa del ${formatShortDate(snapshot.value.exchange_rate.date)} · ${formatted}`;
+    }
+    return `Tasa BCV ${formatted}`;
+});
+
+function resolvePrice(product: PosProduct, list: PriceListCode) {
+    return product.prices[list] ?? product.prices.detail;
+}
+
+function formatCatalogPrice(product: PosProduct, list: PriceListCode): string {
+    const price = resolvePrice(product, list);
+    return formatMoney(price?.amount ?? '0.00', price?.currency ?? 'USD');
+}
+
+const filteredProducts = computed(() => {
+    const q = searchQuery.value.trim().toLowerCase();
+
+    return snapshot.value.products.filter((product) => {
+        if (categoryFilter.value !== 'all' && product.category !== categoryFilter.value) {
+            return false;
+        }
+        if (!q) {
+            return true;
+        }
+        return (
+            product.name.toLowerCase().includes(q) ||
+            (product.plu_code ?? '').toLowerCase().includes(q)
+        );
+    });
+});
+
+function cartQuantityForProduct(productId: number): number {
+    const totalScaled = cart.value
+        .filter((line) => line.productId === productId)
+        .reduce((acc, line) => acc + parseScaled(line.quantity, 3), 0n);
+
+    return Number(formatScaled(totalScaled, 3));
+}
+
+const provisionalSale = computed(() => {
+    const lineInputs = cart.value
+        .map((line) => {
+            const product = snapshot.value.products.find((p) => p.id === line.productId);
+            if (!product) {
+                return null;
+            }
+            const price = resolvePrice(product, priceList.value);
+            if (!price) {
+                return null;
+            }
+            return {
+                productId: product.id,
+                productName: product.name,
+                unit: product.unit,
+                quantity: line.quantity,
+                unitPrice: price.amount,
+                priceCurrency: price.currency,
+                taxRate: product.tax_rate,
+                isTaxExempt: product.is_tax_exempt,
+                scaleBarcode: line.scaleBarcode,
+            };
+        })
+        .filter((item): item is NonNullable<typeof item> => item !== null);
+
+    const paymentInputs = draftPayments.value
+        .map((p) => {
+            const method = snapshot.value.payment_methods.find((m) => m.id === p.paymentMethodId);
+            if (!method) {
+                return null;
+            }
+            return {
+                paymentMethodId: method.id,
+                currency: method.currency,
+                amount: p.amount,
+                appliesIgtf: method.applies_igtf,
+                reference: p.reference || null,
+            };
+        })
+        .filter((item): item is NonNullable<typeof item> => item !== null);
+
+    return calculateProvisionalSale({
+        exchangeRate: effectiveRate.value,
+        lines: lineInputs,
+        payments: paymentInputs,
+        igtfEnabled: snapshot.value.settings.igtf_enabled,
+        igtfRate: snapshot.value.settings.igtf_rate,
+        changeCurrency: changeCurrency.value,
+    });
+});
+
+const selectedMethod = computed<PosPaymentMethod | null>(() => {
+    return snapshot.value.payment_methods.find((m) => m.id === selectedMethodId.value) ?? null;
+});
+
+const weighPreview = computed(() => {
+    if (!activeProduct.value || !keypadInput.value) {
+        return { usd: null as string | null, bs: null as string | null, valid: false };
+    }
+
+    const normalized = normalizeDecimal(keypadInput.value);
+    const qtyScaled = parseScaled(normalized, 3);
+    if (qtyScaled <= 0n) {
+        return { usd: null, bs: null, valid: false };
+    }
+    if (activeProduct.value.unit === 'piece' && keypadInput.value.includes(',')) {
+        return { usd: null, bs: null, valid: false };
+    }
+
+    const price = resolvePrice(activeProduct.value, priceList.value);
+    if (!price) {
+        return { usd: null, bs: null, valid: false };
+    }
+
+    const preview = calculateProvisionalSale({
+        exchangeRate: effectiveRate.value,
+        lines: [
+            {
+                productId: activeProduct.value.id,
+                productName: activeProduct.value.name,
+                unit: activeProduct.value.unit,
+                quantity: normalized,
+                unitPrice: price.amount,
+                priceCurrency: price.currency,
+                taxRate: activeProduct.value.tax_rate,
+                isTaxExempt: activeProduct.value.is_tax_exempt,
+            },
+        ],
+        payments: [],
+        igtfEnabled: false,
+        igtfRate: '0.00',
+    });
+
+    const line = preview.lines[0];
+    if (!line) {
+        return { usd: null, bs: null, valid: false };
+    }
+
+    return {
+        usd: formatMoney(line.lineSubtotalUsd, 'USD'),
+        bs: formatMoney(line.lineSubtotalVes, 'VES'),
+        valid: true,
+    };
+});
+
+const isAfterManualBookletDeadline = computed(() => {
+    const todayCaracas = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/Caracas',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+    }).format(new Date());
+
+    return todayCaracas > '2027-04-18';
+});
+
+const isInvoiceNumberDuplicate = computed(() => {
+    const inv = invoiceNumberInput.value.trim();
+    const ctrl = controlNumberInput.value.trim();
+
+    const dupInv = inv !== '' && (
+        snapshot.value.used_invoice_numbers.includes(inv) ||
+        pendingQueue.value.some((item) => (item.payload.invoice_number ?? '').trim() === inv)
+    );
+
+    const dupCtrl = ctrl !== '' && (
+        (snapshot.value.used_control_numbers ?? []).includes(ctrl) ||
+        pendingQueue.value.some((item) => (item.payload.control_number ?? '').trim() === ctrl)
+    );
+
+    return dupInv || dupCtrl;
+});
+
+const coveredPercent = computed(() => {
+    const total = Number(provisionalSale.value.totalVes);
+    const paid = Number(provisionalSale.value.paidTotalVes);
+    if (total <= 0) {
+        return 0;
+    }
+    return Math.min(100, Math.round((paid / total) * 100));
+});
+
+const filteredCustomers = computed(() => {
+    const q = customerSearch.value.trim().toLowerCase();
+    if (!q) {
+        return snapshot.value.customers.slice(0, 25);
+    }
+    return snapshot.value.customers
+        .filter((c) => c.name.toLowerCase().includes(q) || c.document_id.toLowerCase().includes(q))
+        .slice(0, 25);
+});
+
+const bottomNavItems = computed<BottomNavItem[]>(() => [
+    { key: 'sell', label: 'Vender', icon: 'shopping-cart', elevated: true },
+    {
+        key: 'checkout',
+        label: 'Cobrar',
+        icon: 'banknotes',
+        badge: cart.value.length > 0 ? cart.value.length : undefined,
+        disabled: cart.value.length === 0,
+    },
+    {
+        key: 'history',
+        label: 'Historial',
+        icon: 'receipt',
+        badge: pendingQueue.value.length > 0 ? pendingQueue.value.length : undefined,
+    },
+    { key: 'cash', label: 'Caja', icon: 'lock' },
+]);
+
+function setFeedback(tone: 'success' | 'warning' | 'error' | 'info', message: string): void {
+    feedbackNotice.value = { tone, message };
+}
+
+function openProductSheet(product: PosProduct): void {
+    activeProduct.value = product;
+    weighMode.value = 'manual';
+    keypadInput.value = product.unit === 'piece' ? '1' : '';
+    barcodeInput.value = '';
+    barcodeError.value = null;
+    scannedBarcode.value = null;
+    weighSheetOpen.value = true;
+}
+
+function openBarcodeScannerSheet(): void {
+    activeProduct.value = null;
+    weighMode.value = 'barcode';
+    keypadInput.value = '';
+    barcodeInput.value = '';
+    barcodeError.value = null;
+    scannedBarcode.value = null;
+    weighSheetOpen.value = true;
+}
+
+function handleKeypadPress(key: string): void {
+    if (key === ',') {
+        if (activeProduct.value?.unit === 'piece' || keypadInput.value.includes(',')) {
+            return;
+        }
+        keypadInput.value = keypadInput.value === '' ? '0,' : `${keypadInput.value},`;
+        return;
+    }
+
+    const parts = keypadInput.value.split(',');
+    if (parts[1] && parts[1].length >= 3) {
+        return;
+    }
+    if (keypadInput.value === '0') {
+        keypadInput.value = key;
+        return;
+    }
+    keypadInput.value += key;
+}
+
+function handleKeypadBackspace(): void {
+    keypadInput.value = keypadInput.value.slice(0, -1);
+}
+
+function applyScaleBarcode(): void {
+    barcodeError.value = null;
+    try {
+        const parsed = parseScaleBarcode(barcodeInput.value, snapshot.value.settings.scale_ean13_prefix);
+        const strippedPlu = parsed.pluCode.replace(/^0+/, '');
+        const match = snapshot.value.products.find((p) => {
+            if (!p.plu_code) {
+                return false;
+            }
+            return p.plu_code === parsed.pluCode || p.plu_code.replace(/^0+/, '') === strippedPlu;
+        });
+
+        if (!match) {
+            barcodeError.value = `No existe un producto activo con código PLU ${parsed.pluCode}.`;
+            return;
+        }
+
+        activeProduct.value = match;
+        keypadInput.value = parsed.weightKg.replace('.', ',');
+        scannedBarcode.value = parsed.barcode;
+        weighMode.value = 'manual';
+    } catch (err) {
+        barcodeError.value = err instanceof Error ? err.message : 'Etiqueta EAN-13 inválida.';
+    }
+}
+
+function addActiveProductToCart(): void {
+    if (!activeProduct.value || !weighPreview.value.valid) {
+        return;
+    }
+
+    const normalizedQty = normalizeDecimal(keypadInput.value);
+    const scaled = parseScaled(normalizedQty, 3);
+    const qtyStr = formatScaled(scaled, 3);
+
+    cart.value.push({
+        key: `${activeProduct.value.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        productId: activeProduct.value.id,
+        quantity: qtyStr,
+        scaleBarcode: scannedBarcode.value,
+    });
+
+    weighSheetOpen.value = false;
+    activeProduct.value = null;
+    scannedBarcode.value = null;
+}
+
+function removeCartLine(key: string): void {
+    cart.value = cart.value.filter((line) => line.key !== key);
+}
+
+function clearCart(): void {
+    cart.value = [];
+    draftPayments.value = [];
+    invoiceNumberInput.value = '';
+    controlNumberInput.value = '';
+    if (activeView.value === 'checkout') {
+        activeView.value = 'sell';
+    }
+}
+
+function goToCheckout(): void {
+    if (cart.value.length === 0) {
+        return;
+    }
+    if (!selectedMethodId.value && snapshot.value.payment_methods.length > 0) {
+        selectedMethodId.value = snapshot.value.payment_methods[0].id;
+    }
+    showManualInvoiceFields.value = snapshot.value.settings.require_manual_invoice;
+    paymentError.value = null;
+    activeView.value = 'checkout';
+}
+
+function selectPaymentMethod(method: PosPaymentMethod): void {
+    selectedMethodId.value = method.id;
+    paymentError.value = null;
+    fillRemainingForSelectedMethod();
+}
+
+function fillRemainingForSelectedMethod(): void {
+    const method = selectedMethod.value;
+    if (!method) {
+        return;
+    }
+    const remaining = method.currency === 'USD'
+        ? provisionalSale.value.remainingUsd
+        : provisionalSale.value.remainingVes;
+
+    paymentAmountInput.value = Number(remaining) > 0 ? remaining.replace('.', ',') : '';
+}
+
+function addDraftPayment(): void {
+    paymentError.value = null;
+    const method = selectedMethod.value;
+    if (!method) {
+        paymentError.value = 'Seleccione un método de pago.';
+        return;
+    }
+
+    const normalized = normalizeDecimal(paymentAmountInput.value);
+    const scaled = parseScaled(normalized, 2);
+    if (scaled <= 0n) {
+        paymentError.value = 'Ingrese un monto mayor a cero.';
+        return;
+    }
+
+    const refClean = paymentReferenceInput.value.trim();
+    if (method.requires_reference && !refClean) {
+        paymentError.value = `${method.name} requiere número de referencia.`;
+        return;
+    }
+
+    const amountStr = formatScaled(scaled, 2);
+    draftPayments.value.push({
+        id: `${method.id}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        paymentMethodId: method.id,
+        amount: amountStr,
+        reference: refClean,
+    });
+
+    paymentAmountInput.value = '';
+    paymentReferenceInput.value = '';
+}
+
+function removeDraftPayment(id: string): void {
+    draftPayments.value = draftPayments.value.filter((p) => p.id !== id);
+}
+
+function resolveChangePaymentMethodId(currency: CurrencyCode): number | null {
+    const cash = snapshot.value.payment_methods.find((m) => m.currency === currency && m.is_cash);
+    return cash?.id ?? null;
+}
+
+async function submitQuickCustomer(): Promise<void> {
+    customerError.value = null;
+    const doc = newCustomerForm.value.document_id.trim();
+    const name = newCustomerForm.value.name.trim();
+    if (!doc || !name) {
+        customerError.value = 'Complete el documento y el nombre o razón social.';
+        return;
+    }
+
+    if (!isOnline.value) {
+        // Sin conexión: adjunta datos locales temporales; el servidor hace firstOrCreate al sincronizar.
+        const localCustomer: PosCustomer = {
+            id: -Date.now(),
+            type: newCustomerForm.value.type,
+            document_id: doc.toUpperCase(),
+            name,
+            phone: newCustomerForm.value.phone.trim() || null,
+            address: newCustomerForm.value.address.trim() || null,
+        };
+        selectedCustomer.value = localCustomer;
+        customerSheetOpen.value = false;
+        return;
+    }
+
+    creatingCustomer.value = true;
+    try {
+        const res = await fetch('/pos/customers', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+                'Content-Type': 'application/json',
+                Accept: 'application/json',
+                'X-CSRF-TOKEN': getCsrfToken(),
+                'X-Requested-With': 'XMLHttpRequest',
+            },
+            body: JSON.stringify(newCustomerForm.value),
+        });
+        const body = (await res.json()) as { customer?: PosCustomer; message?: string };
+        if (!res.ok || !body.customer) {
+            customerError.value = body.message ?? 'No se pudo registrar el cliente.';
+            return;
+        }
+
+        snapshot.value.customers.unshift(body.customer);
+        selectedCustomer.value = body.customer;
+        newCustomerForm.value = { type: 'final_consumer', document_id: '', name: '', phone: '', address: '' };
+        customerSheetOpen.value = false;
+        await offlineDb.saveSnapshot(snapshot.value);
+    } catch {
+        customerError.value = 'Error de red al guardar el cliente.';
+    } finally {
+        creatingCustomer.value = false;
+    }
+}
+
+async function confirmSale(): Promise<void> {
+    paymentError.value = null;
+
+    if (!snapshot.value.cash_session) {
+        paymentError.value = 'Debe abrir una sesión de caja antes de confirmar ventas.';
+        return;
+    }
+    if (!selectedCustomer.value) {
+        paymentError.value = 'Debe seleccionar o registrar un cliente antes de confirmar la venta.';
+        customerSheetOpen.value = true;
+        return;
+    }
+    if (!provisionalSale.value.isCovered) {
+        paymentError.value = 'El monto pagado aún no cubre el total de la venta.';
+        return;
+    }
+
+    const invNum = invoiceNumberInput.value.trim();
+    const ctrlNum = controlNumberInput.value.trim();
+    if ((invNum && !ctrlNum) || (!invNum && ctrlNum)) {
+        paymentError.value = 'Si carga factura de talonario debe indicar tanto n.º de factura como n.º de control.';
+        return;
+    }
+    if (snapshot.value.settings.require_manual_invoice && (!invNum || !ctrlNum)) {
+        paymentError.value = 'La configuración exige registrar n.º de factura y n.º de control.';
+        return;
+    }
+
+    const clientUuid = generateClientUuid();
+    const soldAt = new Date().toISOString();
+    const changeMethodId = Number(provisionalSale.value.changeAmount) > 0
+        ? resolveChangePaymentMethodId(changeCurrency.value)
+        : null;
+
+    const payload: PendingOfflineSalePayload = {
+        client_uuid: clientUuid,
+        cash_session_id: snapshot.value.cash_session.id,
+        customer_id: selectedCustomer.value && selectedCustomer.value.id > 0 ? selectedCustomer.value.id : null,
+        customer: selectedCustomer.value && selectedCustomer.value.id < 0
+            ? {
+                type: selectedCustomer.value.type,
+                document_id: selectedCustomer.value.document_id,
+                name: selectedCustomer.value.name,
+                phone: selectedCustomer.value.phone,
+                address: selectedCustomer.value.address,
+            }
+            : null,
+        price_list: priceList.value,
+        lines: cart.value.map((line) => ({
+            product_id: line.productId,
+            quantity: line.quantity,
+            scale_barcode: line.scaleBarcode,
+        })),
+        payments: draftPayments.value.map((p) => ({
+            payment_method_id: p.paymentMethodId,
+            amount: p.amount,
+            reference: p.reference || null,
+        })),
+        change_currency: changeCurrency.value,
+        change_payment_method_id: changeMethodId,
+        invoice_number: invNum || null,
+        control_number: ctrlNum || null,
+        sold_at: soldAt,
+        provisional: {
+            exchange_rate: provisionalSale.value.exchangeRate,
+            total_ves: provisionalSale.value.totalVes,
+            total_usd: provisionalSale.value.totalUsd,
+        },
+    };
+
+    const previewReceipt = buildOfflineReceiptPreview(payload, invNum, ctrlNum);
+
+    if (!isOnline.value) {
+        await saveOfflineSale(payload, previewReceipt);
+        return;
+    }
+
+    submitting.value = true;
+    try {
+        const res = await fetch('/pos/sales', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+                'Content-Type': 'application/json',
+                Accept: 'application/json',
+                'X-CSRF-TOKEN': getCsrfToken(),
+                'X-Requested-With': 'XMLHttpRequest',
+            },
+            body: JSON.stringify(payload),
+        });
+
+        const body = (await res.json()) as {
+            sale?: PosSaleDto;
+            is_duplicate_invoice?: boolean;
+            message?: string;
+        };
+
+        if (!res.ok || !body.sale) {
+            paymentError.value = body.message ?? 'No se pudo confirmar la venta.';
+            return;
+        }
+
+        currentReceipt.value = body.sale;
+        snapshot.value.session_sales.unshift(body.sale);
+        if (invNum && !snapshot.value.used_invoice_numbers.includes(invNum)) {
+            snapshot.value.used_invoice_numbers.unshift(invNum);
+        }
+
+        resetDraftAfterSale();
+        activeView.value = 'receipt';
+        setFeedback(
+            body.is_duplicate_invoice ? 'warning' : 'success',
+            body.is_duplicate_invoice
+                ? `Venta ${body.sale.code} confirmada. Atención: el n.º de factura ${invNum} ya había sido usado.`
+                : `Venta ${body.sale.code} confirmada.`,
+        );
+
+        await refreshBootstrapFromServer();
+    } catch {
+        // Fallo de red real al confirmar: guardamos en cola sin perder la venta (BR-26).
+        isOnline.value = false;
+        syncState.value = 'offline';
+        await saveOfflineSale(payload, previewReceipt);
+    } finally {
+        submitting.value = false;
+    }
+}
+
+function buildOfflineReceiptPreview(
+    payload: PendingOfflineSalePayload,
+    invNum: string,
+    ctrlNum: string,
+): PosSaleDto {
+    const calc = provisionalSale.value;
+    return {
+        code: `LOCAL-${payload.client_uuid.slice(0, 6).toUpperCase()}`,
+        client_uuid: payload.client_uuid,
+        status: 'pending_offline',
+        price_list: payload.price_list,
+        payment_condition: 'cash',
+        exchange_rate: calc.exchangeRate,
+        exchange_rate_date: snapshot.value.exchange_rate?.date ?? null,
+        exempt_subtotal_ves: calc.exemptSubtotalVes,
+        exempt_subtotal_usd: calc.exemptSubtotalUsd,
+        taxable_subtotal_ves: calc.taxableSubtotalVes,
+        taxable_subtotal_usd: calc.taxableSubtotalUsd,
+        tax_total_ves: calc.taxTotalVes,
+        tax_total_usd: calc.taxTotalUsd,
+        tax_breakdown: calc.taxBreakdown,
+        igtf_rate: calc.igtfRate,
+        igtf_base_ves: calc.igtfBaseVes,
+        igtf_amount_ves: calc.igtfAmountVes,
+        igtf_amount_usd: calc.igtfAmountUsd,
+        total_ves: calc.totalVes,
+        total_usd: calc.totalUsd,
+        paid_total_ves: calc.paidTotalVes,
+        change_amount: calc.changeAmount,
+        change_currency: calc.changeCurrency,
+        change_equivalent_ves: calc.changeEquivalentVes,
+        change_equivalent_usd: calc.changeEquivalentUsd,
+        created_offline: true,
+        has_sync_discrepancy: false,
+        needs_inventory_adjustment: false,
+        sold_at: payload.sold_at,
+        cashier_name: cashierName.value,
+        customer: selectedCustomer.value
+            ? {
+                id: selectedCustomer.value.id,
+                type: selectedCustomer.value.type,
+                document_id: selectedCustomer.value.document_id,
+                name: selectedCustomer.value.name,
+                address: selectedCustomer.value.address,
+            }
+            : null,
+        fiscal_document: invNum
+            ? {
+                invoice_number: invNum,
+                control_number: ctrlNum,
+                is_duplicate_number: isInvoiceNumberDuplicate.value,
+                is_contingency: isAfterManualBookletDeadline.value,
+                status: 'pending_offline',
+            }
+            : null,
+        lines: calc.lines.map((l) => ({
+            product_id: l.productId,
+            name: l.productName,
+            unit: l.unit,
+            quantity: l.quantity,
+            unit_price_usd: l.unitPriceUsd,
+            unit_price_ves: l.unitPriceVes,
+            tax_rate: l.taxRate,
+            is_tax_exempt: l.isTaxExempt,
+            line_subtotal_ves: l.lineSubtotalVes,
+            line_subtotal_usd: l.lineSubtotalUsd,
+        })),
+        payments: calc.payments.map((p) => {
+            const method = snapshot.value.payment_methods.find((m) => m.id === p.paymentMethodId);
+            return {
+                payment_method_id: p.paymentMethodId,
+                payment_method_name: method?.name ?? 'Pago',
+                currency: p.currency,
+                amount: p.amount,
+                equivalent_ves: p.equivalentVes,
+                equivalent_usd: p.equivalentUsd,
+                reference: p.reference,
+            };
+        }),
+    };
+}
+
+async function saveOfflineSale(payload: PendingOfflineSalePayload, preview: PosSaleDto): Promise<void> {
+    await syncManager.enqueueSale(payload, preview);
+    pendingQueue.value = await syncManager.getPending();
+    currentReceipt.value = preview;
+    resetDraftAfterSale();
+    activeView.value = 'receipt';
+    setFeedback('warning', 'Venta guardada · se sincronizará al volver la conexión');
+}
+
+function resetDraftAfterSale(): void {
+    cart.value = [];
+    draftPayments.value = [];
+    selectedCustomer.value = null;
+    invoiceNumberInput.value = '';
+    controlNumberInput.value = '';
+    paymentAmountInput.value = '';
+    paymentReferenceInput.value = '';
+    changeCurrency.value = 'VES';
+}
+
+async function attachDeferredInvoice(): Promise<void> {
+    if (!currentReceipt.value?.id) {
+        return;
+    }
+    attachInvoiceError.value = null;
+    const inv = attachInvoiceNumber.value.trim();
+    const ctrl = attachControlNumber.value.trim();
+    if (!inv || !ctrl) {
+        attachInvoiceError.value = 'Indique ambos números del talonario.';
+        return;
+    }
+
+    try {
+        const res = await fetch(`/pos/sales/${currentReceipt.value.id}/fiscal-document`, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+                'Content-Type': 'application/json',
+                Accept: 'application/json',
+                'X-CSRF-TOKEN': getCsrfToken(),
+                'X-Requested-With': 'XMLHttpRequest',
+            },
+            body: JSON.stringify({ invoice_number: inv, control_number: ctrl }),
+        });
+        const body = (await res.json()) as {
+            fiscal_document?: PosSaleDto['fiscal_document'];
+            message?: string;
+        };
+
+        if (!res.ok || !body.fiscal_document) {
+            attachInvoiceError.value = body.message ?? 'No se pudo registrar el n.º de talonario.';
+            return;
+        }
+
+        currentReceipt.value = {
+            ...currentReceipt.value,
+            fiscal_document: body.fiscal_document,
+        };
+        attachInvoiceOpen.value = false;
+        attachInvoiceNumber.value = '';
+        attachControlNumber.value = '';
+        setFeedback(
+            body.fiscal_document.is_duplicate_number ? 'warning' : 'success',
+            body.fiscal_document.is_duplicate_number
+                ? `Talonario ${inv} registrado con aviso: número ya usado anteriormente.`
+                : `Talonario ${inv} registrado correctamente.`,
+        );
+    } catch {
+        attachInvoiceError.value = 'Error de conexión al guardar el talonario.';
+    }
+}
+
+async function openCashSession(): Promise<void> {
+    submitting.value = true;
+    feedbackNotice.value = null;
+    try {
+        const amounts: Record<number, string> = {};
+        for (const [methodId, raw] of Object.entries(openingAmounts.value)) {
+            if (raw.trim() !== '') {
+                const scaled = parseScaled(normalizeDecimal(raw), 2);
+                amounts[Number(methodId)] = formatScaled(scaled, 2);
+            }
+        }
+
+        const res = await fetch('/pos/cash-sessions', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+                'Content-Type': 'application/json',
+                Accept: 'application/json',
+                'X-CSRF-TOKEN': getCsrfToken(),
+                'X-Requested-With': 'XMLHttpRequest',
+            },
+            body: JSON.stringify({ opening_amounts: amounts, notes: openingNotes.value || null }),
+        });
+        const body = (await res.json()) as { message?: string };
+        if (!res.ok) {
+            setFeedback('error', body.message ?? 'No se pudo abrir la caja.');
+            return;
+        }
+
+        openingAmounts.value = {};
+        openingNotes.value = '';
+        await refreshBootstrapFromServer();
+        setFeedback('success', 'Sesión de caja abierta. Ya puedes vender.');
+        activeView.value = 'sell';
+    } catch {
+        setFeedback('error', 'Sin conexión para abrir la caja.');
+    } finally {
+        submitting.value = false;
+    }
+}
+
+async function loadCashSummary(): Promise<void> {
+    cashCloseError.value = null;
+    if (!isOnline.value || !snapshot.value.cash_session) {
+        return;
+    }
+    loadingCashSummary.value = true;
+    try {
+        const res = await fetch('/pos/cash-sessions/current/summary', {
+            credentials: 'same-origin',
+            headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+        });
+        if (!res.ok) {
+            return;
+        }
+        const body = (await res.json()) as { expected?: PosExpectedRow[] };
+        cashExpectedRows.value = body.expected ?? [];
+        for (const row of cashExpectedRows.value) {
+            if (countedAmounts.value[row.payment_method_id] === undefined) {
+                // El conteo físico en gaveta nunca es negativo; si lo esperado es negativo (p. ej. vueltos en Bs > fondo), prellenar 0,00.
+                const isNegative = parseScaled(row.expected_amount, 2) < 0n;
+                countedAmounts.value[row.payment_method_id] = isNegative
+                    ? '0,00'
+                    : row.expected_amount.replace('.', ',');
+            }
+        }
+    } finally {
+        loadingCashSummary.value = false;
+    }
+}
+
+function differenceForMethod(row: PosExpectedRow): string {
+    const raw = countedAmounts.value[row.payment_method_id] ?? '0';
+    const counted = parseScaled(normalizeDecimal(raw), 2);
+    const expected = parseScaled(row.expected_amount, 2);
+    return formatScaled(counted - expected, 2);
+}
+
+async function closeCashSession(): Promise<void> {
+    cashCloseError.value = null;
+
+    if (!snapshot.value.cash_session) {
+        return;
+    }
+    if (pendingQueue.value.length > 0) {
+        const msg = `Hay ${pendingQueue.value.length} ventas sin sincronizar. Conéctate para cerrar la caja.`;
+        cashCloseError.value = msg;
+        setFeedback('warning', msg);
+        return;
+    }
+    if (!isOnline.value) {
+        const msg = 'Necesitas conexión para cerrar la caja.';
+        cashCloseError.value = msg;
+        setFeedback('warning', msg);
+        return;
+    }
+
+    const payloadCounts: Record<number, string> = {};
+    for (const row of cashExpectedRows.value) {
+        const raw = (countedAmounts.value[row.payment_method_id] ?? '0').trim();
+        const scaled = parseScaled(normalizeDecimal(raw || '0'), 2);
+        if (scaled < 0n) {
+            const msg = `El monto contado de ${row.name} no puede ser negativo (ingresa 0,00 si la gaveta quedó vacía).`;
+            cashCloseError.value = msg;
+            setFeedback('error', msg);
+            return;
+        }
+        payloadCounts[row.payment_method_id] = formatScaled(scaled, 2);
+    }
+
+    submitting.value = true;
+    try {
+        const res = await fetch(`/pos/cash-sessions/${snapshot.value.cash_session.id}/close`, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+                'Content-Type': 'application/json',
+                Accept: 'application/json',
+                'X-CSRF-TOKEN': getCsrfToken(),
+                'X-Requested-With': 'XMLHttpRequest',
+            },
+            body: JSON.stringify({
+                counted_amounts: payloadCounts,
+                notes: closingNotes.value || null,
+                has_pending_offline_sales: pendingQueue.value.length > 0,
+            }),
+        });
+        const body = (await res.json()) as {
+            message?: string;
+            errors?: Record<string, string[]>;
+        };
+        if (!res.ok) {
+            const firstFieldError = body.errors ? Object.values(body.errors).flat()[0] : null;
+            const msg = firstFieldError ?? body.message ?? 'No se pudo cerrar la caja.';
+            cashCloseError.value = msg;
+            setFeedback('error', msg);
+            return;
+        }
+
+        countedAmounts.value = {};
+        closingNotes.value = '';
+        cashCloseError.value = null;
+        await refreshBootstrapFromServer();
+        setFeedback('success', 'Cierre de caja registrado y auditado correctamente.');
+        activeView.value = 'sell';
+        if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+    } catch {
+        const msg = 'Error de red al cerrar la caja.';
+        cashCloseError.value = msg;
+        setFeedback('error', msg);
+    } finally {
+        submitting.value = false;
+    }
+}
+
+async function refreshBootstrapFromServer(): Promise<void> {
+    if (!isOnline.value) {
+        return;
+    }
+    try {
+        const res = await fetch('/pos/bootstrap', {
+            credentials: 'same-origin',
+            headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+        });
+        if (!res.ok) {
+            return;
+        }
+        const fresh = (await res.json()) as PosBootstrapSnapshot;
+        snapshot.value = fresh;
+        cashExpectedRows.value = fresh.cash_session?.expected ?? [];
+        await offlineDb.saveSnapshot(fresh);
+    } catch {
+        // Conserva el último snapshot local en IndexedDB.
+    }
+}
+
+async function runSync(): Promise<void> {
+    if (!isOnline.value) {
+        return;
+    }
+    pendingQueue.value = await syncManager.getPending();
+    if (pendingQueue.value.length === 0) {
+        syncState.value = 'online';
+        return;
+    }
+
+    syncState.value = 'syncing';
+    try {
+        const summary = await syncManager.syncAll();
+        pendingQueue.value = await syncManager.getPending();
+
+        if (summary.failed === 0) {
+            syncState.value = 'synced';
+            if (summary.discrepancies > 0) {
+                setFeedback(
+                    'warning',
+                    `Sincronizadas ${summary.synced + summary.duplicates} ventas (${summary.discrepancies} con diferencia de precio o tasa registrada).`,
+                );
+            }
+            await refreshBootstrapFromServer();
+        } else {
+            syncState.value = 'online';
+            setFeedback('warning', `${summary.failed} venta(s) requieren revisión para sincronizar.`);
+        }
+    } catch {
+        isOnline.value = false;
+        syncState.value = 'offline';
+    }
+}
+
+function handleOnline(): void {
+    isOnline.value = true;
+    void runSync();
+}
+
+function handleOffline(): void {
+    isOnline.value = false;
+    syncState.value = 'offline';
+}
+
+function handleBeforeInstallPrompt(event: Event): void {
+    event.preventDefault();
+    deferredInstallPrompt.value = event as BeforeInstallPromptEvent;
+    window.__deferredPwaInstallPrompt = event;
+}
+
+function syncDeferredInstallPrompt(): void {
+    deferredInstallPrompt.value = (window.__deferredPwaInstallPrompt as BeforeInstallPromptEvent | null) ?? null;
+}
+
+function handleAppInstalled(): void {
+    deferredInstallPrompt.value = null;
+    window.__deferredPwaInstallPrompt = null;
+}
+
+function handlePhysicalKeydown(event: KeyboardEvent): void {
+    if (!weighSheetOpen.value || weighMode.value !== 'manual' || !activeProduct.value) {
+        return;
+    }
+    if (event.ctrlKey || event.metaKey || event.altKey) {
+        return;
+    }
+
+    const target = event.target as HTMLElement | null;
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
+        return;
+    }
+
+    if (/^[0-9]$/.test(event.key)) {
+        event.preventDefault();
+        handleKeypadPress(event.key);
+        return;
+    }
+
+    if (event.key === ',' || event.key === '.') {
+        event.preventDefault();
+        handleKeypadPress(',');
+        return;
+    }
+
+    if (event.key === 'Backspace') {
+        event.preventDefault();
+        handleKeypadBackspace();
+        return;
+    }
+
+    if (event.key === 'Delete') {
+        event.preventDefault();
+        keypadInput.value = '';
+        return;
+    }
+
+    if (event.key === 'Enter' && weighPreview.value.valid) {
+        event.preventDefault();
+        addActiveProductToCart();
+    }
+}
+
+async function triggerInstallPwa(): Promise<void> {
+    if (!deferredInstallPrompt.value) {
+        return;
+    }
+    await deferredInstallPrompt.value.prompt();
+    await deferredInstallPrompt.value.userChoice.catch(() => null);
+    deferredInstallPrompt.value = null;
+    window.__deferredPwaInstallPrompt = null;
+}
+
+watch(activeView, (view) => {
+    if (view === 'cash') {
+        void loadCashSummary();
+    }
+});
+
+onMounted(async () => {
+    // Registro síncrono antes de cualquier await para no perder beforeinstallprompt ni eventos de red (BR-26).
+    syncDeferredInstallPrompt();
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+    window.addEventListener('pwa-install-available', syncDeferredInstallPrompt);
+    window.addEventListener('appinstalled', handleAppInstalled);
+    window.addEventListener('keydown', handlePhysicalKeydown);
+
+    const cached = await offlineDb.loadSnapshot();
+    const shouldRestoreCached =
+        cached !== null &&
+        (!isOnline.value || cached.snapshot_at > snapshot.value.snapshot_at);
+
+    if (shouldRestoreCached && cached) {
+        snapshot.value = cached;
+        cashExpectedRows.value = cached.cash_session?.expected ?? [];
+    } else if (isOnline.value || cached === null) {
+        await offlineDb.saveSnapshot(snapshot.value);
+    }
+
+    pendingQueue.value = await syncManager.getPending();
+
+    if (isOnline.value && pendingQueue.value.length > 0) {
+        void runSync();
+    }
+});
+
+onUnmounted(() => {
+    window.removeEventListener('online', handleOnline);
+    window.removeEventListener('offline', handleOffline);
+    window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+    window.removeEventListener('pwa-install-available', syncDeferredInstallPrompt);
+    window.removeEventListener('appinstalled', handleAppInstalled);
+    window.removeEventListener('keydown', handlePhysicalKeydown);
+});
+</script>
+
+<template>
+    <div class="min-h-screen bg-canvas text-ink">
+        <!-- BR-26: Banner de estado sin conexión / sincronizando / sincronizado -->
+        <SyncStatus
+            variant="banner"
+            :status="syncState"
+            :pending-count="pendingQueue.length"
+        >
+            <template #action>
+                <AppButton
+                    v-if="isOnline && pendingQueue.length > 0 && syncState !== 'syncing'"
+                    variant="outline"
+                    size="md"
+                    @click="runSync"
+                >
+                    Sincronizar
+                </AppButton>
+            </template>
+        </SyncStatus>
+
+        <!-- Encabezado principal del POS (m-vender.html + d-pos.html) -->
+        <header class="bg-brand text-white">
+            <div class="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
+                <div class="flex min-w-0 items-center gap-3">
+                    <img
+                        v-if="snapshot.company.logo_url"
+                        :src="snapshot.company.logo_url"
+                        :alt="snapshot.company.name"
+                        class="h-10 w-10 rounded-[12px] bg-surface object-contain p-1"
+                    />
+                    <div class="min-w-0">
+                        <h1 class="truncate font-display text-xl font-extrabold leading-tight">
+                            {{ snapshot.company.name }}
+                        </h1>
+                        <p class="truncate text-xs text-white/85">
+                            {{ cashierName }} ·
+                            {{ snapshot.cash_session ? 'Caja abierta' : 'Caja sin abrir' }}
+                        </p>
+                    </div>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-2">
+                    <span
+                        class="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold tabular-nums"
+                        :class="isRateStaleOffline ? 'bg-warning-soft text-warning' : 'bg-white/15 text-white'"
+                    >
+                        {{ rateChipLabel }}
+                    </span>
+
+                    <SyncStatus
+                        variant="chip"
+                        :status="syncState"
+                        :pending-count="pendingQueue.length"
+                        on-dark
+                    />
+
+                    <button
+                        v-if="deferredInstallPrompt"
+                        type="button"
+                        class="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-accent px-3 py-1 text-xs font-bold text-on-accent"
+                        @click="triggerInstallPwa"
+                    >
+                        <AppIcon name="download" :size="15" />
+                        <span>Instalar POS</span>
+                    </button>
+
+                    <a
+                        v-if="isOnline"
+                        href="/admin"
+                        data-testid="pos-dashboard-link"
+                        class="inline-flex min-h-[36px] items-center rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-white hover:bg-white/25"
+                    >
+                        Dashboard
+                    </a>
+                </div>
+            </div>
+
+            <!-- Navegación desktop/tablet integrada en el shell (cero navegaciones Inertia offline) -->
+            <nav
+                v-if="snapshot.cash_session"
+                aria-label="Secciones del POS"
+                class="hidden border-t border-white/15 lg:block"
+            >
+                <div class="mx-auto flex max-w-7xl items-center gap-2 px-6 py-2">
+                    <button
+                        type="button"
+                        class="min-h-[40px] rounded-[12px] px-4 text-sm font-semibold transition"
+                        :class="activeView === 'sell' || activeView === 'checkout' ? 'bg-white text-brand' : 'text-white/90 hover:bg-white/10'"
+                        @click="activeView = 'sell'"
+                    >
+                        Vender
+                    </button>
+                    <button
+                        type="button"
+                        class="min-h-[40px] rounded-[12px] px-4 text-sm font-semibold transition"
+                        :class="activeView === 'history' ? 'bg-white text-brand' : 'text-white/90 hover:bg-white/10'"
+                        @click="activeView = 'history'"
+                    >
+                        Historial del turno
+                        <span
+                            v-if="pendingQueue.length > 0"
+                            class="ml-1.5 rounded-full bg-accent px-2 py-0.5 text-xs font-bold text-on-accent"
+                        >
+                            {{ pendingQueue.length }}
+                        </span>
+                    </button>
+                    <button
+                        type="button"
+                        class="min-h-[40px] rounded-[12px] px-4 text-sm font-semibold transition"
+                        :class="activeView === 'cash' ? 'bg-white text-brand' : 'text-white/90 hover:bg-white/10'"
+                        @click="activeView = 'cash'"
+                    >
+                        Cierre de caja
+                    </button>
+                </div>
+            </nav>
+        </header>
+
+        <!-- Contenido principal -->
+        <main class="mx-auto max-w-7xl px-4 pb-28 pt-4 sm:px-6 lg:pb-8">
+            <AppNotice
+                v-if="feedbackNotice"
+                :tone="feedbackNotice.tone"
+                class="mb-4"
+            >
+                <div class="flex items-center justify-between gap-3">
+                    <span>{{ feedbackNotice.message }}</span>
+                    <button
+                        type="button"
+                        aria-label="Cerrar aviso"
+                        class="text-xs font-semibold underline"
+                        @click="feedbackNotice = null"
+                    >
+                        Cerrar
+                    </button>
+                </div>
+            </AppNotice>
+
+            <!-- 1. APERTURA DE CAJA (si el cajero no tiene sesión abierta) -->
+            <section
+                v-if="!snapshot.cash_session"
+                class="mx-auto max-w-lg rounded-[24px] border border-line bg-surface p-6"
+            >
+                <h2 class="font-display text-2xl font-bold text-ink">Abrir caja</h2>
+                <p class="mt-1 text-sm text-ink-muted">
+                    Registra tu fondo inicial opcional para empezar a vender en este turno.
+                </p>
+
+                <AppNotice v-if="!isOnline" tone="warning" class="mt-4">
+                    Necesitas conexión al servidor para abrir una sesión de caja nueva.
+                </AppNotice>
+
+                <div v-else class="mt-5 space-y-4">
+                    <div
+                        v-for="method in snapshot.payment_methods.filter((m) => m.is_cash)"
+                        :key="method.id"
+                    >
+                        <AppInput
+                            :id="`open-amount-${method.id}`"
+                            :model-value="openingAmounts[method.id] ?? ''"
+                            :label="`Fondo inicial · ${method.name} (${method.currency})`"
+                            placeholder="0,00"
+                            inputmode="decimal"
+                            @update:model-value="(val) => (openingAmounts[method.id] = val)"
+                        />
+                    </div>
+
+                    <AppInput
+                        id="open-notes"
+                        v-model="openingNotes"
+                        label="Notas de apertura (opcional)"
+                        placeholder="Turno mañana"
+                    />
+
+                    <AppButton
+                        variant="accent"
+                        size="lg"
+                        block
+                        :disabled="submitting"
+                        @click="openCashSession"
+                    >
+                        {{ submitting ? 'Abriendo caja…' : 'Abrir caja y comenzar a vender' }}
+                    </AppButton>
+                </div>
+            </section>
+
+            <!-- 2. VENTA: CATÁLOGO + PANEL DE TICKET (m-vender.html + d-pos.html) -->
+            <section
+                v-else-if="activeView === 'sell'"
+                class="grid grid-cols-1 gap-5 lg:grid-cols-12"
+            >
+                <!-- Columna catálogo -->
+                <div class="space-y-4 lg:col-span-7 xl:col-span-8">
+                    <!-- Buscador + Escáner EAN-13 -->
+                    <div class="flex items-stretch gap-2.5">
+                        <div class="relative flex-1">
+                            <input
+                                v-model="searchQuery"
+                                type="search"
+                                aria-label="Buscar producto o código PLU"
+                                placeholder="Buscar corte, producto o PLU…"
+                                class="h-[52px] w-full rounded-[14px] border-2 border-line bg-surface pl-11 pr-4 text-base text-ink placeholder:text-ink-muted focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/25"
+                            />
+                            <span class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-muted">
+                                <AppIcon name="search" class="h-5 w-5" />
+                            </span>
+                        </div>
+
+                        <AppButton
+                            variant="outline"
+                            size="md"
+                            aria-label="Leer etiqueta de balanza EAN-13"
+                            @click="openBarcodeScannerSheet"
+                        >
+                            <AppIcon name="scan-barcode" class="h-5 w-5" />
+                            <span class="hidden sm:inline">Etiqueta</span>
+                        </AppButton>
+                    </div>
+
+                    <!-- Filtros de categoría (ProductCategory reales) + Lista de precios (BR-04) -->
+                    <div class="flex flex-wrap items-center justify-between gap-3">
+                        <div class="flex flex-wrap gap-2" role="group" aria-label="Categorías">
+                            <button
+                                v-for="cat in [
+                                    { value: 'all', label: 'Todos' },
+                                    { value: 'natural_meat', label: 'Carnes naturales' },
+                                    { value: 'charcuteria', label: 'Charcutería' },
+                                    { value: 'other', label: 'Otros' },
+                                ]"
+                                :key="cat.value"
+                                type="button"
+                                class="min-h-[40px] rounded-full border px-3.5 text-sm font-semibold transition"
+                                :class="
+                                    categoryFilter === cat.value
+                                        ? 'border-brand bg-brand text-white'
+                                        : 'border-line bg-surface text-ink hover:border-brand/50'
+                                "
+                                @click="categoryFilter = cat.value as CategoryFilter"
+                            >
+                                {{ cat.label }}
+                            </button>
+                        </div>
+
+                        <div class="w-44">
+                            <SegmentedControl
+                                v-model="priceList"
+                                aria-label="Lista de precios"
+                                :options="[
+                                    { value: 'detail', label: 'Detal' },
+                                    { value: 'wholesale', label: 'Mayor' },
+                                ]"
+                            />
+                        </div>
+                    </div>
+
+                    <!-- Grilla de productos -->
+                    <div
+                        v-if="filteredProducts.length > 0"
+                        class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4"
+                    >
+                        <ProductTile
+                            v-for="product in filteredProducts"
+                            :key="product.id"
+                            :name="product.name"
+                            :price-usd="formatCatalogPrice(product, priceList)"
+                            :unit="product.unit"
+                            :stock="product.stock"
+                            :is-exempt="product.is_tax_exempt"
+                            :tax-rate="product.tax_rate"
+                            :plu-code="product.plu_code"
+                            :image-url="product.image_url"
+                            :in-cart-quantity="cartQuantityForProduct(product.id)"
+                            :selected="cartQuantityForProduct(product.id) > 0"
+                            @select="openProductSheet(product)"
+                        />
+                    </div>
+
+                    <div
+                        v-else
+                        class="rounded-[20px] border border-line bg-surface p-8 text-center text-sm text-ink-muted"
+                    >
+                        No hay productos activos que coincidan con tu búsqueda.
+                    </div>
+                </div>
+
+                <!-- Columna Ticket / Carrito (fija en tablet/escritorio según d-pos.html) -->
+                <aside class="lg:col-span-5 xl:col-span-4">
+                    <div class="receipt-paper sticky top-4 my-2 flex flex-col px-4 py-5 sm:px-5 sm:py-6">
+                        <!-- Cliente (BR-23) -->
+                        <div class="flex items-center justify-between gap-2 border-b border-dashed border-line pb-3">
+                            <div class="min-w-0">
+                                <p class="text-[11px] font-semibold tracking-wider text-ink-muted uppercase">
+                                    Cliente (obligatorio)
+                                </p>
+                                <p
+                                    class="truncate text-sm font-bold"
+                                    :class="selectedCustomer ? 'text-ink' : 'text-warning'"
+                                >
+                                    {{ selectedCustomer ? selectedCustomer.name : 'Sin cliente seleccionado' }}
+                                </p>
+                                <p v-if="selectedCustomer" class="text-xs text-ink-muted tabular-nums">
+                                    {{ selectedCustomer.document_id }}
+                                </p>
+                            </div>
+                            <AppButton variant="neutral" size="md" @click="customerSheetOpen = true">
+                                {{ selectedCustomer ? 'Cambiar' : 'Seleccionar' }}
+                            </AppButton>
+                        </div>
+
+                        <!-- Líneas del carrito -->
+                        <div class="my-3 max-h-[340px] flex-1 overflow-y-auto">
+                            <div v-if="provisionalSale.lines.length === 0" class="py-10 text-center text-sm text-ink-muted">
+                                Toca un producto para pesar o agregar al ticket.
+                            </div>
+
+                            <ul v-else class="divide-y divide-dashed divide-line-soft">
+                                <li
+                                    v-for="(line, idx) in provisionalSale.lines"
+                                    :key="cart[idx]?.key ?? idx"
+                                    class="flex items-start justify-between gap-2 py-2.5"
+                                >
+                                    <div class="min-w-0 flex-1">
+                                        <div class="flex items-center gap-1.5">
+                                            <p class="truncate text-sm font-semibold text-ink">{{ line.productName }}</p>
+                                            <TaxBadge :is-exempt="line.isTaxExempt" :tax-rate="line.taxRate" compact />
+                                        </div>
+                                        <p class="text-xs text-ink-muted tabular-nums">
+                                            {{ line.unit === 'piece' ? `${Number(line.quantity)} und` : `${formatKg(line.quantity)} kg` }}
+                                            · $ {{ formatMoney(line.unitPriceUsd) }}
+                                        </p>
+                                    </div>
+                                    <div class="flex items-center gap-2 text-right tabular-nums">
+                                        <div>
+                                            <p class="text-sm font-bold text-ink">Bs {{ formatMoney(line.lineSubtotalVes) }}</p>
+                                            <p class="text-xs text-ink-muted">$ {{ formatMoney(line.lineSubtotalUsd) }}</p>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            aria-label="Quitar artículo"
+                                            class="inline-flex h-9 w-9 items-center justify-center rounded-[10px] text-ink-muted hover:bg-brand-soft hover:text-brand"
+                                            @click="removeCartLine(cart[idx].key)"
+                                        >
+                                            <AppIcon name="trash" class="h-4 w-4" />
+                                        </button>
+                                    </div>
+                                </li>
+                            </ul>
+                        </div>
+
+                        <!-- Totales fiscales + CTA Cobrar -->
+                        <div class="border-t border-dashed border-line pt-3">
+                            <dl class="space-y-1 text-xs tabular-nums">
+                                <div class="flex justify-between text-ink-muted">
+                                    <dt>Exento (E)</dt>
+                                    <dd class="font-semibold text-ink">Bs {{ formatMoney(provisionalSale.exemptSubtotalVes) }}</dd>
+                                </div>
+                                <div v-if="Number(provisionalSale.taxableSubtotalVes) > 0" class="flex justify-between text-ink-muted">
+                                    <dt>Base imponible + IVA</dt>
+                                    <dd class="font-semibold text-ink">
+                                        Bs {{ formatMoney(provisionalSale.taxableSubtotalVes) }} + Bs {{ formatMoney(provisionalSale.taxTotalVes) }}
+                                    </dd>
+                                </div>
+                            </dl>
+
+                            <div class="mt-3 flex items-end justify-between border-t border-dashed border-line pt-3 tabular-nums">
+                                <span class="text-sm font-bold text-ink">Total</span>
+                                <div class="flex min-w-0 flex-col text-right">
+                                    <strong class="font-display text-[22px] font-bold text-brand-strong">
+                                        Bs {{ formatMoney(provisionalSale.totalVes) }}
+                                    </strong>
+                                    <span class="text-[13px] text-ink-muted">
+                                        Ref. $ {{ formatMoney(provisionalSale.totalUsd) }} · tasa {{ formatMoney(provisionalSale.exchangeRate) }}
+                                    </span>
+                                </div>
+                            </div>
+
+                            <p class="mt-2.5 text-center text-[11px] text-ink-muted">
+                                El ticket no es comprobante fiscal
+                            </p>
+
+                            <div class="mt-3 flex gap-2">
+                                <AppButton
+                                    v-if="cart.length > 0"
+                                    variant="neutral"
+                                    size="lg"
+                                    @click="clearCart"
+                                >
+                                    Vaciar
+                                </AppButton>
+                                <AppButton
+                                    variant="accent"
+                                    size="lg"
+                                    block
+                                    :disabled="cart.length === 0"
+                                    @click="goToCheckout"
+                                >
+                                    Cobrar
+                                </AppButton>
+                            </div>
+                        </div>
+                    </div>
+                </aside>
+            </section>
+
+            <!-- 3. COBRO MIXTO + VUELTO + TALONARIO MANUAL OPCIONAL (m-cobro.html) -->
+            <section
+                v-else-if="activeView === 'checkout'"
+                class="mx-auto max-w-3xl space-y-4 pb-8 lg:pb-32"
+            >
+                <!-- Cabecera de total -->
+                <div class="rounded-[24px] bg-brand p-5 text-white">
+                    <div class="flex items-center justify-between gap-3">
+                        <button
+                            type="button"
+                            class="inline-flex min-h-[44px] items-center gap-1.5 rounded-[12px] bg-white/15 px-3 text-sm font-semibold text-white hover:bg-white/25"
+                            @click="activeView = 'sell'"
+                        >
+                            Volver al ticket
+                        </button>
+                        <span class="text-xs font-semibold text-white/85 tabular-nums">
+                            {{ cart.length }} línea(s) · {{ priceList === 'wholesale' ? 'Mayor' : 'Detal' }}
+                        </span>
+                    </div>
+
+                    <div class="mt-4 flex flex-wrap items-end justify-between gap-3 tabular-nums">
+                        <div>
+                            <p class="text-xs font-semibold tracking-wider text-white/80 uppercase">Total a cobrar</p>
+                            <p class="font-display text-4xl font-extrabold leading-none">
+                                Bs {{ formatMoney(provisionalSale.totalVes) }}
+                            </p>
+                            <p class="mt-1 text-sm text-white/90">
+                                Ref. $ {{ formatMoney(provisionalSale.totalUsd) }} · tasa {{ formatMoney(provisionalSale.exchangeRate) }}
+                            </p>
+                        </div>
+                        <div class="text-right text-xs text-white/85">
+                            <p>Exento: Bs {{ formatMoney(provisionalSale.exemptSubtotalVes) }}</p>
+                            <p v-if="Number(provisionalSale.taxTotalVes) > 0">
+                                Base: Bs {{ formatMoney(provisionalSale.taxableSubtotalVes) }} · IVA: Bs {{ formatMoney(provisionalSale.taxTotalVes) }}
+                            </p>
+                            <p
+                                v-if="snapshot.settings.igtf_enabled && Number(provisionalSale.igtfAmountVes) > 0"
+                                class="mt-1 inline-block rounded-full bg-accent px-2.5 py-0.5 font-bold text-on-accent"
+                            >
+                                IGTF ({{ formatMoney(provisionalSale.igtfRate) }}%): Bs {{ formatMoney(provisionalSale.igtfAmountVes) }}
+                            </p>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Cliente obligatorio antes de cerrar la compra (BR-23) -->
+                <div
+                    data-testid="checkout-customer-card"
+                    class="rounded-[24px] border bg-surface p-5"
+                    :class="selectedCustomer ? 'border-line' : 'border-warning bg-warning-soft/40'"
+                >
+                    <div class="flex flex-wrap items-center justify-between gap-3">
+                        <div class="min-w-0">
+                            <p class="text-xs font-bold tracking-wider text-ink-muted uppercase">
+                                Cliente (obligatorio)
+                            </p>
+                            <template v-if="selectedCustomer">
+                                <p class="mt-0.5 truncate text-base font-bold text-ink">
+                                    {{ selectedCustomer.name }}
+                                </p>
+                                <p class="text-xs text-ink-muted tabular-nums">
+                                    {{ selectedCustomer.document_id }}
+                                </p>
+                            </template>
+                            <p v-else class="mt-0.5 text-sm font-semibold text-warning">
+                                Debe seleccionar o registrar un cliente antes de confirmar la venta.
+                            </p>
+                        </div>
+                        <AppButton
+                            :variant="selectedCustomer ? 'neutral' : 'primary'"
+                            size="md"
+                            data-testid="checkout-select-customer"
+                            @click="customerSheetOpen = true"
+                        >
+                            {{ selectedCustomer ? 'Cambiar' : 'Seleccionar o registrar cliente' }}
+                        </AppButton>
+                    </div>
+                </div>
+
+                <!-- Métodos de pago configurados (cuadrícula de 3) -->
+                <div class="rounded-[24px] border border-line bg-surface p-5">
+                    <h2 class="text-sm font-bold tracking-wider text-ink-muted uppercase">
+                        Métodos de pago
+                    </h2>
+
+                    <div class="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                        <PaymentMethodTile
+                            v-for="method in snapshot.payment_methods"
+                            :key="method.id"
+                            :name="method.name"
+                            :currency="method.currency"
+                            :icon="method.icon"
+                            :active="selectedMethodId === method.id"
+                            :requires-reference="method.requires_reference"
+                            :applies-igtf="snapshot.settings.igtf_enabled && method.applies_igtf"
+                            @select="selectPaymentMethod(method)"
+                        />
+                    </div>
+
+                    <!-- Captura de monto del método seleccionado -->
+                    <div v-if="selectedMethod" class="mt-4 rounded-[18px] bg-canvas p-4">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <p class="text-sm font-bold text-ink">
+                                {{ selectedMethod.name }} ({{ selectedMethod.currency }})
+                            </p>
+                            <button
+                                type="button"
+                                class="text-xs font-bold text-brand underline"
+                                @click="fillRemainingForSelectedMethod"
+                            >
+                                Completar restante (
+                                {{
+                                    selectedMethod.currency === 'USD'
+                                        ? `$ ${formatMoney(provisionalSale.remainingUsd)}`
+                                        : `Bs ${formatMoney(provisionalSale.remainingVes)}`
+                                }})
+                            </button>
+                        </div>
+
+                        <div class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                            <AppInput
+                                id="payment-amount"
+                                v-model="paymentAmountInput"
+                                :label="`Monto en ${selectedMethod.currency}`"
+                                placeholder="0,00"
+                                inputmode="decimal"
+                            />
+                            <AppInput
+                                v-if="selectedMethod.requires_reference"
+                                id="payment-reference"
+                                v-model="paymentReferenceInput"
+                                label="Referencia / últimos dígitos"
+                                placeholder="Ej. 0412"
+                            />
+                        </div>
+
+                        <AppNotice v-if="paymentError" tone="error" class="mt-3">
+                            {{ paymentError }}
+                        </AppNotice>
+
+                        <div class="mt-3">
+                            <AppButton variant="primary" size="md" block @click="addDraftPayment">
+                                Agregar pago
+                            </AppButton>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Lista de pagos + barra Cubierto -->
+                <div class="rounded-[24px] border border-line bg-surface p-5">
+                    <div class="flex items-center justify-between gap-2">
+                        <h3 class="text-sm font-bold text-ink">Pagos registrados</h3>
+                        <StatusBadge :tone="provisionalSale.isCovered ? 'success' : 'warning'">
+                            {{ provisionalSale.isCovered ? 'Cubierto' : `Falta Bs ${formatMoney(provisionalSale.remainingVes)}` }}
+                        </StatusBadge>
+                    </div>
+
+                    <ProgressBar
+                        class="mt-3"
+                        :segments="[{ percent: coveredPercent, tone: provisionalSale.isCovered ? 'success' : 'accent' }]"
+                        :label="`Cubierto ${coveredPercent}%`"
+                    />
+
+                    <ul v-if="provisionalSale.payments.length > 0" class="mt-3 divide-y divide-line-soft">
+                        <li
+                            v-for="(p, idx) in provisionalSale.payments"
+                            :key="draftPayments[idx]?.id ?? idx"
+                            class="flex items-center justify-between gap-3 py-2.5 text-sm tabular-nums"
+                        >
+                            <div>
+                                <p class="font-semibold text-ink">
+                                    {{ snapshot.payment_methods.find((m) => m.id === p.paymentMethodId)?.name }}
+                                </p>
+                                <p v-if="p.reference" class="text-xs text-ink-muted">Ref. {{ p.reference }}</p>
+                            </div>
+                            <div class="flex items-center gap-3 text-right">
+                                <div>
+                                    <p class="font-bold text-ink">
+                                        {{ p.currency === 'USD' ? `$ ${formatMoney(p.amount)}` : `Bs ${formatMoney(p.amount)}` }}
+                                    </p>
+                                    <p class="text-xs text-ink-muted">
+                                        {{ p.currency === 'USD' ? `Bs ${formatMoney(p.equivalentVes)}` : `$ ${formatMoney(p.equivalentUsd)}` }}
+                                    </p>
+                                </div>
+                                <button
+                                    type="button"
+                                    aria-label="Quitar pago"
+                                    class="inline-flex h-9 w-9 items-center justify-center rounded-[10px] text-ink-muted hover:bg-brand-soft hover:text-brand"
+                                    @click="removeDraftPayment(draftPayments[idx].id)"
+                                >
+                                    <AppIcon name="x" class="h-4 w-4" />
+                                </button>
+                            </div>
+                        </li>
+                    </ul>
+                    <p v-else class="mt-3 text-sm text-ink-muted">
+                        Agrega uno o más métodos de pago para cubrir la venta.
+                    </p>
+
+                    <!-- Vuelto en otra moneda (BR-19, DEC-05) -->
+                    <div
+                        v-if="Number(provisionalSale.changeEquivalentVes) > 0"
+                        class="mt-4 rounded-[18px] bg-accent-soft p-4 text-on-accent-soft"
+                    >
+                        <div class="flex flex-wrap items-center justify-between gap-3">
+                            <div>
+                                <p class="text-xs font-bold tracking-wider uppercase">Vuelto a entregar</p>
+                                <p class="mt-0.5 font-display text-2xl font-extrabold text-on-accent tabular-nums">
+                                    {{
+                                        changeCurrency === 'USD'
+                                            ? `$ ${formatMoney(provisionalSale.changeAmount)}`
+                                            : `Bs ${formatMoney(provisionalSale.changeAmount)}`
+                                    }}
+                                </p>
+                                <p class="text-xs tabular-nums">
+                                    Equivalente:
+                                    {{
+                                        changeCurrency === 'USD'
+                                            ? `Bs ${formatMoney(provisionalSale.changeEquivalentVes)}`
+                                            : `$ ${formatMoney(provisionalSale.changeEquivalentUsd)}`
+                                    }}
+                                </p>
+                            </div>
+
+                            <div class="w-40">
+                                <SegmentedControl
+                                    v-model="changeCurrency"
+                                    tone="translucent"
+                                    aria-label="Moneda del vuelto"
+                                    :options="[
+                                        { value: 'VES', label: 'Bs' },
+                                        { value: 'USD', label: 'USD' },
+                                    ]"
+                                />
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Talonario manual opcional (BR-25, DEC-07) -->
+                <div
+                    ref="manualInvoiceCardRef"
+                    class="scroll-mb-32 rounded-[24px] border border-line bg-surface p-5"
+                >
+                    <div class="flex items-center justify-between gap-2">
+                        <div>
+                            <h3 class="text-sm font-bold text-ink">
+                                Talonario manual
+                                <span v-if="!snapshot.settings.require_manual_invoice" class="font-normal text-ink-muted">
+                                    (opcional)
+                                </span>
+                            </h3>
+                            <p class="text-xs text-ink-muted">
+                                Registra el n.º de factura y n.º de control si emites documento de talonario ahora.
+                            </p>
+                        </div>
+                        <button
+                            v-if="!snapshot.settings.require_manual_invoice"
+                            type="button"
+                            class="shrink-0 text-xs font-bold text-brand underline"
+                            @click="toggleManualInvoiceFields"
+                        >
+                            {{ showManualInvoiceFields ? 'Ocultar' : 'Cargar ahora' }}
+                        </button>
+                    </div>
+
+                    <div v-if="showManualInvoiceFields" class="mt-4 space-y-3">
+                        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                            <AppInput
+                                id="manual-invoice-number"
+                                v-model="invoiceNumberInput"
+                                label="N.º de factura"
+                                placeholder="Ej. 0001245"
+                            />
+                            <AppInput
+                                id="manual-control-number"
+                                v-model="controlNumberInput"
+                                label="N.º de control"
+                                placeholder="Ej. 00-001245"
+                            />
+                        </div>
+
+                        <AppNotice v-if="isAfterManualBookletDeadline" tone="warning">
+                            Desde el 19/04/2027 el facturero manual caducó: este registro se marcará como formato de contingencia.
+                        </AppNotice>
+
+                        <AppNotice v-if="isInvoiceNumberDuplicate" tone="warning">
+                            Atención: el número de factura o control ya fue registrado anteriormente. Verifica el talonario.
+                        </AppNotice>
+                    </div>
+                </div>
+
+                <!-- Barra fija inferior de confirmación -->
+                <StickyActionBar>
+                    <AppButton
+                        variant="accent"
+                        size="lg"
+                        block
+                        data-testid="confirm-sale-submit"
+                        :disabled="!provisionalSale.isCovered || !selectedCustomer || submitting"
+                        @click="confirmSale"
+                    >
+                        {{
+                            submitting
+                                ? 'Confirmando…'
+                                : !selectedCustomer
+                                    ? 'Selecciona o registra un cliente para confirmar'
+                                    : isOnline
+                                        ? 'Confirmar venta'
+                                        : 'Guardar venta sin conexión'
+                        }}
+                    </AppButton>
+                </StickyActionBar>
+            </section>
+
+            <!-- 4. RECIBO POST-VENTA (BR-22) -->
+            <section v-else-if="activeView === 'receipt' && currentReceipt" class="mx-auto max-w-lg space-y-4">
+                <SaleReceipt :sale="currentReceipt" :company="snapshot.company" />
+
+                <div class="flex flex-wrap gap-3">
+                    <AppButton variant="accent" size="lg" block @click="activeView = 'sell'">
+                        Nueva venta
+                    </AppButton>
+
+                    <AppButton
+                        v-if="currentReceipt.id && !currentReceipt.fiscal_document && isOnline"
+                        variant="outline"
+                        size="md"
+                        block
+                        @click="attachInvoiceOpen = true"
+                    >
+                        Cargar n.º de talonario
+                    </AppButton>
+                </div>
+
+                <div
+                    v-if="currentReceipt.fiscal_document"
+                    class="rounded-[18px] border border-line bg-surface p-4 text-xs text-ink-muted"
+                >
+                    <p class="font-bold text-ink">Registro de talonario asociado</p>
+                    <p class="mt-1 tabular-nums">
+                        N.º documento: {{ currentReceipt.fiscal_document.invoice_number }} · Control:
+                        {{ currentReceipt.fiscal_document.control_number }}
+                    </p>
+                    <AppNotice v-if="currentReceipt.fiscal_document.is_contingency" tone="warning" class="mt-2">
+                        Registrado como formato de contingencia (posterior al 18/04/2027).
+                    </AppNotice>
+                    <AppNotice v-if="currentReceipt.fiscal_document.is_duplicate_number" tone="warning" class="mt-2">
+                        Este número de talonario fue marcado como repetido.
+                    </AppNotice>
+                </div>
+            </section>
+
+            <!-- 5. HISTORIAL DEL TURNO + COLA OFFLINE (BR-26) -->
+            <section v-else-if="activeView === 'history'" class="mx-auto max-w-3xl space-y-4">
+                <div class="flex items-center justify-between">
+                    <h2 class="font-display text-2xl font-bold text-ink">Historial del turno</h2>
+                    <AppButton
+                        v-if="isOnline && pendingQueue.length > 0"
+                        variant="accent"
+                        size="md"
+                        @click="runSync"
+                    >
+                        Sincronizar ({{ pendingQueue.length }})
+                    </AppButton>
+                </div>
+
+                <!-- Cola pendiente sin conexión -->
+                <div v-if="pendingQueue.length > 0" class="rounded-[24px] border border-warning/40 bg-warning-soft/50 p-4">
+                    <h3 class="text-sm font-bold text-warning">
+                        Pendientes de sincronizar ({{ pendingQueue.length }})
+                    </h3>
+                    <ul class="mt-2 divide-y divide-line-soft">
+                        <li
+                            v-for="item in pendingQueue"
+                            :key="item.client_uuid"
+                            class="flex items-center justify-between gap-3 py-2.5"
+                        >
+                            <div>
+                                <p class="text-sm font-bold text-ink">{{ item.receipt_preview.code }}</p>
+                                <p class="text-xs text-ink-muted">
+                                    {{ formatTime(item.created_at) }}
+                                    <span v-if="item.last_error" class="text-brand"> · {{ item.last_error }}</span>
+                                </p>
+                            </div>
+                            <div class="flex items-center gap-2">
+                                <span class="text-sm font-bold text-ink tabular-nums">
+                                    Bs {{ formatMoney(item.receipt_preview.total_ves) }}
+                                </span>
+                                <AppButton
+                                    variant="neutral"
+                                    size="md"
+                                    @click="
+                                        currentReceipt = item.receipt_preview;
+                                        activeView = 'receipt';
+                                    "
+                                >
+                                    Ver
+                                </AppButton>
+                            </div>
+                        </li>
+                    </ul>
+                </div>
+
+                <!-- Ventas confirmadas en servidor -->
+                <div class="rounded-[24px] border border-line bg-surface p-4 sm:p-5">
+                    <ul v-if="snapshot.session_sales.length > 0" class="divide-y divide-line-soft">
+                        <li
+                            v-for="sale in snapshot.session_sales"
+                            :key="sale.client_uuid"
+                            class="flex flex-wrap items-center justify-between gap-3 py-3"
+                        >
+                            <div>
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <p class="font-bold text-ink tabular-nums">{{ sale.code }}</p>
+                                    <StatusBadge v-if="sale.has_sync_discrepancy" tone="warning">
+                                        Diferencia registrada
+                                    </StatusBadge>
+                                    <StatusBadge v-if="sale.needs_inventory_adjustment" tone="warning">
+                                        Ajuste pendiente
+                                    </StatusBadge>
+                                    <StatusBadge v-if="sale.status === 'voided'" tone="danger">
+                                        Anulada
+                                    </StatusBadge>
+                                </div>
+                                <p class="text-xs text-ink-muted">
+                                    {{ formatTime(sale.sold_at) }} · {{ sale.customer?.name ?? 'Consumidor final' }}
+                                </p>
+                            </div>
+
+                            <div class="flex items-center gap-3">
+                                <div class="text-right tabular-nums">
+                                    <p class="text-sm font-bold text-ink">Bs {{ formatMoney(sale.total_ves) }}</p>
+                                    <p class="text-xs text-ink-muted">$ {{ formatMoney(sale.total_usd) }}</p>
+                                </div>
+                                <AppButton
+                                    variant="neutral"
+                                    size="md"
+                                    @click="
+                                        currentReceipt = sale;
+                                        activeView = 'receipt';
+                                    "
+                                >
+                                    Ver recibo
+                                </AppButton>
+                            </div>
+                        </li>
+                    </ul>
+                    <p v-else class="py-8 text-center text-sm text-ink-muted">
+                        Todavía no hay ventas confirmadas en esta sesión de caja.
+                    </p>
+                </div>
+            </section>
+
+            <!-- 6. CIERRE DE CAJA (BR-21 + bloqueo BR-26) -->
+            <section v-else-if="activeView === 'cash'" class="mx-auto max-w-3xl space-y-4">
+                <h2 class="font-display text-2xl font-bold text-ink">Cierre de caja</h2>
+
+                <!-- Bloqueo obligatorio por BR-26 -->
+                <AppNotice v-if="pendingQueue.length > 0" tone="warning" data-testid="offline-close-blocker">
+                    Hay {{ pendingQueue.length }} ventas sin sincronizar. Conéctate para cerrar la caja.
+                </AppNotice>
+
+                <AppNotice v-else-if="!isOnline" tone="warning">
+                    Necesita conexión para consultar el cuadre y cerrar la caja.
+                </AppNotice>
+
+                <div class="rounded-[24px] border border-line bg-surface p-5">
+                    <div v-if="loadingCashSummary" class="py-8 text-center text-sm text-ink-muted">
+                        Calculando montos esperados por método de pago…
+                    </div>
+
+                    <div v-else class="space-y-4">
+                        <div
+                            v-for="row in cashExpectedRows"
+                            :key="row.payment_method_id"
+                            class="rounded-[18px] border border-line-soft bg-canvas/50 p-4"
+                        >
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                    <p class="font-bold text-ink">{{ row.name }} ({{ row.currency }})</p>
+                                    <p class="text-xs text-ink-muted tabular-nums">
+                                        Fondo {{ formatMoney(row.opening_amount) }} + Ingresos {{ formatMoney(row.payments_in) }}
+                                        − Vueltos {{ formatMoney(row.change_out) }}
+                                    </p>
+                                </div>
+                                <div class="text-right tabular-nums">
+                                    <p class="text-[11px] font-semibold tracking-wider text-ink-muted uppercase">Esperado</p>
+                                    <p class="font-display text-lg font-bold text-ink">
+                                        {{ row.currency === 'USD' ? `$ ${formatMoney(row.expected_amount)}` : `Bs ${formatMoney(row.expected_amount)}` }}
+                                    </p>
+                                </div>
+                            </div>
+
+                            <div class="mt-3 grid grid-cols-1 items-end gap-3 sm:grid-cols-2">
+                                <AppInput
+                                    :id="`counted-${row.payment_method_id}`"
+                                    :model-value="countedAmounts[row.payment_method_id] ?? ''"
+                                    :label="`Contado (${row.currency})`"
+                                    placeholder="0,00"
+                                    inputmode="decimal"
+                                    @update:model-value="(val) => (countedAmounts[row.payment_method_id] = val)"
+                                />
+
+                                <div class="flex items-center justify-between rounded-[12px] bg-surface px-3.5 py-2.5 text-sm tabular-nums">
+                                    <span class="text-ink-muted">Diferencia</span>
+                                    <StatusBadge
+                                        :tone="differenceForMethod(row) === '0.00' ? 'success' : 'warning'"
+                                    >
+                                        {{ formatMoney(differenceForMethod(row)) }}
+                                    </StatusBadge>
+                                </div>
+                            </div>
+                        </div>
+
+                        <AppInput
+                            id="closing-notes"
+                            v-model="closingNotes"
+                            label="Observaciones de cierre (opcional)"
+                            placeholder="Ej. Sin novedades"
+                        />
+
+                        <AppNotice v-if="cashCloseError" tone="error">
+                            {{ cashCloseError }}
+                        </AppNotice>
+
+                        <AppButton
+                            variant="accent"
+                            size="lg"
+                            block
+                            data-testid="close-cash-submit"
+                            :disabled="pendingQueue.length > 0 || !isOnline || submitting"
+                            @click="closeCashSession"
+                        >
+                            {{ submitting ? 'Cerrando caja…' : 'Cerrar caja' }}
+                        </AppButton>
+                    </div>
+                </div>
+            </section>
+        </main>
+
+        <!-- Navegación inferior en móvil (< 1024px) -->
+        <div v-if="snapshot.cash_session && activeView !== 'checkout'" class="lg:hidden">
+            <BottomNav
+                :items="bottomNavItems"
+                :active-key="activeView === 'receipt' ? 'history' : activeView"
+                @select="
+                    (key) => {
+                        if (key === 'checkout') goToCheckout();
+                        else activeView = key as ActiveView;
+                    }
+                "
+            />
+        </div>
+
+        <!-- Hoja inferior de pesaje / piezas / etiqueta EAN-13 (m-vender.html) -->
+        <BottomSheet
+            v-model:open="weighSheetOpen"
+            :title="activeProduct ? activeProduct.name : 'Leer etiqueta de balanza'"
+            :subtitle="
+                activeProduct
+                    ? `${formatCatalogPrice(activeProduct, priceList)} / ${activeProduct.unit === 'piece' ? 'und' : 'kg'}`
+                    : `EAN-13 con prefijo ${snapshot.settings.scale_ean13_prefix}`
+            "
+        >
+            <div class="space-y-4">
+                <div
+                    v-if="activeProduct?.image_url"
+                    class="overflow-hidden rounded-[16px] bg-canvas"
+                >
+                    <img
+                        :src="activeProduct.image_url"
+                        :alt="activeProduct.name"
+                        class="h-32 w-full object-cover"
+                    />
+                </div>
+
+                <SegmentedControl
+                    v-if="!activeProduct || activeProduct.unit === 'kg'"
+                    v-model="weighMode"
+                    aria-label="Modo de captura de peso"
+                    :options="[
+                        { value: 'manual', label: 'Digitar peso', disabled: !activeProduct },
+                        { value: 'barcode', label: 'Leer etiqueta' },
+                    ]"
+                />
+
+                <!-- Modo etiqueta EAN-13 -->
+                <div v-if="weighMode === 'barcode'" class="space-y-3">
+                    <AppInput
+                        id="scale-barcode-input"
+                        v-model="barcodeInput"
+                        label="Código EAN-13 (13 dígitos)"
+                        :placeholder="`${snapshot.settings.scale_ean13_prefix}0010501250X`"
+                        inputmode="numeric"
+                        @keyup.enter="applyScaleBarcode"
+                    />
+                    <AppNotice v-if="barcodeError" tone="error">
+                        {{ barcodeError }}
+                    </AppNotice>
+                    <AppButton variant="primary" size="lg" block @click="applyScaleBarcode">
+                        Leer código de balanza
+                    </AppButton>
+                </div>
+
+                <!-- Modo teclado numérico -->
+                <div v-else-if="activeProduct" class="space-y-4">
+                    <WeightDisplay
+                        :value="keypadInput"
+                        :unit="activeProduct.unit === 'piece' ? 'und' : 'kg'"
+                        :subtotal-usd="weighPreview.usd ?? undefined"
+                        :subtotal-bs="weighPreview.bs ?? undefined"
+                    />
+
+                    <NumericKeypad
+                        :allow-decimal="activeProduct.unit === 'kg'"
+                        @press="handleKeypadPress"
+                        @backspace="handleKeypadBackspace"
+                    />
+                </div>
+            </div>
+
+            <template v-if="weighMode === 'manual' && activeProduct" #footer>
+                <AppButton
+                    variant="accent"
+                    size="lg"
+                    block
+                    :disabled="!weighPreview.valid"
+                    @click="addActiveProductToCart"
+                >
+                    Agregar al ticket
+                    <span v-if="weighPreview.usd"> · {{ weighPreview.usd }}</span>
+                </AppButton>
+            </template>
+        </BottomSheet>
+
+        <!-- Hoja inferior de selección y alta rápida de cliente (BR-23) -->
+        <BottomSheet
+            v-model:open="customerSheetOpen"
+            title="Cliente"
+            subtitle="Consumidor final con cédula o contribuyente con RIF"
+        >
+            <div class="space-y-4">
+                <AppInput
+                    id="customer-search"
+                    v-model="customerSearch"
+                    label="Buscar cliente registrado"
+                    placeholder="Nombre, cédula o RIF…"
+                />
+
+                <ul v-if="filteredCustomers.length > 0" class="max-h-40 divide-y divide-line-soft overflow-y-auto rounded-[16px] border border-line-soft">
+                    <li v-for="c in filteredCustomers" :key="c.id">
+                        <button
+                            type="button"
+                            class="flex w-full items-center justify-between px-3.5 py-2.5 text-left text-sm hover:bg-canvas"
+                            @click="
+                                selectedCustomer = c;
+                                customerSheetOpen = false;
+                            "
+                        >
+                            <span class="font-semibold text-ink">{{ c.name }}</span>
+                            <span class="text-xs text-ink-muted tabular-nums">{{ c.document_id }}</span>
+                        </button>
+                    </li>
+                </ul>
+
+                <div class="border-t border-line-soft pt-4">
+                    <p class="mb-2 text-xs font-bold tracking-wider text-ink-muted uppercase">Registrar cliente nuevo</p>
+
+                    <SegmentedControl
+                        v-model="newCustomerForm.type"
+                        aria-label="Tipo de cliente"
+                        :options="[
+                            { value: 'final_consumer', label: 'Consumidor final' },
+                            { value: 'taxpayer', label: 'Contribuyente' },
+                        ]"
+                    />
+
+                    <div class="mt-3 space-y-3">
+                        <AppInput
+                            id="new-customer-doc"
+                            v-model="newCustomerForm.document_id"
+                            :label="newCustomerForm.type === 'taxpayer' ? 'RIF' : 'Cédula'"
+                            :placeholder="newCustomerForm.type === 'taxpayer' ? 'J-12345678-9' : 'V-12345678'"
+                        />
+                        <AppInput
+                            id="new-customer-name"
+                            v-model="newCustomerForm.name"
+                            :label="newCustomerForm.type === 'taxpayer' ? 'Razón social' : 'Nombre y apellido'"
+                            placeholder="Ej. Inversiones Demo, C.A."
+                        />
+                        <AppInput
+                            id="new-customer-address"
+                            v-model="newCustomerForm.address"
+                            label="Dirección (opcional)"
+                            placeholder="Ciudad / sector"
+                        />
+                    </div>
+
+                    <AppNotice v-if="customerError" tone="error" class="mt-3">
+                        {{ customerError }}
+                    </AppNotice>
+
+                    <div class="mt-3">
+                        <AppButton
+                            variant="primary"
+                            size="md"
+                            block
+                            :disabled="creatingCustomer"
+                            @click="submitQuickCustomer"
+                        >
+                            {{ creatingCustomer ? 'Guardando…' : 'Guardar y seleccionar' }}
+                        </AppButton>
+                    </div>
+                </div>
+            </div>
+        </BottomSheet>
+
+        <!-- Hoja inferior de carga diferida de talonario manual (BR-25, DEC-07 A) -->
+        <BottomSheet
+            v-model:open="attachInvoiceOpen"
+            title="Cargar n.º de talonario"
+            subtitle="Asocia el n.º de factura y control a esta venta confirmada"
+        >
+            <div class="space-y-3">
+                <AppInput
+                    id="attach-invoice-num"
+                    v-model="attachInvoiceNumber"
+                    label="N.º de factura"
+                    placeholder="0001245"
+                />
+                <AppInput
+                    id="attach-control-num"
+                    v-model="attachControlNumber"
+                    label="N.º de control"
+                    placeholder="00-001245"
+                />
+                <AppNotice v-if="attachInvoiceError" tone="error">
+                    {{ attachInvoiceError }}
+                </AppNotice>
+            </div>
+            <template #footer>
+                <AppButton variant="accent" size="lg" block @click="attachDeferredInvoice">
+                    Guardar registro de talonario
+                </AppButton>
+            </template>
+        </BottomSheet>
+    </div>
+</template>

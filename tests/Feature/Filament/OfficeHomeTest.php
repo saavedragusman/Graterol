@@ -96,3 +96,30 @@ it('greets the logged user by first name on the Inicio page', function () {
 
     $this->actingAs($user->fresh())->get('/admin')->assertSee('Buenos días, Luis')->assertDontSee('Buenos días, Luis Alberto');
 });
+
+it('shows PWA operational links in the sidebar according to each user policy [BR-03][C14]', function () {
+    (new RolePermissionSeeder)->run();
+
+    $butcher = User::factory()->create();
+    $butcher->roles()->attach(Role::where('name', 'carnicero')->first());
+
+    $this->actingAs($butcher->fresh())
+        ->get('/admin')
+        ->assertOk()
+        ->assertSee('Despiece (piso)')
+        ->assertSee('/butchery/orders')
+        ->assertSee('Recepción con pesaje')
+        ->assertSee('/purchasing/receipts')
+        ->assertDontSee('Abrir POS');
+
+    $cashier = User::factory()->create();
+    $cashier->roles()->attach(Role::where('name', 'cajero')->first());
+
+    $this->actingAs($cashier->fresh())
+        ->get('/admin')
+        ->assertOk()
+        ->assertSee('Abrir POS')
+        ->assertSee('/pos')
+        ->assertDontSee('Despiece (piso)')
+        ->assertDontSee('Recepción con pesaje');
+});

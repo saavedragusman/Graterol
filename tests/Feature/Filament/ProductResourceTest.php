@@ -20,6 +20,7 @@ use App\Models\User;
 use Database\Seeders\RolePermissionSeeder;
 use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Livewire\Livewire;
 
 uses(RefreshDatabase::class);
@@ -176,4 +177,131 @@ it('renders TaxBadge labels for exempt and taxable products in the list [BR-05]'
     Livewire::test(ListProducts::class)
         ->assertSee('(E) Exento')
         ->assertSee('IVA 16 %');
+});
+
+it('stores and validates product reference image paths through catalog actions', function () {
+    $product = (new CreateProductAction)->execute(
+        'Filete de pollo',
+        ProductType::Derived,
+        Unit::Kilogram,
+        ProductCategory::NaturalMeat,
+        null,
+        '00105',
+        'products/filete-pollo.jpg',
+    );
+
+    expect($product->image_path)->toBe('products/filete-pollo.jpg')
+        ->and($product->imageUrl())->toContain('/storage/products/filete-pollo.jpg');
+
+    expect(fn () => (new CreateProductAction)->execute(
+        'Ruta inválida',
+        ProductType::Derived,
+        Unit::Kilogram,
+        ProductCategory::NaturalMeat,
+        null,
+        null,
+        '../etc/passwd',
+    ))->toThrow(InvalidArgumentException::class);
+});
+
+it('shows a clear Spanish error when creating a product with a duplicate PLU code', function () {
+    prUser('administrador');
+
+    (new CreateProductAction)->execute(
+        'Lomito',
+        ProductType::Derived,
+        Unit::Kilogram,
+        ProductCategory::NaturalMeat,
+        null,
+        '00105',
+    );
+
+    $component = Livewire::test(CreateProduct::class)
+        ->fillForm([
+            'name' => 'Solomo',
+            'plu_code' => '00105',
+            'product_type' => ProductType::Derived->value,
+            'unit' => Unit::Kilogram->value,
+            'product_category' => ProductCategory::NaturalMeat->value,
+        ])
+        ->call('create')
+        ->assertHasFormErrors(['plu_code' => 'unique']);
+
+    $errors = $component->instance()->getErrorBag()->get('data.plu_code');
+
+    expect($errors)->toContain('Este código PLU ya está asignado a otro producto.')
+        ->and($errors)->not->toContain('validation.unique')
+        ->and(Product::count())->toBe(1);
+});
+
+it('imports products from a CSV file via the ListProducts header action', function () {
+    prUser('administrador');
+
+    $csv = "name,plu_code,product_type,unit,product_category,price_currency,detail_price,wholesale_price\n"
+        ."Lomito,00101,derived,kg,natural_meat,USD,10.50,9.50\n"
+        ."Jamón,00301,resale,kg,charcuteria,USD,7.90,7.10\n";
+
+    $file = UploadedFile::fake()->createWithContent('productos.csv', $csv);
+
+    Livewire::test(ListProducts::class)
+        ->callAction('importCsv', data: ['csv_file' => $file])
+        ->assertNotified('Se importaron 2 productos');
+
+    expect(Product::count())->toBe(2)
+        ->and(Product::where('plu_code', '00101')->exists())->toBeTrue()
+        ->and(Product::where('plu_code', '00301')->exists())->toBeTrue();
+});
+
+it('imports nothing and notifies errors when the uploaded CSV has a duplicate PLU', function () {
+    prUser('administrador');
+
+    (new CreateProductAction)->execute('Existente', ProductType::Derived, Unit::Kilogram, ProductCategory::NaturalMeat, null, '00101');
+
+    $csv = "name,plu_code,product_type,unit,product_category,price_currency,detail_price,wholesale_price\n"
+        ."Nuevo válido,00102,derived,kg,natural_meat,USD,8.00,7.00\n"
+        ."Repetido,00101,derived,kg,natural_meat,USD,9.00,8.00\n";
+
+    $file = UploadedFile::fake()->createWithContent('productos.csv', $csv);
+
+    Livewire::test(ListProducts::class)
+        ->callAction('importCsv', data: ['csv_file' => $file])
+        ->assertNotified('No se importó ningún producto');
+
+    expect(Product::count())->toBe(1)
+        ->and(Product::where('name', 'Nuevo válido')->exists())->toBeFalse();
+});
+
+it('updates existing products and creates new ones when update_existing is checked in ListProducts', function () {
+    prUser('administrador');
+
+    $existing = (new CreateProductAction)->execute('Lomito viejo', ProductType::Derived, Unit::Kilogram, ProductCategory::NaturalMeat, null, '00101');
+
+    $csv = "id,name,plu_code,product_type,unit,product_category,price_currency,detail_price,wholesale_price\n"
+        ."{$existing->id},Lomito nuevo,00101,derived,kg,natural_meat,USD,11.50,10.50\n"
+        .",Costilla nueva,,derived,kg,natural_meat,USD,7.00,6.50\n";
+
+    $file = UploadedFile::fake()->createWithContent('productos.csv', $csv);
+
+    Livewire::test(ListProducts::class)
+        ->callAction('importCsv', data: ['csv_file' => $file, 'update_existing' => true])
+        ->assertNotified('Importación completada: 1 creados, 1 actualizados');
+
+    expect($existing->fresh()->name)->toBe('Lomito nuevo')
+        ->and($existing->fresh()->priceFor(PriceList::Detail->value)->amount)->toBe('11.5000')
+        ->and(Product::where('name', 'Costilla nueva')->exists())->toBeTrue();
+});
+
+it('downloads an empty CSV template and exports current products from ListProducts', function () {
+    prUser('administrador');
+
+    $product = (new CreateProductAction)->execute('Riñón de res', ProductType::Derived, Unit::Kilogram, ProductCategory::NaturalMeat, null, '00105');
+    (new SetProductPriceAction)->execute($product, PriceList::Detail, '6.5000', 'USD');
+
+    Livewire::test(ListProducts::class)
+        ->callAction('downloadCsvTemplate')
+        ->assertFileDownloaded('productos-plantilla.csv');
+
+    Livewire::test(ListProducts::class)
+        ->callAction('exportCsv')
+        ->assertFileDownloaded('productos-'.now()->format('Y-m-d').'.csv');
 });

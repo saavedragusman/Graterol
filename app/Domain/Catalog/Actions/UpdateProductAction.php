@@ -20,9 +20,25 @@ class UpdateProductAction
         mixed $detailPrice = null,
         mixed $wholesalePrice = null,
         ?string $currency = null,
+        ?string $pluCode = null,
+        bool $updatePluCode = false,
+        ?string $imagePath = null,
+        bool $updateImagePath = false,
     ): Product {
-        return DB::transaction(function () use ($product, $name, $active, $detailPrice, $wholesalePrice, $currency): Product {
-            $product->update(['name' => $name, 'active' => $active]);
+        $normalizedImagePath = $updateImagePath ? CreateProductAction::normalizeImagePath($imagePath) : null;
+
+        return DB::transaction(function () use ($product, $name, $active, $detailPrice, $wholesalePrice, $currency, $pluCode, $updatePluCode, $normalizedImagePath, $updateImagePath): Product {
+            $attributes = ['name' => $name, 'active' => $active];
+
+            if ($updatePluCode) {
+                $attributes['plu_code'] = $pluCode !== null && trim($pluCode) !== '' ? trim($pluCode) : null;
+            }
+
+            if ($updateImagePath) {
+                $attributes['image_path'] = $normalizedImagePath;
+            }
+
+            $product->update($attributes);
             (new SetProductPricesAction)->execute($product, $detailPrice, $wholesalePrice, $currency);
 
             return $product;

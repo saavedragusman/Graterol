@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="POS">
+  <rect width="512" height="512" rx="112" fill="#A51016"/>
+  <rect x="96" y="132" width="320" height="248" rx="36" fill="#FFFFFF"/>
+  <rect x="136" y="176" width="240" height="56" rx="14" fill="#F7F3EE"/>
+  <rect x="136" y="256" width="112" height="84" rx="18" fill="#F6B01A"/>
+  <rect x="268" y="256" width="108" height="34" rx="10" fill="#E6DFD7"/>
+  <rect x="268" y="306" width="108" height="34" rx="10" fill="#A51016"/>
+</svg>

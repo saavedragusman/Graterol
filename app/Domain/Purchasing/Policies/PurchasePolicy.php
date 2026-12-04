@@ -28,6 +28,11 @@ class PurchasePolicy
         return $user->hasPermission(PermissionKey::PurchasingCreate->value);
     }
 
+    public function receiveAny(User $user): bool
+    {
+        return $user->hasPermission(PermissionKey::PurchasingReceive->value);
+    }
+
     public function receive(User $user, Purchase $purchase): bool
     {
         return $user->hasPermission(PermissionKey::PurchasingReceive->value);

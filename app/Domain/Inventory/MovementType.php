@@ -21,8 +21,10 @@ enum MovementType: string
     case ShrinkageExpiry = 'shrinkage_expiry';
     case ShrinkageConfiscation = 'shrinkage_confiscation';
     case CountAdjustment = 'count_adjustment';
-    // Reservado (BR-14): lo empieza a escribir M5 (ventas).
+    // Reservado (BR-14): lo escribe M5 (ventas, anulaciones y devoluciones).
     case SaleOut = 'sale_out';
+    case SaleVoid = 'sale_void';
+    case SaleReturn = 'sale_return';
 
     /** Etiqueta en español para el kardex. */
     public function label(): string
@@ -39,6 +41,8 @@ enum MovementType: string
             self::ShrinkageConfiscation => 'Merma por decomiso',
             self::CountAdjustment => 'Ajuste por conteo',
             self::SaleOut => 'Salida por venta',
+            self::SaleVoid => 'Anulación de venta',
+            self::SaleReturn => 'Devolución de venta',
         };
     }
 
@@ -48,7 +52,9 @@ enum MovementType: string
         return match ($this) {
             self::PurchaseIn => 'heroicon-o-arrow-down-tray',
             self::PurchaseVoid,
-            self::ButcheryVoid => 'heroicon-o-arrow-uturn-left',
+            self::ButcheryVoid,
+            self::SaleVoid,
+            self::SaleReturn => 'heroicon-o-arrow-uturn-left',
             self::ButcheryIn,
             self::ButcheryOut => 'heroicon-o-scissors',
             self::ShrinkageDehydration => 'heroicon-o-fire',
@@ -70,7 +76,9 @@ enum MovementType: string
             self::ButcheryIn,
             self::ButcheryOut => 'info',
             self::PurchaseVoid,
-            self::ButcheryVoid => 'neutral',
+            self::ButcheryVoid,
+            self::SaleVoid,
+            self::SaleReturn => 'neutral',
             self::ShrinkageDehydration,
             self::ShrinkageSlicing,
             self::ShrinkageExpiry,

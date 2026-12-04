@@ -10,6 +10,7 @@ use App\Domain\Catalog\ProductType;
 use App\Domain\Catalog\Unit;
 use App\Domain\Settings\CompanySettings;
 use Illuminate\Support\Facades\DB;
+use InvalidArgumentException;
 
 /**
  * BR-04/BR-05: crea un producto y decide su IVA según la categoría.
@@ -25,13 +26,20 @@ class CreateProductAction
         Unit $unit,
         ProductCategory $category,
         ?string $taxRate = null,
+        ?string $pluCode = null,
+        ?string $imagePath = null,
     ): Product {
-        return DB::transaction(function () use ($name, $type, $unit, $category, $taxRate) {
+        $normalizedImagePath = self::normalizeImagePath($imagePath);
+
+        return DB::transaction(function () use ($name, $type, $unit, $category, $taxRate, $pluCode, $normalizedImagePath) {
             $isExempt = $category === ProductCategory::NaturalMeat;
             $rate = $isExempt ? '0.00' : ($taxRate ?? app(CompanySettings::class)->charcuteriaVatRate());
+            $normalizedPlu = $pluCode !== null && trim($pluCode) !== '' ? trim($pluCode) : null;
 
             return Product::create([
                 'name' => $name,
+                'plu_code' => $normalizedPlu,
+                'image_path' => $normalizedImagePath,
                 'product_type' => $type,
                 'unit' => $unit,
                 'product_category' => $category,
@@ -39,5 +47,20 @@ class CreateProductAction
                 'is_tax_exempt' => $isExempt,
             ]);
         });
+    }
+
+    public static function normalizeImagePath(?string $path): ?string
+    {
+        if ($path === null || trim($path) === '') {
+            return null;
+        }
+
+        $clean = trim($path);
+
+        if (! str_starts_with($clean, Product::IMAGE_DIRECTORY.'/') || str_contains($clean, '..')) {
+            throw new InvalidArgumentException('Ruta de imagen de producto inválida.');
+        }
+
+        return $clean;
     }
 }

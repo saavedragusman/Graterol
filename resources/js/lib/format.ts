@@ -18,6 +18,32 @@ const percentFormatter = new Intl.NumberFormat('es-VE', {
     maximumFractionDigits: 2,
 });
 
+const moneyFormatter = new Intl.NumberFormat('es-VE', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+});
+
+/**
+ * Monto monetario es-VE con 2 decimales (docs/design.md §1.6).
+ * Con `currency`: "$ 1.284,50" (USD) o "Bs 4.246,12" (VES). Sin `currency`: "1.284,50".
+ */
+export function formatMoney(value: string | number, currency?: 'USD' | 'VES'): string {
+    const numeric = Number(typeof value === 'string' ? value.trim().replace(',', '.') : value);
+    const formatted = moneyFormatter.format(Math.abs(numeric));
+    const isZero = Number(formatted.replace(/\./g, '').replace(',', '.')) === 0;
+    const sign = !isZero && numeric < 0 ? MINUS : '';
+
+    if (currency === 'USD') {
+        return `${sign}$ ${formatted}`;
+    }
+
+    if (currency === 'VES') {
+        return `${sign}Bs ${formatted}`;
+    }
+
+    return `${sign}${formatted}`;
+}
+
 /** Porcentaje es-VE con 2 decimales y espacio antes del %: "99,00 %". */
 export function formatPercent(value: string | number): string {
     return `${percentFormatter.format(Number(value))} %`;
@@ -74,7 +100,28 @@ export function formatDate(value: string | Date): string {
     return capitalize(text);
 }
 
+const shortDateFormatter = new Intl.DateTimeFormat('es-VE', {
+    timeZone: DISPLAY_TIMEZONE,
+    day: '2-digit',
+    month: '2-digit',
+});
+
+const DATE_ONLY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
 /** Hora en Caracas, estilo design.md §4: "7:30 a. m.". */
 export function formatTime(value: string | Date): string {
     return timeFormatter.format(new Date(value)).replace(/\u202f|\u00a0/g, ' ');
+}
+
+/** Fecha corta dd/mm en America/Caracas (C13, BR-26 «Tasa del dd/mm»). */
+export function formatShortDate(iso: string | Date): string {
+    const date = typeof iso === 'string' && DATE_ONLY_PATTERN.test(iso.trim())
+        ? new Date(`${iso.trim()}T12:00:00Z`)
+        : new Date(iso);
+
+    const parts = shortDateFormatter.formatToParts(date);
+    const day = parts.find((part) => part.type === 'day')?.value.padStart(2, '0') ?? '';
+    const month = parts.find((part) => part.type === 'month')?.value.padStart(2, '0') ?? '';
+
+    return `${day}/${month}`;
 }

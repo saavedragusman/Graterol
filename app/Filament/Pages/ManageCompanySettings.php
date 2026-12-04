@@ -15,10 +15,13 @@ use Filament\Forms\Components\ColorPicker;
 use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 use Filament\Schemas\Components\Actions;
 use Filament\Schemas\Components\Form;
+use Filament\Schemas\Components\Grid;
+use Filament\Schemas\Components\Group;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
 use Illuminate\Support\Facades\Auth;
@@ -37,13 +40,25 @@ class ManageCompanySettings extends Page
     private const FIELDS = [
         'name' => CompanySettings::NAME,
         'subtitle' => CompanySettings::SUBTITLE,
+        'rif' => CompanySettings::RIF,
+        'fiscal_address' => CompanySettings::FISCAL_ADDRESS,
         'logo_path' => CompanySettings::LOGO_PATH,
         'favicon_path' => CompanySettings::FAVICON_PATH,
         'brand_color' => CompanySettings::BRAND_COLOR,
         'accent_color' => CompanySettings::ACCENT_COLOR,
         'charcuteria_vat_rate' => CompanySettings::CHARCUTERIA_VAT_RATE,
+        'igtf_enabled' => CompanySettings::IGTF_ENABLED,
+        'igtf_rate' => CompanySettings::IGTF_RATE,
         'deviation_threshold_percent' => CompanySettings::DEVIATION_THRESHOLD_PERCENT,
         'default_currency' => CompanySettings::DEFAULT_CURRENCY,
+        'scale_ean13_prefix' => CompanySettings::SCALE_EAN13_PREFIX,
+        'require_manual_invoice_on_sale' => CompanySettings::REQUIRE_MANUAL_INVOICE,
+    ];
+
+    /** @var list<string> */
+    private const BOOLEAN_FIELDS = [
+        'igtf_enabled',
+        'require_manual_invoice_on_sale',
     ];
 
     protected string $view = 'filament.pages.manage-company-settings';
@@ -71,8 +86,15 @@ class ManageCompanySettings extends Page
     public function mount(): void
     {
         $state = app(CompanySettings::class)->toFormState();
+        $filled = [];
 
-        $this->form->fill(array_map(fn (string $key) => $state[$key], self::FIELDS));
+        foreach (self::FIELDS as $field => $key) {
+            $filled[$field] = in_array($field, self::BOOLEAN_FIELDS, true)
+                ? $state[$key] === 'true'
+                : $state[$key];
+        }
+
+        $this->form->fill($filled);
     }
 
     public function form(Schema $schema): Schema
@@ -80,71 +102,103 @@ class ManageCompanySettings extends Page
         return $schema
             ->components([
                 Form::make([
-                    Section::make('Identidad')
-                        ->description('Nombre, logo y colores con los que se ve el sistema en la oficina y en la PWA.')
-                        ->columns(2)
+                    Grid::make(['default' => 1, 'xl' => 2])
                         ->schema([
-                            TextInput::make('name')
-                                ->label('Nombre comercial')
-                                ->required()
-                                ->maxLength(100)
-                                ->columnSpanFull(),
-                            TextInput::make('subtitle')
-                                ->label('Subtítulo (opcional)')
-                                ->helperText('Se muestra junto al logo, por ejemplo la ciudad o la sede.')
-                                ->maxLength(100)
-                                ->columnSpanFull(),
-                            FileUpload::make('logo_path')
-                                ->label('Logo')
-                                ->image()
-                                ->acceptedFileTypes(['image/png', 'image/jpeg', 'image/webp'])
-                                ->maxSize(1024)
-                                ->disk('public')
-                                ->directory(CompanySettings::LOGO_DIRECTORY)
-                                ->visibility('public'),
-                            FileUpload::make('favicon_path')
-                                ->label('Favicon')
-                                ->image()
-                                ->acceptedFileTypes(['image/png', 'image/x-icon', 'image/vnd.microsoft.icon'])
-                                ->maxSize(256)
-                                ->disk('public')
-                                ->directory(CompanySettings::LOGO_DIRECTORY)
-                                ->visibility('public'),
-                            ColorPicker::make('brand_color')
-                                ->label('Color de marca')
-                                ->helperText('Navegación activa, encabezados y botón primario.')
-                                ->required()
-                                ->regex(CompanySettings::HEX_COLOR_PATTERN),
-                            ColorPicker::make('accent_color')
-                                ->label('Color de acción')
-                                ->helperText('Solo para «Vender», «Cobrar», «Confirmar» y el siguiente paso.')
-                                ->required()
-                                ->regex(CompanySettings::HEX_COLOR_PATTERN),
-                        ]),
-                    Section::make('Impuestos')
-                        ->schema([
-                            TextInput::make('charcuteria_vat_rate')
-                                ->label('Alícuota de IVA de charcutería (%)')
-                                ->helperText('Valor por defecto para productos nuevos de charcutería (BR-05).')
-                                ->required()
-                                ->rule(self::percentRule()),
-                        ]),
-                    Section::make('Monedas')
-                        ->schema([
-                            Select::make('default_currency')
-                                ->label('Moneda por defecto')
-                                ->helperText('Moneda que aparece preseleccionada en compras y precios; se puede cambiar en cada operación.')
-                                ->options(['USD' => 'Dólares (USD)', 'VES' => 'Bolívares (Bs)'])
-                                ->required()
-                                ->in(CompanySettings::CURRENCIES),
-                        ]),
-                    Section::make('Despiece')
-                        ->schema([
-                            TextInput::make('deviation_threshold_percent')
-                                ->label('Umbral de desviación (puntos)')
-                                ->helperText('Si un corte rinde más o menos que la plantilla por encima de este margen, se marca como alerta (BR-11).')
-                                ->required()
-                                ->rule(self::percentRule()),
+                            Section::make('Identidad')
+                                ->description('Nombre, datos fiscales, logo y colores para la oficina y la PWA.')
+                                ->columns(['default' => 1, 'sm' => 2])
+                                ->schema([
+                                    TextInput::make('name')
+                                        ->label('Nombre comercial')
+                                        ->required()
+                                        ->maxLength(100),
+                                    TextInput::make('rif')
+                                        ->label('RIF (opcional)')
+                                        ->helperText('Se muestra en el encabezado del recibo.')
+                                        ->placeholder('J-12345678-9')
+                                        ->maxLength(30),
+                                    TextInput::make('subtitle')
+                                        ->label('Subtítulo (opcional)')
+                                        ->helperText('Junto al logo, p. ej. ciudad o sede.')
+                                        ->maxLength(100),
+                                    TextInput::make('fiscal_address')
+                                        ->label('Dirección fiscal (opcional)')
+                                        ->helperText('Para encabezados y recibos del POS.')
+                                        ->maxLength(255),
+                                    FileUpload::make('logo_path')
+                                        ->label('Logo')
+                                        ->image()
+                                        ->acceptedFileTypes(['image/png', 'image/jpeg', 'image/webp'])
+                                        ->maxSize(1024)
+                                        ->disk('public')
+                                        ->directory(CompanySettings::LOGO_DIRECTORY)
+                                        ->visibility('public'),
+                                    FileUpload::make('favicon_path')
+                                        ->label('Favicon')
+                                        ->image()
+                                        ->acceptedFileTypes(['image/png', 'image/x-icon', 'image/vnd.microsoft.icon'])
+                                        ->maxSize(256)
+                                        ->disk('public')
+                                        ->directory(CompanySettings::LOGO_DIRECTORY)
+                                        ->visibility('public'),
+                                    ColorPicker::make('brand_color')
+                                        ->label('Color de marca')
+                                        ->helperText('Navegación activa, encabezados y botón primario.')
+                                        ->required()
+                                        ->regex(CompanySettings::HEX_COLOR_PATTERN),
+                                    ColorPicker::make('accent_color')
+                                        ->label('Color de acción')
+                                        ->helperText('Solo para «Vender», «Cobrar» y «Confirmar».')
+                                        ->required()
+                                        ->regex(CompanySettings::HEX_COLOR_PATTERN),
+                                ]),
+                            Group::make([
+                                Section::make('Impuestos')
+                                    ->columns(['default' => 1, 'sm' => 2])
+                                    ->schema([
+                                        TextInput::make('charcuteria_vat_rate')
+                                            ->label('IVA de charcutería (%)')
+                                            ->helperText('Valor por defecto para productos nuevos de charcutería.')
+                                            ->required()
+                                            ->rule(self::percentRule()),
+                                        TextInput::make('igtf_rate')
+                                            ->label('Alícuota de IGTF (%)')
+                                            ->helperText('Cuando el IGTF está activo (defecto 3 %).')
+                                            ->required()
+                                            ->rule(self::percentRule()),
+                                        Toggle::make('igtf_enabled')
+                                            ->label('Activar IGTF')
+                                            ->helperText('Aplica IGTF sobre pagos en divisas con métodos marcados.')
+                                            ->columnSpanFull(),
+                                    ]),
+                                Section::make('Punto de venta y facturación')
+                                    ->columns(['default' => 1, 'sm' => 2])
+                                    ->schema([
+                                        TextInput::make('scale_ean13_prefix')
+                                            ->label('Prefijo EAN-13 de balanza')
+                                            ->helperText('Dos dígitos iniciales de la etiqueta de peso (por defecto 20).')
+                                            ->required()
+                                            ->regex('/^\d{2}\z/'),
+                                        Toggle::make('require_manual_invoice_on_sale')
+                                            ->label('Exigir factura manual al cobrar')
+                                            ->helperText('Desactivado por defecto: el n.º de talonario es opcional.'),
+                                    ]),
+                                Section::make('Monedas y despiece')
+                                    ->columns(['default' => 1, 'sm' => 2])
+                                    ->schema([
+                                        Select::make('default_currency')
+                                            ->label('Moneda por defecto')
+                                            ->helperText('Preseleccionada en compras y precios.')
+                                            ->options(['USD' => 'Dólares (USD)', 'VES' => 'Bolívares (Bs)'])
+                                            ->required()
+                                            ->in(CompanySettings::CURRENCIES),
+                                        TextInput::make('deviation_threshold_percent')
+                                            ->label('Umbral de desviación (puntos)')
+                                            ->helperText('Alerta de rendimiento frente a la plantilla de despiece.')
+                                            ->required()
+                                            ->rule(self::percentRule()),
+                                    ]),
+                            ]),
                         ]),
                 ])
                     ->livewireSubmitHandler('save')
@@ -172,19 +226,33 @@ class ManageCompanySettings extends Page
     public function save(): void
     {
         $state = $this->form->getState();
+        $current = app(CompanySettings::class)->toFormState();
 
         $values = [];
         foreach (self::FIELDS as $field => $key) {
-            $value = $state[$field] ?? null;
-            $values[$key] = is_string($value) ? $value : null;
+            $raw = $state[$field] ?? null;
+
+            if (in_array($field, self::BOOLEAN_FIELDS, true)) {
+                $serialized = $raw ? 'true' : 'false';
+            } else {
+                $serialized = is_string($raw) && $raw !== '' ? $raw : null;
+            }
+
+            if ($serialized === $current[$key]) {
+                continue;
+            }
+
+            $values[$key] = $serialized;
         }
 
-        try {
-            app(UpdateSettingsAction::class)->execute($values, Auth::id());
-        } catch (InvalidArgumentException $e) {
-            Notification::make()->danger()->title($e->getMessage())->send();
+        if ($values !== []) {
+            try {
+                app(UpdateSettingsAction::class)->execute($values, Auth::id());
+            } catch (InvalidArgumentException $e) {
+                Notification::make()->danger()->title($e->getMessage())->send();
 
-            return;
+                return;
+            }
         }
 
         Notification::make()->success()->title('Configuración guardada')->send();

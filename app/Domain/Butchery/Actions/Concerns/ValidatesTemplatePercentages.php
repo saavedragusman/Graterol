@@ -30,7 +30,7 @@ trait ValidatesTemplatePercentages
         $absoluteDifference = $difference->compare(new Number('0')) < 0 ? $difference->mul(new Number('-1')) : $difference;
 
         if ($absoluteDifference->compare(new Number(self::SUM_TOLERANCE)) > 0) {
-            throw new InvalidArgumentException("La suma de los % de los cortes más la merma esperada debe ser 100 (BR-08); salió {$sum}.");
+            throw new InvalidArgumentException("La suma de los % de los cortes más la merma esperada debe ser 100; salió {$sum}.");
         }
     }
 }

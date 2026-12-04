@@ -38,7 +38,7 @@ Cada regla se verifica con un test Pest que lleva su ID (C16). `[abierto]` = pen
 - **BR-23** Cliente: consumidor final con cédula; contribuyente con RIF y razón social.
 
 ## Facturación
-- **BR-24** Cada venta facturada guarda los totales por alícuota (base, exento con «(E)», IVA). Si se pactó en divisa, guarda también el total en Bs, el total en divisa y la tasa. El IVA se calcula sobre el subtotal de cada alícuota y el total en Bs sobre el total en divisa (nunca línea por línea), redondeando una sola vez al centavo (half-up).
+- **BR-24** Cada venta facturada guarda los totales por alícuota (base, exento con «(E)», IVA). Los precios de referencia en divisa se convierten a Bs por línea (`cantidad × precio_usd × tasa`, redondeado una sola vez al centavo half-up) y el documento cierra en Bs como suma exacta de sus líneas; el IVA se calcula sobre el subtotal en Bs de cada alícuota (redondeado una sola vez al centavo half-up) y se guardan también el total equivalente en divisa y la tasa BCV usada (C13). Enmendada por DEC-01 (B), 2026-11-30.
 - **BR-25** MVP: en cada venta se registra el n.º de factura y de control del talonario manual. Se alerta si el número ya fue usado. No se lleva inventario de talonarios. El facturero manual se usa hasta el **18-abr-2027**; después solo valen los formatos de contingencia.
 - **BR-27** Fase 2: estados `borrador → pendiente → aceptado | rechazado → anulado`. El envío es idempotente (referencia única) y la evidencia se guarda 10 años. Una nota de crédito o débito usa el mismo medio que su factura.
 

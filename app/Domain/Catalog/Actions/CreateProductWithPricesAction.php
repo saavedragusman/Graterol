@@ -23,9 +23,11 @@ class CreateProductWithPricesAction
         mixed $detailPrice = null,
         mixed $wholesalePrice = null,
         ?string $currency = null,
+        ?string $pluCode = null,
+        ?string $imagePath = null,
     ): Product {
-        return DB::transaction(function () use ($name, $type, $unit, $category, $detailPrice, $wholesalePrice, $currency): Product {
-            $product = (new CreateProductAction)->execute($name, $type, $unit, $category);
+        return DB::transaction(function () use ($name, $type, $unit, $category, $detailPrice, $wholesalePrice, $currency, $pluCode, $imagePath): Product {
+            $product = (new CreateProductAction)->execute($name, $type, $unit, $category, null, $pluCode, $imagePath);
             (new SetProductPricesAction)->execute($product, $detailPrice, $wholesalePrice, $currency);
 
             return $product;

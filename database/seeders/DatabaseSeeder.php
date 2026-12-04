@@ -24,5 +24,6 @@ class DatabaseSeeder extends Seeder
 
         $this->call(RolePermissionSeeder::class);
         $this->call(SettingSeeder::class);
+        $this->call(PaymentMethodSeeder::class);
     }
 }

@@ -97,3 +97,46 @@
 *::-webkit-scrollbar-thumb:hover {
     background-color: var(--brand-strong);
 }
+
+/*
+ * Superficie estilo ticket de papel con bordes dentados arriba y abajo en CSS puro.
+ * Usa solo tokens de docs/design.md (§2.1) sin imágenes externas ni degradados decorativos,
+ * y escala limpiamente a cualquier altura del carrito o recibo (BR-26).
+ */
+.receipt-paper {
+    --receipt-tooth: 14px;
+    --receipt-tooth-h: 7px;
+    position: relative;
+    background-color: var(--surface);
+    filter:
+        drop-shadow(0 0 1px color-mix(in oklab, var(--ink) 16%, transparent))
+        drop-shadow(0 8px 18px color-mix(in oklab, var(--ink) 8%, transparent));
+}
+
+.receipt-paper::before,
+.receipt-paper::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: var(--receipt-tooth-h);
+    pointer-events: none;
+}
+
+.receipt-paper::before {
+    top: calc(var(--receipt-tooth-h) * -1);
+    background: conic-gradient(from 135deg at 50% 0%, var(--surface) 90deg, transparent 0)
+        top left / var(--receipt-tooth) var(--receipt-tooth-h) repeat-x;
+}
+
+.receipt-paper::after {
+    bottom: calc(var(--receipt-tooth-h) * -1);
+    background: conic-gradient(from -45deg at 50% 100%, var(--surface) 90deg, transparent 0)
+        bottom left / var(--receipt-tooth) var(--receipt-tooth-h) repeat-x;
+}
+
+@media print {
+    .receipt-paper {
+        filter: none;
+    }
+}

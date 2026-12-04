@@ -17,5 +17,6 @@ final readonly class FefoConsumption
     public function __construct(
         public array $allocations,
         public Money $totalCost,
+        public bool $needsInventoryAdjustment = false,
     ) {}
 }

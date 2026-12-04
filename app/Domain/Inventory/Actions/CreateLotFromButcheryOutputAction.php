@@ -33,7 +33,7 @@ class CreateLotFromButcheryOutputAction
         int $userId,
     ): Batch {
         if ((new Number($weightKg))->compare(new Number('0')) <= 0) {
-            throw new InvalidArgumentException('Solo se crea un lote de salida para un corte con peso real mayor a cero (BR-12).');
+            throw new InvalidArgumentException('Solo se crea un lote de salida para un corte con peso real mayor a cero.');
         }
 
         // El total es un monto exacto de 2 decimales; el costo por kg es unitario (4 decimales).

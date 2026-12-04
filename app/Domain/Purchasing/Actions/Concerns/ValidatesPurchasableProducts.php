@@ -28,7 +28,7 @@ trait ValidatesPurchasableProducts
             ->exists();
 
         if ($invalid) {
-            throw new InvalidArgumentException('Solo se puede comprar materia prima o reventa (DEC-05); los derivados salen del despiece.');
+            throw new InvalidArgumentException('Solo se puede comprar materia prima o reventa; los derivados salen del despiece.');
         }
     }
 }

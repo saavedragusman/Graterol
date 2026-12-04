@@ -27,14 +27,14 @@ class ReceivePurchaseAction
             $locked = Purchase::whereKey($purchase->id)->lockForUpdate()->first();
 
             if ($locked === null || $locked->status !== 'draft') {
-                throw new RuntimeException('Solo se puede recibir una compra en borrador (C12).');
+                throw new RuntimeException('Solo se puede recibir una compra en borrador.');
             }
 
             $lines = $locked->lines;
 
             foreach ($lines as $line) {
                 if (! array_key_exists($line->id, $receivedByLine)) {
-                    throw new RuntimeException("La línea {$line->id} no tiene peso recibido; toda recepción se pesa (BR-06).");
+                    throw new RuntimeException("La línea {$line->id} no tiene peso recibido; toda recepción debe pesarse.");
                 }
             }
 

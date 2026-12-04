@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Domain\Inventory\Actions;
 
+use App\Domain\Catalog\Models\Product;
+use App\Domain\Catalog\Unit;
 use App\Domain\Inventory\Data\FefoAllocation;
 use App\Domain\Inventory\Data\FefoConsumption;
 use App\Domain\Inventory\Models\Batch;
@@ -54,6 +56,7 @@ class ConsumeStockFefoAction
         int $referenceId,
         int $userId,
         ?string $reason = null,
+        bool $allowForceForOffline = false,
     ): FefoConsumption {
         $requested = DecimalScale::exact($kg, 3);
 
@@ -61,10 +64,21 @@ class ConsumeStockFefoAction
             throw new InvalidArgumentException('La cantidad a sacar debe ser mayor a cero.');
         }
 
-        return DB::transaction(function () use ($productId, $requested, $type, $referenceType, $referenceId, $userId, $reason) {
+        $product = Product::find($productId);
+
+        if ($product !== null && $product->unit === Unit::Piece && ! str_ends_with((string) $requested, '.000')) {
+            throw new InvalidArgumentException('Para productos por pieza la cantidad debe ser entera.');
+        }
+
+        return DB::transaction(function () use ($productId, $requested, $type, $referenceType, $referenceId, $userId, $reason, $allowForceForOffline) {
             $queue = $this->lockUsableBatches($productId);
 
             if ($queue->isEmpty()) {
+                if ($allowForceForOffline) {
+                    // DEC-04 (2) A: nunca perder una venta offline ya cobrada; queda marcada para ajuste.
+                    return new FefoConsumption([], Money::zero(), needsInventoryAdjustment: true);
+                }
+
                 throw new RuntimeException('El producto no tiene lotes con stock disponible y vigente; no se puede registrar la salida.');
             }
 
@@ -75,9 +89,9 @@ class ConsumeStockFefoAction
 
             $shortfall = $requested > $available;
 
-            if ($shortfall && ! $this->allowsSaleWithoutStock()) {
+            if ($shortfall && ! $allowForceForOffline && ! $this->allowsSaleWithoutStock()) {
                 throw new RuntimeException(
-                    "Stock insuficiente: se piden {$requested} kg y solo hay {$available} kg disponibles y vigentes."
+                    "Stock insuficiente: se piden {$requested} y solo hay {$available} disponibles y vigentes."
                 );
             }
 
@@ -95,13 +109,13 @@ class ConsumeStockFefoAction
                 $balance = new Number($entry['balance']);
                 $take = $remaining < $balance ? $remaining : $balance;
 
-                // La parte que deja el lote en 0,000 kg toma exactamente el valor restante (C9).
+                // La parte que deja el lote en 0,000 toma exactamente el valor restante (C9).
                 $cost = $this->exits->costOf($batch, $take, $balance);
 
                 $allocations[] = $this->write($batch, $take, $cost, $type, $referenceType, $referenceId, $userId, $reason);
                 $remaining -= $take;
 
-                // Faltante permitido: el excedente sale del último lote y lo deja en negativo.
+                // Faltante permitido (online con interruptor o sincronización offline): excedente al último lote.
                 if ($index === $lastIndex && $remaining->compare(new Number('0')) > 0) {
                     $excessCost = UnitAmount::fromString((string) $batch->unit_cost)->times((string) $remaining);
                     $allocations[] = $this->write($batch, $remaining, $excessCost, $type, $referenceType, $referenceId, $userId, $reason);
@@ -114,7 +128,7 @@ class ConsumeStockFefoAction
                 $total = $total->add($allocation->cost);
             }
 
-            return new FefoConsumption($allocations, $total);
+            return new FefoConsumption($allocations, $total, needsInventoryAdjustment: $shortfall);
         });
     }
 

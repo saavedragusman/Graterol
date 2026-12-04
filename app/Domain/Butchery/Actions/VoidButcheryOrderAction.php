@@ -26,7 +26,7 @@ class VoidButcheryOrderAction
             $order = ButcheryOrder::with('lines.outputBatch.movements')->whereKey($orderId)->lockForUpdate()->first();
 
             if ($order === null || ! in_array($order->status, ['open', 'closed'], true)) {
-                throw new RuntimeException('Solo se puede anular una orden abierta o cerrada (C12).');
+                throw new RuntimeException('Solo se puede anular una orden abierta o cerrada.');
             }
 
             foreach ($order->lines as $line) {

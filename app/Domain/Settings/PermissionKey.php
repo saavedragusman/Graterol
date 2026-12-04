@@ -12,6 +12,7 @@ enum PermissionKey: string
 {
     case PosSell = 'pos.sell';
     case PosCloseOwn = 'pos.close-own';
+    case PosCloseAny = 'pos.close-any';
     case PurchasingView = 'purchasing.view';
     case PurchasingCreate = 'purchasing.create';
     case PurchasingReceive = 'purchasing.receive';
@@ -24,8 +25,10 @@ enum PermissionKey: string
     case InventoryRegisterShrinkage = 'inventory.register-shrinkage';
     case InventoryCount = 'inventory.count';
     case CatalogManage = 'catalog.manage';
+    case SalesView = 'sales.view';
     case SalesVoid = 'sales.void';
     case SalesReturn = 'sales.return';
+    case CustomersManage = 'customers.manage';
     case SettingsManage = 'settings.manage';
     case AuditView = 'audit.view';
     case RolesManage = 'roles.manage';
@@ -38,6 +41,7 @@ enum PermissionKey: string
         return match ($this) {
             self::PosSell => 'Vender en el POS',
             self::PosCloseOwn => 'Cerrar su propia caja',
+            self::PosCloseAny => 'Cerrar sesiones de caja de otros usuarios',
             self::PurchasingView => 'Ver compras',
             self::PurchasingCreate => 'Crear compras',
             self::PurchasingReceive => 'Recibir compras',
@@ -50,8 +54,10 @@ enum PermissionKey: string
             self::InventoryRegisterShrinkage => 'Registrar mermas de inventario',
             self::InventoryCount => 'Realizar conteos físicos de inventario',
             self::CatalogManage => 'Gestionar el catálogo de productos',
+            self::SalesView => 'Ver ventas y sesiones de caja',
             self::SalesVoid => 'Anular ventas',
             self::SalesReturn => 'Devolver ventas',
+            self::CustomersManage => 'Gestionar clientes',
             self::SettingsManage => 'Gestionar la configuración de la empresa',
             self::AuditView => 'Ver la auditoría',
             self::RolesManage => 'Gestionar roles y permisos',
@@ -77,9 +83,12 @@ enum PermissionKey: string
             self::InventoryCount => 'Inventario',
             self::CatalogManage => 'Catálogo',
             self::PosSell,
-            self::PosCloseOwn => 'POS',
+            self::PosCloseOwn,
+            self::PosCloseAny => 'POS',
+            self::SalesView,
             self::SalesVoid,
-            self::SalesReturn => 'Ventas',
+            self::SalesReturn,
+            self::CustomersManage => 'Ventas',
             self::SettingsManage,
             self::AuditView,
             self::RolesManage,

@@ -18,6 +18,7 @@ use App\Support\Formatting\EsVeNumberFormatter;
 use App\Support\ValueObjects\Money;
 use BackedEnum;
 use Filament\Actions\EditAction;
+use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
@@ -25,6 +26,7 @@ use Filament\Resources\Resource;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\IconColumn;
+use Filament\Tables\Columns\ImageColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Filters\TernaryFilter;
@@ -77,6 +79,15 @@ class ProductResource extends Resource
         return $schema->components([
             Section::make('Producto')->columns(2)->schema([
                 TextInput::make('name')->label('Nombre')->required()->maxLength(255),
+                TextInput::make('plu_code')
+                    ->label('Código PLU (balanza)')
+                    ->maxLength(20)
+                    ->unique(ignoreRecord: true)
+                    ->validationMessages([
+                        'unique' => 'Este código PLU ya está asignado a otro producto.',
+                    ])
+                    ->placeholder('00105')
+                    ->helperText('Opcional: código de 5 dígitos para etiquetas EAN-13 de balanza.'),
                 Select::make('product_type')->label('Tipo')
                     ->options(self::TYPE_LABELS)
                     ->required()
@@ -92,17 +103,28 @@ class ProductResource extends Resource
                     ->required()
                     ->disabledOn('edit')
                     ->helperText('La categoría define el IVA: carnes naturales exentas; el resto, a la tasa configurada.'),
+                FileUpload::make('image_path')
+                    ->label('Imagen de referencia (POS)')
+                    ->image()
+                    ->disk('public')
+                    ->directory(Product::IMAGE_DIRECTORY)
+                    ->visibility('public')
+                    ->maxSize(2048)
+                    ->imageResizeMode('cover')
+                    ->imageCropAspectRatio('4:3')
+                    ->columnSpanFull()
+                    ->helperText('Opcional: foto visible en las tarjetas del punto de venta (máx. 2 MB).'),
                 Toggle::make('active')->label('Activo')->default(true)->visibleOn('edit'),
             ]),
             Section::make('Precios')
-                ->description('El precio detal es el que usa el costeo del despiece (DEC-01). Se puede dejar vacío y configurarlo después.')
+                ->description('Los precios se ingresan sin IVA (base imponible). El precio detal es el que usa el costeo del despiece. Se puede dejar vacío y configurarlo después.')
                 ->columns(3)
                 ->schema([
                     Select::make('price_currency')->label('Moneda')
                         ->options(['USD' => '$ (USD)', 'VES' => 'Bs (VES)'])
                         ->default(fn (): string => app(CompanySettings::class)->defaultCurrency()),
-                    TextInput::make('detail_price')->label('Precio detal')->numeric()->minValue(0)->step('0.0001'),
-                    TextInput::make('wholesale_price')->label('Precio mayor')->numeric()->minValue(0)->step('0.0001'),
+                    TextInput::make('detail_price')->label('Precio detal (sin IVA)')->numeric()->minValue(0)->step('0.0001'),
+                    TextInput::make('wholesale_price')->label('Precio mayor (sin IVA)')->numeric()->minValue(0)->step('0.0001'),
                 ]),
         ]);
     }
@@ -120,7 +142,18 @@ class ProductResource extends Resource
 
         return $table
             ->columns([
+                ImageColumn::make('image_path')
+                    ->label('')
+                    ->disk('public')
+                    ->imageSize(40)
+                    ->square()
+                    ->extraImgAttributes(['class' => 'rounded-lg object-cover']),
                 TextColumn::make('name')->label('Nombre')->searchable()->sortable(),
+                TextColumn::make('plu_code')
+                    ->label('PLU')
+                    ->searchable()
+                    ->placeholder('—')
+                    ->extraAttributes(['class' => 'tabular-nums']),
                 TextColumn::make('product_type')->label('Tipo')
                     ->formatStateUsing(fn (ProductType $state): string => self::TYPE_LABELS[$state->value]),
                 TextColumn::make('product_category')->label('Categoría')

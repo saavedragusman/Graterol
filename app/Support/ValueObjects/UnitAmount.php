@@ -79,6 +79,11 @@ final class UnitAmount
         return $this->compareTo($other) === 0;
     }
 
+    public function toNumber(): Number
+    {
+        return $this->value;
+    }
+
     /**
      * Texto con 4 decimales exactos ('3.5714'), para guardar.
      */

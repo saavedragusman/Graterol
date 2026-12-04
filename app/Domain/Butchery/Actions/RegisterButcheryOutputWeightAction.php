@@ -28,7 +28,7 @@ class RegisterButcheryOutputWeightAction
             $order = ButcheryOrder::whereKey($line->order_id)->lockForUpdate()->first();
 
             if ($order === null || $order->status !== 'open') {
-                throw new RuntimeException('Solo se puede registrar peso en una orden abierta (C12).');
+                throw new RuntimeException('Solo se puede registrar peso en una orden abierta.');
             }
 
             $line->update(['actual_weight_kg' => $actualWeightKg]);
