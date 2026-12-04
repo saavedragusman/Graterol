@@ -237,7 +237,9 @@ function cartQuantityForProduct(productId: number): number {
     return Number(formatScaled(totalScaled, 3));
 }
 
-const previewResult = computed(() => {
+type QuoteParams = Parameters<typeof calculateProvisionalSale>[0];
+
+const quoteParams = computed<QuoteParams>(() => {
     const lineInputs = cart.value
         .map((line) => {
             const product = snapshot.value.products.find((p) => p.id === line.productId);
@@ -278,7 +280,7 @@ const previewResult = computed(() => {
         })
         .filter((item): item is NonNullable<typeof item> => item !== null);
 
-    return calculateProvisionalSale({
+    return {
         exchangeRate: effectiveRate.value,
         lines: lineInputs,
         payments: paymentInputs,
@@ -286,11 +288,21 @@ const previewResult = computed(() => {
         igtfRate: snapshot.value.settings.igtf_rate,
         changeCurrency: changeCurrency.value,
         paymentCondition: paymentCondition.value,
-    });
+    };
 });
 
-/** Sin tasa BCV válida (o con entradas que el servidor rechaza) no se cotiza: C5, C9. */
-const canQuote = computed<boolean>(() => previewResult.value.status === 'quoted');
+/** Cotización de confirmación: bloquea con la tasa ausente y con las entradas que el servidor rechaza (C5). */
+const previewResult = computed(() => calculateProvisionalSale(quoteParams.value));
+
+/** Cotización de pantalla (R4-002): una cantidad o un pago en cero se avisa sin cerrar el formulario. */
+const displayPreview = computed(() =>
+    calculateProvisionalSale({ ...quoteParams.value, validateInputs: false }),
+);
+
+/** R4-002: solo la falta de tasa BCV reemplaza la sección; una cantidad o un pago en cero se avisan. */
+const rateMissing = computed<boolean>(() =>
+    previewResult.value.status === 'not_quotable' && previewResult.value.reason === 'missing_exchange_rate',
+);
 
 const notQuotable = computed<ClientSaleNotQuotable | null>(() =>
     previewResult.value.status === 'quoted' ? null : previewResult.value,
@@ -311,9 +323,9 @@ const notQuotableMessage = computed<string>(() => {
     return 'El monto de cada pago debe ser mayor a cero.';
 });
 
-/** Cotización completa; `null` mientras la venta no se pueda cotizar. */
+/** Cotización de pantalla; `null` solo sin tasa BCV, donde la sección completa se reemplaza (C5). */
 const provisionalSale = computed<ClientCalculatedSale | null>(() =>
-    previewResult.value.status === 'quoted' ? previewResult.value : null,
+    displayPreview.value.status === 'quoted' ? displayPreview.value : null,
 );
 
 // Crédito en mostrador (BR-29, BR-32): solo con conexión, permiso y cliente autorizado.
@@ -854,7 +866,7 @@ async function confirmSale(creditOverride: CreditOverridePayload | null = null):
         return;
     }
 
-    const quote = provisionalSale.value;
+    const quote = previewResult.value.status === 'quoted' ? previewResult.value : null;
     if (quote === null) {
         paymentError.value = notQuotableMessage.value;
         return;
@@ -1648,6 +1660,19 @@ onUnmounted(() => {
                 </div>
             </AppNotice>
 
+            <!--
+                R4-002: solo la falta de tasa BCV reemplaza la sección; una cantidad o un pago en cero
+                se avisan sin cerrar el formulario, para que el cajero pueda corregirlos.
+            -->
+            <AppNotice
+                v-if="notQuotable !== null && !rateMissing && (activeView === 'sell' || activeView === 'checkout')"
+                data-testid="pos-quote-notice"
+                tone="warning"
+                class="mb-4"
+            >
+                {{ notQuotableMessage }}
+            </AppNotice>
+
             <!-- 1. APERTURA DE CAJA (si el cajero no tiene sesión abierta) -->
             <section
                 v-if="!snapshot.cash_session"
@@ -1701,7 +1726,7 @@ onUnmounted(() => {
                 ticket y del cobro, para no ofrecer totales que el servidor nunca aceptará.
             -->
             <section
-                v-else-if="!canQuote && (activeView === 'sell' || activeView === 'checkout')"
+                v-else-if="rateMissing && (activeView === 'sell' || activeView === 'checkout')"
                 data-testid="pos-not-quotable"
                 class="mx-auto max-w-lg rounded-[24px] border border-line bg-surface p-6"
             >

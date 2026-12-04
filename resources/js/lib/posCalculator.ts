@@ -179,6 +179,8 @@ export function calculateProvisionalSale(params: {
     igtfRate: string;
     changeCurrency?: CurrencyCode;
     paymentCondition?: PaymentConditionCode;
+    /** `false` para la previsualización del POS: una cantidad o un pago en cero se avisan, no se bloquean (C5). */
+    validateInputs?: boolean;
 }): ClientSalePreview {
     const rate2 = parseScaled(params.exchangeRate, 2);
 
@@ -193,8 +195,11 @@ export function calculateProvisionalSale(params: {
     }
 
     // C5: el servidor exige cantidad y monto mayores a cero; se valida antes de calcular
-    // para no omitir líneas ni pagos del total.
-    for (const line of params.lines) {
+    // para no omitir líneas ni pagos del total. La pantalla del POS cotiza igual cuando una entrada
+    // queda en cero para no cerrar el formulario, y el servidor la rechaza al confirmar (R4-002).
+    const validateInputs = params.validateInputs ?? true;
+
+    for (const line of validateInputs ? params.lines : []) {
         if (parseScaled(line.quantity, 3) <= 0n) {
             return {
                 status: 'not_quotable',
@@ -205,7 +210,7 @@ export function calculateProvisionalSale(params: {
         }
     }
 
-    for (const payment of params.payments) {
+    for (const payment of validateInputs ? params.payments : []) {
         if (parseScaled(payment.amount, 2) <= 0n) {
             return {
                 status: 'not_quotable',

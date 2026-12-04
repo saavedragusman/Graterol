@@ -519,6 +519,47 @@ it('keeps total_usd exactly equal to the sum of payment equivalents plus credit_
 });
 
 /**
+ * C9: un crédito menor a la unidad monetaria más pequeña no es representable. Con tasa 3,00, total
+ * Bs 10,00 y pago inicial de Bs 9,98, el cliente pagaría $ 3,33 del total de $ 3,33 y la deuda
+ * quedaría en $ 0,00: se rechaza como comportamiento documentado, no como compensación de un error.
+ */
+it('rejects a credit remainder smaller than the smallest monetary unit as documented behaviour [C9]', function () {
+    $cashier = makeCreditCashier();
+    [$product, $session] = setupCreditSaleFixture($cashier);
+    $cashVes = PaymentMethod::where('code', 'cash_ves')->firstOrFail();
+
+    ExchangeRate::create(['rate' => '3.00', 'source' => 'manual', 'registered_by' => $cashier->id, 'effective_at' => now()->subMinute()]);
+    // El producto del fixture se cotiza en Bs: 1,000 kg = Bs 10,00 exactos.
+    ProductPrice::query()->where('product_id', $product->id)->update(['amount' => '10.0000', 'currency' => 'VES']);
+
+    $customer = app(UpsertCustomerAction::class)->execute([
+        'type' => CustomerType::FinalConsumer,
+        'document_id' => 'V-18999050',
+        'name' => 'Cliente del Céntimo Imposible',
+        'credit_authorized' => true,
+        'credit_term_days' => 15,
+    ]);
+
+    $thrown = null;
+
+    try {
+        app(CreateSaleAction::class)->execute([
+            'cash_session_id' => $session->id,
+            'customer_id' => $customer->id,
+            'payment_condition' => PaymentCondition::Credit->value,
+            'lines' => [['product_id' => $product->id, 'quantity' => '1.000']],
+            'payments' => [['payment_method_id' => $cashVes->id, 'amount' => '9.98']],
+        ], $cashier->id);
+    } catch (InvalidArgumentException $e) {
+        $thrown = $e;
+    }
+
+    // Una deuda de $ 0,00 no existe: esa venta se registra de contado y no se crea nada.
+    expect($thrown?->getMessage())->toBe('El saldo restante a crédito convertido a USD es menor a $ 0,01; registre la venta de contado.')
+        ->and(Sale::query()->count())->toBe(0);
+});
+
+/**
  * DEC-09 (A): la venta no puede fecharse en el futuro. Se toleran 5 minutos de desfase de reloj
  * para no rechazar un POS cuyo reloj va ligeramente adelantado.
  */

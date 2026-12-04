@@ -215,6 +215,59 @@ describe('PosWorkspace sin tasa BCV válida (C5, C9)', () => {
     });
 });
 
+describe('PosWorkspace con un pago en cero en el cobro (C5, R4-002)', () => {
+    beforeEach(async () => {
+        await offlineDb.clearAll();
+        vi.restoreAllMocks();
+    });
+
+    it('mantiene el cobro visible y avisa, y solo la tasa faltante reemplaza la sección', async () => {
+        const snapshot = makeCreditSnapshot();
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => snapshot }));
+
+        const wrapper = mount(PosWorkspace, {
+            props: {
+                bootstrap: snapshot,
+                auth: { user: { id: 2, name: 'Ana Cajera', permissions: ['pos.sell'] } },
+            },
+        });
+        await flushPromises();
+
+        // 2 kg y un pago en cero, como el que deja un campo limpiado o un borrador restaurado.
+        await wrapper.findAll('button').find((b) => b.text().includes('Filete de pollo'))!.trigger('click');
+        await wrapper.findAll('button').find((b) => b.text().trim() === '2')!.trigger('click');
+        await wrapper.findAll('button').find((b) => b.text().includes('Agregar al ticket'))!.trigger('click');
+        await wrapper.findAll('button').find((b) => b.text().trim() === 'Cobrar')!.trigger('click');
+        await flushPromises();
+
+        const vm = wrapper.vm as unknown as {
+            draftPayments: Array<{ id: string; paymentMethodId: number; amount: string; reference: string }>;
+        };
+        vm.draftPayments.push({ id: 'pago-cero', paymentMethodId: 1, amount: '0.00', reference: '' });
+        await flushPromises();
+
+        // El cobro sigue montado y editable, con el aviso en español y sin identificadores internos.
+        expect(wrapper.find('[data-testid="pos-not-quotable"]').exists()).toBe(false);
+        expect(wrapper.find('#payment-amount').exists()).toBe(true);
+        const notice = wrapper.find('[data-testid="pos-quote-notice"]');
+        expect(notice.text()).toContain('El monto de cada pago debe ser mayor a cero.');
+        expect(notice.text()).not.toMatch(/BR-|DEC-|C\d/);
+
+        // Sin tasa BCV no hay cotización posible: la sección completa se reemplaza.
+        const withoutRate = mount(PosWorkspace, {
+            props: {
+                bootstrap: makeCreditSnapshot({ exchange_rate: null }),
+                auth: { user: { id: 2, name: 'Ana Cajera', permissions: ['pos.sell'] } },
+            },
+        });
+        await flushPromises();
+
+        const takeover = withoutRate.find('[data-testid="pos-not-quotable"]');
+        expect(takeover.exists()).toBe(true);
+        expect(takeover.text()).toContain('no se puede cotizar');
+    });
+});
+
 describe('PosWorkspace ventas a crédito online [BR-29][BR-32][BR-22]', () => {
     beforeEach(async () => {
         await offlineDb.clearAll();
