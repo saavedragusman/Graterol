@@ -6,6 +6,7 @@ namespace App\Http\Controllers\Sales;
 
 use App\Domain\Sales\Actions\CreateSaleAction;
 use App\Domain\Sales\Actions\SyncOfflineSalesAction;
+use App\Domain\Sales\Exceptions\CreditLimitExceededException;
 use App\Domain\Sales\Queries\PosBootstrapBuilder;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Sales\StoreSaleRequest;
@@ -27,6 +28,15 @@ class SaleController extends Controller
 
         try {
             $result = $action->execute($request->validated(), $user->id);
+        } catch (CreditLimitExceededException $e) {
+            return response()->json([
+                'code' => 'credit_limit_exceeded',
+                'message' => $e->getMessage(),
+                'current_balance_usd' => $e->currentBalanceUsd->toInternalString(),
+                'credit_limit_usd' => $e->creditLimitUsd->toInternalString(),
+                'projected_balance_usd' => $e->projectedBalanceUsd->toInternalString(),
+                'excess_usd' => $e->excessUsd->toInternalString(),
+            ], 422);
         } catch (InvalidArgumentException|RuntimeException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }

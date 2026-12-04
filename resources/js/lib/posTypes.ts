@@ -2,6 +2,7 @@ export type CurrencyCode = 'VES' | 'USD';
 export type PriceListCode = 'detail' | 'wholesale';
 export type ProductUnit = 'kg' | 'piece';
 export type CustomerTypeCode = 'final_consumer' | 'taxpayer';
+export type PaymentConditionCode = 'cash' | 'credit';
 
 export interface PosCompanyInfo {
     name: string;
@@ -64,6 +65,28 @@ export interface PosCustomer {
     name: string;
     phone: string | null;
     address: string | null;
+    credit_authorized?: boolean;
+    credit_limit_usd?: string | null;
+    credit_term_days?: number;
+    credit_balance_usd?: string;
+    overdue_amount_usd?: string;
+    overdue_count?: number;
+}
+
+export interface PosCustomerReceivables {
+    customer_id: number;
+    credit_authorized: boolean;
+    credit_limit_usd: string | null;
+    credit_term_days: number;
+    credit_balance_usd: string;
+    credit_available_usd: string | null;
+    overdue_amount_usd: string;
+    overdue_count: number;
+}
+
+export interface PosPermissions {
+    can_sell_credit: boolean;
+    can_override_credit: boolean;
 }
 
 export interface PosExpectedRow {
@@ -125,7 +148,9 @@ export interface PosSaleDto {
     client_uuid: string;
     status: 'confirmed' | 'voided' | 'pending_offline';
     price_list: PriceListCode;
-    payment_condition: 'cash';
+    payment_condition: PaymentConditionCode;
+    credit_amount_usd?: string;
+    credit_due_at?: string | null;
     exchange_rate: string;
     exchange_rate_date: string | null;
     exempt_subtotal_ves: string;
@@ -178,10 +203,18 @@ export interface PosBootstrapSnapshot {
     products: PosProduct[];
     payment_methods: PosPaymentMethod[];
     customers: PosCustomer[];
+    permissions?: PosPermissions;
     cash_session: PosCashSession | null;
     session_sales: PosSaleDto[];
     used_invoice_numbers: string[];
     used_control_numbers?: string[];
+}
+
+export interface CreditOverridePayload {
+    approved: boolean;
+    email?: string | null;
+    password?: string | null;
+    reason?: string | null;
 }
 
 export interface PendingOfflineSalePayload {
@@ -196,6 +229,8 @@ export interface PendingOfflineSalePayload {
         address?: string | null;
     } | null;
     price_list: PriceListCode;
+    payment_condition?: PaymentConditionCode;
+    credit_override?: CreditOverridePayload | null;
     lines: Array<{
         product_id: number;
         quantity: string;

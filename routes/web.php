@@ -48,4 +48,5 @@ Route::middleware('auth')->prefix('pos')->name('pos.')->group(function () {
     Route::post('/sales/{sale}/fiscal-document', [FiscalDocumentController::class, 'store'])->name('sales.fiscal-document');
 
     Route::post('/customers', [CustomerController::class, 'store'])->name('customers.store');
+    Route::get('/customers/{customer}/receivables', [CustomerController::class, 'receivables'])->name('customers.receivables');
 });

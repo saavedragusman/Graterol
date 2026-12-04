@@ -69,7 +69,7 @@ class CreateSaleAction
      *     payment_condition?: string|null,
      *     credit_override?: array{approved?: bool, email?: ?string, password?: ?string, reason?: ?string}|null,
      *     lines: list<array{product_id: int, quantity: string, scale_barcode?: ?string}>,
-     *     payments: list<array{payment_method_id: int, amount: string, reference?: ?string}>,
+     *     payments?: list<array{payment_method_id: int, amount: string, reference?: ?string}>|null,
      *     change_currency?: string|null,
      *     change_payment_method_id?: int|null,
      *     invoice_number?: string|null,
@@ -174,7 +174,7 @@ class CreateSaleAction
             }
 
             $lineInputs = $this->buildLineInputs($data['lines'], $priceList);
-            $paymentInputs = $this->buildPaymentInputs($data['payments']);
+            $paymentInputs = $this->buildPaymentInputs($data['payments'] ?? []);
 
             $changeCurrency = isset($data['change_currency']) && trim((string) $data['change_currency']) !== ''
                 ? strtoupper(trim((string) $data['change_currency']))

@@ -19,6 +19,7 @@ use App\Domain\Settings\CompanySettings;
 use App\Domain\Settings\Models\ExchangeRate;
 use App\Domain\Settings\Models\PaymentMethod;
 use App\Domain\Settings\Models\Setting;
+use App\Domain\Settings\PermissionKey;
 use App\Models\User;
 
 /**
@@ -31,6 +32,7 @@ class PosBootstrapBuilder
         private readonly CompanySettings $settings,
         private readonly StockBalance $stock,
         private readonly CashSessionExpectedCalculator $expectedCalculator,
+        private readonly CustomerReceivablesQuery $receivables = new CustomerReceivablesQuery,
     ) {}
 
     /**
@@ -87,18 +89,38 @@ class PosBootstrapBuilder
             ->values()
             ->all();
 
-        $customers = Customer::active()
+        $customerModels = Customer::active()
             ->orderBy('name')
             ->limit(250)
-            ->get()
-            ->map(fn (Customer $c): array => [
-                'id' => $c->id,
-                'type' => $c->type->value,
-                'document_id' => $c->document_id,
-                'name' => $c->name,
-                'phone' => $c->phone,
-                'address' => $c->address,
-            ])
+            ->get();
+
+        $receivableSummaries = $this->receivables->summaryForCustomers(
+            $customerModels->pluck('id')->all()
+        );
+
+        $customers = $customerModels
+            ->map(function (Customer $c) use ($receivableSummaries): array {
+                $summary = $receivableSummaries[$c->id] ?? [
+                    'balance_usd' => '0.00',
+                    'overdue_usd' => '0.00',
+                    'overdue_count' => 0,
+                ];
+
+                return [
+                    'id' => $c->id,
+                    'type' => $c->type->value,
+                    'document_id' => $c->document_id,
+                    'name' => $c->name,
+                    'phone' => $c->phone,
+                    'address' => $c->address,
+                    'credit_authorized' => (bool) $c->credit_authorized,
+                    'credit_limit_usd' => $c->credit_limit_usd !== null ? (string) $c->credit_limit_usd : null,
+                    'credit_term_days' => (int) $c->credit_term_days,
+                    'credit_balance_usd' => $summary['balance_usd'],
+                    'overdue_amount_usd' => $summary['overdue_usd'],
+                    'overdue_count' => $summary['overdue_count'],
+                ];
+            })
             ->values()
             ->all();
 
@@ -172,6 +194,10 @@ class PosBootstrapBuilder
             'products' => $catalog,
             'payment_methods' => $paymentMethods,
             'customers' => $customers,
+            'permissions' => [
+                'can_sell_credit' => $user->hasPermission(PermissionKey::SalesCreditSell->value),
+                'can_override_credit' => $user->hasPermission(PermissionKey::SalesCreditOverride->value),
+            ],
             'cash_session' => $sessionPayload,
             'session_sales' => $sessionSales,
             'used_invoice_numbers' => $usedInvoiceNumbers,
@@ -193,6 +219,8 @@ class PosBootstrapBuilder
             'status' => $sale->status->value,
             'price_list' => $sale->price_list,
             'payment_condition' => $sale->payment_condition->value,
+            'credit_amount_usd' => (string) $sale->credit_amount_usd,
+            'credit_due_at' => $sale->credit_due_at?->toDateString(),
             'exchange_rate' => (string) $sale->exchange_rate,
             'exchange_rate_date' => $sale->exchange_rate_date?->toDateString(),
             'exempt_subtotal_ves' => (string) $sale->exempt_subtotal_ves,

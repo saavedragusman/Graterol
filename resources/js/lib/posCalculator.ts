@@ -1,4 +1,4 @@
-import type { CurrencyCode, ProductUnit } from './posTypes';
+import type { CurrencyCode, PaymentConditionCode, ProductUnit } from './posTypes';
 
 /**
  * Motor provisional de cálculo de ventas en cliente usando aritmética entera BigInt (C5, C9, BR-26).
@@ -84,6 +84,7 @@ export interface ClientCalculatedSale {
     changeCurrency: CurrencyCode | null;
     changeEquivalentVes: string;
     changeEquivalentUsd: string;
+    creditAmountUsd: string;
 }
 
 /** Parsea una cadena decimal ('12,34' o '12.34') a BigInt escalado a `scale` decimales (half-up). */
@@ -153,6 +154,7 @@ export function calculateProvisionalSale(params: {
     igtfEnabled: boolean;
     igtfRate: string;
     changeCurrency?: CurrencyCode;
+    paymentCondition?: PaymentConditionCode;
 }): ClientCalculatedSale {
     const rate2 = parseScaled(params.exchangeRate, 2);
     const safeRate2 = rate2 > 0n ? rate2 : 100n;
@@ -320,6 +322,11 @@ export function calculateProvisionalSale(params: {
         }
     }
 
+    const isCredit = params.paymentCondition === 'credit';
+    const creditAmountUsd2 = isCredit && paidTotalVes2 < totalVes2
+        ? (paidTotalVes2 === 0n ? totalUsd2 : divRoundHalfUp((totalVes2 - paidTotalVes2) * 100n, safeRate2))
+        : 0n;
+
     return {
         exchangeRate: rateStr,
         lines: calculatedLines,
@@ -341,9 +348,10 @@ export function calculateProvisionalSale(params: {
         remainingVes: formatScaled(remainingVes2, 2),
         remainingUsd: formatScaled(remainingUsd2, 2),
         isCovered,
-        changeAmount: formatScaled(changeAmount2, 2),
-        changeCurrency,
-        changeEquivalentVes: formatScaled(changeEquivalentVes2, 2),
-        changeEquivalentUsd: formatScaled(changeEquivalentUsd2, 2),
+        changeAmount: formatScaled(isCredit ? 0n : changeAmount2, 2),
+        changeCurrency: isCredit ? null : changeCurrency,
+        changeEquivalentVes: formatScaled(isCredit ? 0n : changeEquivalentVes2, 2),
+        changeEquivalentUsd: formatScaled(isCredit ? 0n : changeEquivalentUsd2, 2),
+        creditAmountUsd: formatScaled(creditAmountUsd2, 2),
     };
 }

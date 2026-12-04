@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Requests\Sales;
 
+use App\Domain\Sales\Enums\PaymentCondition;
 use App\Domain\Sales\Models\Sale;
 use Illuminate\Foundation\Http\FormRequest;
 
@@ -11,7 +12,17 @@ class StoreSaleRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return $this->user()?->can('create', Sale::class) ?? false;
+        $user = $this->user();
+
+        if ($user === null || ! $user->can('create', Sale::class)) {
+            return false;
+        }
+
+        if ($this->input('payment_condition') === PaymentCondition::Credit->value && ! $user->can('sellOnCredit', Sale::class)) {
+            return false;
+        }
+
+        return true;
     }
 
     /**
@@ -19,6 +30,8 @@ class StoreSaleRequest extends FormRequest
      */
     public function rules(): array
     {
+        $isCredit = $this->input('payment_condition') === PaymentCondition::Credit->value;
+
         return [
             'client_uuid' => ['nullable', 'uuid'],
             'cash_session_id' => ['nullable', 'integer', 'exists:cash_sessions,id'],
@@ -30,11 +43,17 @@ class StoreSaleRequest extends FormRequest
             'customer.phone' => ['nullable', 'string', 'max:40'],
             'customer.address' => ['nullable', 'string', 'max:255'],
             'price_list' => ['nullable', 'string', 'in:detail,wholesale'],
+            'payment_condition' => ['nullable', 'string', 'in:cash,credit'],
+            'credit_override' => ['nullable', 'array'],
+            'credit_override.approved' => ['nullable', 'boolean'],
+            'credit_override.email' => ['nullable', 'email', 'max:255'],
+            'credit_override.password' => ['nullable', 'string', 'max:255'],
+            'credit_override.reason' => ['nullable', 'string', 'max:500'],
             'lines' => ['required', 'array', 'min:1'],
             'lines.*.product_id' => ['required', 'integer', 'exists:products,id'],
             'lines.*.quantity' => ['required', 'regex:/^\d+(?:\.\d{1,3})?\z/'],
             'lines.*.scale_barcode' => ['nullable', 'string', 'max:32'],
-            'payments' => ['required', 'array', 'min:1'],
+            'payments' => $isCredit ? ['nullable', 'array'] : ['required', 'array', 'min:1'],
             'payments.*.payment_method_id' => ['required', 'integer', 'exists:payment_methods,id'],
             'payments.*.amount' => ['required', 'regex:/^\d+(?:\.\d{1,2})?\z/'],
             'payments.*.reference' => ['nullable', 'string', 'max:60'],
