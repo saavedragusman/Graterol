@@ -35,7 +35,9 @@ Route::middleware('auth')->prefix('butchery/orders')->name('butchery.orders.')->
 });
 
 // M5 (BR-18 a BR-26): POS PWA sin conexión + factura manual + caja.
-Route::middleware('auth')->prefix('pos')->name('pos.')->group(function () {
+// C5 / W-7: el grupo completo va limitado por usuario (limitador `pos`), porque
+// las respuestas distinguibles de la venta a crédito permiten probar credenciales ajenas.
+Route::middleware(['auth', 'throttle:pos'])->prefix('pos')->name('pos.')->group(function () {
     Route::get('/', [PosController::class, 'index'])->name('index');
     Route::get('/bootstrap', [PosController::class, 'bootstrap'])->name('bootstrap');
 

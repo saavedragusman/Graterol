@@ -41,7 +41,10 @@ use App\Domain\Settings\Policies\UserPolicy;
 use App\Models\User;
 use App\Support\DisplayTimezone;
 use Filament\Support\Facades\FilamentTimezone;
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -64,6 +67,11 @@ class AppServiceProvider extends ServiceProvider
     {
         // C13/S11: se guarda en UTC; la oficina muestra siempre en Caracas.
         FilamentTimezone::set(DisplayTimezone::CARACAS);
+
+        // C5 / W-7: corta el oráculo de credenciales del POS limitando por usuario autenticado.
+        // 60/min sostiene una caja ocupada y frena el ensayo de contraseñas de supervisores.
+        RateLimiter::for('pos', fn (Request $request) => Limit::perMinute(60)
+            ->by($request->user() !== null ? (string) $request->user()->getAuthIdentifier() : (string) $request->ip()));
 
         Gate::policy(Product::class, ProductPolicy::class);
         Gate::policy(Purchase::class, PurchasePolicy::class);

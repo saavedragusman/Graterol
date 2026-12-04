@@ -6,7 +6,6 @@ namespace App\Http\Controllers\Sales;
 
 use App\Domain\Sales\Actions\UpsertCustomerAction;
 use App\Domain\Sales\Models\Customer;
-use App\Domain\Sales\Models\Sale;
 use App\Domain\Sales\Queries\CustomerReceivablesQuery;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Sales\StoreCustomerRequest;
@@ -48,7 +47,9 @@ class CustomerController extends Controller
 
     public function receivables(Customer $customer, CustomerReceivablesQuery $receivables): JsonResponse
     {
-        Gate::authorize('create', Sale::class);
+        // C14 / DEC-07: la lectura del saldo se autoriza con la Policy del propio Customer;
+        // el cajero con pos.sell conserva el acceso que ya tenía (CustomerPolicy::view delega en viewAny).
+        Gate::authorize('view', $customer);
 
         $summary = $receivables->summaryForCustomers([$customer->id])[$customer->id] ?? [
             'balance_usd' => '0.00',

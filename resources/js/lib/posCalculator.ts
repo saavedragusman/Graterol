@@ -6,6 +6,8 @@ import type { CurrencyCode, PaymentConditionCode, ProductUnit } from './posTypes
  * - Conversión a Bs por línea redondeada una sola vez half-up al centavo (BR-24, DEC-01 B).
  * - IVA calculado sobre el subtotal de cada alícuota (BR-24).
  * - IGTF (si está activo) solo sobre la porción efectivamente cubierta por métodos sujetos a IGTF (BR-20).
+ * - Sin tasa BCV válida no se cotiza: se devuelve el estado `not_quotable` en vez de inventar una
+ *   tasa o un monto. El servidor rechaza la misma entrada (C5, C9).
  * - El servidor sigue siendo la autoridad al confirmar o sincronizar (C5).
  */
 
@@ -87,6 +89,28 @@ export interface ClientCalculatedSale {
     creditAmountUsd: string;
 }
 
+/** Motivo por el que el preview no cotiza; replica la validación del servidor (C5). */
+export type ClientSaleNotQuotableReason =
+    | 'missing_exchange_rate'
+    | 'invalid_line_quantity'
+    | 'invalid_payment_amount';
+
+/** Cotización provisional completa: solo existe con tasa BCV válida y entradas aceptables. */
+export interface ClientQuotedSale extends ClientCalculatedSale {
+    status: 'quoted';
+}
+
+/** Estado explícito de "no cotizable": no lleva totales para que nadie los muestre por error. */
+export interface ClientSaleNotQuotable {
+    status: 'not_quotable';
+    /** `false` cuando falta la tasa BCV; `true` cuando el bloqueo viene de otra entrada inválida. */
+    hasRate: boolean;
+    reason: ClientSaleNotQuotableReason;
+    productName: string | null;
+}
+
+export type ClientSalePreview = ClientQuotedSale | ClientSaleNotQuotable;
+
 /** Parsea una cadena decimal ('12,34' o '12.34') a BigInt escalado a `scale` decimales (half-up). */
 export function parseScaled(raw: string, scale: number): bigint {
     const cleaned = raw.trim().replace(',', '.');
@@ -155,10 +179,44 @@ export function calculateProvisionalSale(params: {
     igtfRate: string;
     changeCurrency?: CurrencyCode;
     paymentCondition?: PaymentConditionCode;
-}): ClientCalculatedSale {
+}): ClientSalePreview {
     const rate2 = parseScaled(params.exchangeRate, 2);
-    const safeRate2 = rate2 > 0n ? rate2 : 100n;
-    const rateStr = formatScaled(safeRate2, 2);
+
+    // C5: sin tasa BCV válida no hay cotización posible; el servidor también la rechaza.
+    if (rate2 <= 0n) {
+        return {
+            status: 'not_quotable',
+            hasRate: false,
+            reason: 'missing_exchange_rate',
+            productName: null,
+        };
+    }
+
+    // C5: el servidor exige cantidad y monto mayores a cero; se valida antes de calcular
+    // para no omitir líneas ni pagos del total.
+    for (const line of params.lines) {
+        if (parseScaled(line.quantity, 3) <= 0n) {
+            return {
+                status: 'not_quotable',
+                hasRate: true,
+                reason: 'invalid_line_quantity',
+                productName: line.productName,
+            };
+        }
+    }
+
+    for (const payment of params.payments) {
+        if (parseScaled(payment.amount, 2) <= 0n) {
+            return {
+                status: 'not_quotable',
+                hasRate: true,
+                reason: 'invalid_payment_amount',
+                productName: null,
+            };
+        }
+    }
+
+    const rateStr = formatScaled(rate2, 2);
 
     const calculatedLines: ClientCalculatedLine[] = [];
     let exemptSubtotalVes2 = 0n;
@@ -166,10 +224,6 @@ export function calculateProvisionalSale(params: {
 
     for (const line of params.lines) {
         const qty3 = parseScaled(line.quantity, 3);
-        if (qty3 <= 0n) {
-            continue;
-        }
-
         const price4 = parseScaled(line.unitPrice, 4);
         let unitPriceUsd4: bigint;
         let unitPriceVes4: bigint;
@@ -179,19 +233,19 @@ export function calculateProvisionalSale(params: {
         if (line.priceCurrency === 'USD') {
             unitPriceUsd4 = price4;
             // price4 * rate2 -> scale 6 -> round to scale 4 (/ 100)
-            unitPriceVes4 = divRoundHalfUp(price4 * safeRate2, 100n);
+            unitPriceVes4 = divRoundHalfUp(price4 * rate2, 100n);
             // qty3 * price4 * rate2 -> scale 9 -> round to scale 2 (/ 10^7)
-            lineSubtotalVes2 = divRoundHalfUp(qty3 * price4 * safeRate2, 10_000_000n);
+            lineSubtotalVes2 = divRoundHalfUp(qty3 * price4 * rate2, 10_000_000n);
             // qty3 * price4 -> scale 7 -> round to scale 2 (/ 10^5)
             lineSubtotalUsd2 = divRoundHalfUp(qty3 * price4, 100_000n);
         } else {
             unitPriceVes4 = price4;
             // (price4 / rate2) at scale 4 -> price4 * 100 / rate2
-            unitPriceUsd4 = divRoundHalfUp(price4 * 100n, safeRate2);
+            unitPriceUsd4 = divRoundHalfUp(price4 * 100n, rate2);
             // qty3 * price4 -> scale 7 -> round to scale 2 (/ 10^5)
             lineSubtotalVes2 = divRoundHalfUp(qty3 * price4, 100_000n);
             // lineSubtotalVes2 / rate2 at scale 2 -> lineSubtotalVes2 * 100 / rate2
-            lineSubtotalUsd2 = divRoundHalfUp(lineSubtotalVes2 * 100n, safeRate2);
+            lineSubtotalUsd2 = divRoundHalfUp(lineSubtotalVes2 * 100n, rate2);
         }
 
         const taxRate2 = line.isTaxExempt ? 0n : parseScaled(line.taxRate, 2);
@@ -228,8 +282,8 @@ export function calculateProvisionalSale(params: {
         const ratePct2 = parseScaled(bucketRate, 2);
         // baseVes2 * ratePct2 / 10000 (scale 4 / 100% -> scale 2)
         const taxVes2 = divRoundHalfUp(baseVes2 * ratePct2, 10_000n);
-        const baseUsd2 = divRoundHalfUp(baseVes2 * 100n, safeRate2);
-        const taxUsd2 = divRoundHalfUp(taxVes2 * 100n, safeRate2);
+        const baseUsd2 = divRoundHalfUp(baseVes2 * 100n, rate2);
+        const taxUsd2 = divRoundHalfUp(taxVes2 * 100n, rate2);
 
         taxableSubtotalVes2 += baseVes2;
         taxTotalVes2 += taxVes2;
@@ -244,9 +298,9 @@ export function calculateProvisionalSale(params: {
     }
 
     const preIgtfTotalVes2 = exemptSubtotalVes2 + taxableSubtotalVes2 + taxTotalVes2;
-    const exemptSubtotalUsd2 = divRoundHalfUp(exemptSubtotalVes2 * 100n, safeRate2);
-    const taxableSubtotalUsd2 = divRoundHalfUp(taxableSubtotalVes2 * 100n, safeRate2);
-    const taxTotalUsd2 = divRoundHalfUp(taxTotalVes2 * 100n, safeRate2);
+    const exemptSubtotalUsd2 = divRoundHalfUp(exemptSubtotalVes2 * 100n, rate2);
+    const taxableSubtotalUsd2 = divRoundHalfUp(taxableSubtotalVes2 * 100n, rate2);
+    const taxTotalUsd2 = divRoundHalfUp(taxTotalVes2 * 100n, rate2);
 
     const calculatedPayments: ClientCalculatedPayment[] = [];
     let paidTotalVes2 = 0n;
@@ -255,16 +309,12 @@ export function calculateProvisionalSale(params: {
 
     for (const payment of params.payments) {
         const amount2 = parseScaled(payment.amount, 2);
-        if (amount2 <= 0n) {
-            continue;
-        }
-
         const equivalentVes2 = payment.currency === 'VES'
             ? amount2
-            : divRoundHalfUp(amount2 * safeRate2, 100n);
+            : divRoundHalfUp(amount2 * rate2, 100n);
         const equivalentUsd2 = payment.currency === 'USD'
             ? amount2
-            : divRoundHalfUp(amount2 * 100n, safeRate2);
+            : divRoundHalfUp(amount2 * 100n, rate2);
 
         paidTotalVes2 += equivalentVes2;
         if (payment.appliesIgtf) {
@@ -294,16 +344,16 @@ export function calculateProvisionalSale(params: {
         igtfBaseVes2 = rawIgtfPaidVes2 < neededFromIgtf2 ? rawIgtfPaidVes2 : neededFromIgtf2;
         if (igtfBaseVes2 > 0n) {
             igtfAmountVes2 = divRoundHalfUp(igtfBaseVes2 * igtfRate2, 10_000n);
-            igtfAmountUsd2 = divRoundHalfUp(igtfAmountVes2 * 100n, safeRate2);
+            igtfAmountUsd2 = divRoundHalfUp(igtfAmountVes2 * 100n, rate2);
         }
     }
 
     const totalVes2 = preIgtfTotalVes2 + igtfAmountVes2;
-    const totalUsd2 = divRoundHalfUp(totalVes2 * 100n, safeRate2);
+    const totalUsd2 = divRoundHalfUp(totalVes2 * 100n, rate2);
 
     const remainingVes2 = totalVes2 > paidTotalVes2 ? totalVes2 - paidTotalVes2 : 0n;
     // Redondeo hacia arriba (ceil) solo para sugerir el pago restante en USD y garantizar cubrir el saldo en Bs (BR-19 / BR-24).
-    const remainingUsd2 = divRoundUp(remainingVes2 * 100n, safeRate2);
+    const remainingUsd2 = divRoundUp(remainingVes2 * 100n, rate2);
     const isCovered = calculatedLines.length > 0 && calculatedPayments.length > 0 && paidTotalVes2 >= totalVes2;
 
     const changeEquivalentVes2 = paidTotalVes2 > totalVes2 ? paidTotalVes2 - totalVes2 : 0n;
@@ -315,19 +365,20 @@ export function calculateProvisionalSale(params: {
         changeCurrency = params.changeCurrency ?? 'VES';
         if (changeCurrency === 'VES') {
             changeAmount2 = changeEquivalentVes2;
-            changeEquivalentUsd2 = divRoundHalfUp(changeEquivalentVes2 * 100n, safeRate2);
+            changeEquivalentUsd2 = divRoundHalfUp(changeEquivalentVes2 * 100n, rate2);
         } else {
-            changeAmount2 = divRoundHalfUp(changeEquivalentVes2 * 100n, safeRate2);
+            changeAmount2 = divRoundHalfUp(changeEquivalentVes2 * 100n, rate2);
             changeEquivalentUsd2 = changeAmount2;
         }
     }
 
     const isCredit = params.paymentCondition === 'credit';
     const creditAmountUsd2 = isCredit && paidTotalVes2 < totalVes2
-        ? (paidTotalVes2 === 0n ? totalUsd2 : divRoundHalfUp((totalVes2 - paidTotalVes2) * 100n, safeRate2))
+        ? (paidTotalVes2 === 0n ? totalUsd2 : divRoundHalfUp((totalVes2 - paidTotalVes2) * 100n, rate2))
         : 0n;
 
     return {
+        status: 'quoted',
         exchangeRate: rateStr,
         lines: calculatedLines,
         payments: calculatedPayments,

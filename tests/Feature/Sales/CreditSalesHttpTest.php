@@ -15,6 +15,7 @@ use App\Domain\Sales\Actions\OpenCashSessionAction;
 use App\Domain\Sales\Actions\UpsertCustomerAction;
 use App\Domain\Sales\Enums\CustomerType;
 use App\Domain\Sales\Enums\PaymentCondition;
+use App\Domain\Sales\Models\Customer;
 use App\Domain\Settings\Models\ExchangeRate;
 use App\Domain\Settings\Models\PaymentMethod;
 use App\Domain\Settings\Models\Permission;
@@ -25,6 +26,9 @@ use Database\Seeders\PaymentMethodSeeder;
 use Database\Seeders\RolePermissionSeeder;
 use Database\Seeders\SettingSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 
 uses(RefreshDatabase::class);
@@ -158,6 +162,92 @@ it('creates credit sales over HTTP, returns structured 422 on limit exceeded, an
         ->assertCreated()
         ->assertJsonPath('sale.payment_condition', 'credit')
         ->assertJsonPath('sale.credit_amount_usd', '28.00');
+});
+
+function createHttpCustomer(string $documentId, string $name): Customer
+{
+    return app(UpsertCustomerAction::class)->execute([
+        'type' => CustomerType::Taxpayer,
+        'document_id' => $documentId,
+        'name' => $name,
+        'credit_authorized' => true,
+        'credit_limit_usd' => '25.00',
+        'credit_term_days' => 15,
+    ]);
+}
+
+function userWithPermissions(array $permissions): User
+{
+    $role = Role::create(['name' => 'rol-'.Str::random(10)]);
+    $role->permissions()->sync(
+        Permission::whereIn('name', array_map(fn (PermissionKey $key): string => $key->value, $permissions))
+            ->pluck('id')
+            ->all()
+    );
+
+    $user = User::factory()->create();
+    $user->roles()->attach($role);
+
+    return $user;
+}
+
+/**
+ * Borra el estado del limitador nombrado del POS para la petición de este usuario.
+ * ThrottleRequests hashea la llave del limitador con md5(nombre . llave) por defecto.
+ */
+function clearPosRateLimiter(User $user): void
+{
+    $resolver = RateLimiter::limiter('pos');
+
+    if ($resolver === null) {
+        return;
+    }
+
+    $request = Request::create('/pos/bootstrap', 'GET');
+    $request->setUserResolver(fn (): User => $user);
+
+    foreach (Collection::wrap($resolver($request)) as $limit) {
+        RateLimiter::clear(md5('pos'.$limit->key));
+    }
+}
+
+it('lets a user with receivables.view and without pos.sell read customer receivables [C14][DEC-07]', function () {
+    $customer = createHttpCustomer('J-31222344-1', 'Bodegón Consulta');
+    $viewer = userWithPermissions([PermissionKey::ReceivablesView]);
+
+    $this->actingAs($viewer)
+        ->getJson(route('pos.customers.receivables', $customer))
+        ->assertOk()
+        ->assertJsonPath('customer_id', $customer->id)
+        ->assertJsonPath('credit_authorized', true)
+        ->assertJsonPath('credit_limit_usd', '25.00')
+        ->assertJsonPath('credit_balance_usd', '0.00');
+});
+
+it('forbids reading customer receivables when the user has neither pos.sell nor receivables permissions [C14]', function () {
+    $customer = createHttpCustomer('J-31222344-2', 'Bodegón Denegado');
+    $outsider = userWithPermissions([]);
+
+    $this->actingAs($outsider)
+        ->getJson(route('pos.customers.receivables', $customer))
+        ->assertForbidden();
+});
+
+it('throttles POS routes per authenticated user at 60 requests per minute [C5]', function () {
+    $user = User::factory()->create();
+    $user->roles()->attach(Role::where('is_system', true)->first());
+
+    clearPosRateLimiter($user);
+
+    for ($i = 0; $i < 60; $i++) {
+        $this->actingAs($user)
+            ->getJson(route('pos.bootstrap'))
+            ->assertOk();
+    }
+
+    $this->actingAs($user)
+        ->getJson(route('pos.bootstrap'))
+        ->assertStatus(429);
 });
 
 it('forbids HTTP credit sale when cashier lacks sales.credit-sell permission [BR-29][C14]', function () {

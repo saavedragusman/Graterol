@@ -1,7 +1,8 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { offlineDb } from '@/lib/offlineDb';
-import type { PosBootstrapSnapshot, PosSaleDto } from '@/lib/posTypes';
+import { calculateProvisionalSale } from '@/lib/posCalculator';
+import type { ClientCalculatedSale, ClientSaleLineInput, PosBootstrapSnapshot, PosSaleDto } from '@/lib/posTypes';
 import PosWorkspace from '@/pages/sales/PosWorkspace.vue';
 import SaleReceipt from '@/pages/sales/SaleReceipt.vue';
 
@@ -100,6 +101,119 @@ function makeCreditSnapshot(overrides?: Partial<PosBootstrapSnapshot>): PosBoots
         ...overrides,
     };
 }
+
+const rateGuardLines: ClientSaleLineInput[] = [
+    {
+        productId: 1,
+        productName: 'Filete de pollo',
+        unit: 'kg',
+        quantity: '2.000',
+        unitPrice: '10.0000',
+        priceCurrency: 'USD',
+        taxRate: '0.00',
+        isTaxExempt: true,
+    },
+];
+
+describe('posCalculator sin tasa BCV ficticia (C5, C9)', () => {
+    it('no cotiza y no inventa 100,00 Bs/USD cuando la tasa falta, es cero o es inválida', () => {
+        for (const rate of ['', '0', '0.00', 'abc']) {
+            const result = calculateProvisionalSale({
+                exchangeRate: rate,
+                lines: rateGuardLines,
+                payments: [],
+                igtfEnabled: false,
+                igtfRate: '3.00',
+            });
+
+            expect(result.status).toBe('not_quotable');
+            expect(result.hasRate).toBe(false);
+            // Ningún total se calcula con una tasa inventada.
+            expect(result).not.toHaveProperty('totalVes');
+            expect(result).not.toHaveProperty('totalUsd');
+            expect(JSON.stringify(result)).not.toContain('100.00');
+        }
+    });
+
+    it('no cotiza una línea con cantidad no positiva, igual que el servidor', () => {
+        const result = calculateProvisionalSale({
+            exchangeRate: '200.00',
+            lines: [{ ...rateGuardLines[0], quantity: '0.000' }],
+            payments: [],
+            igtfEnabled: false,
+            igtfRate: '3.00',
+        });
+
+        expect(result.status).toBe('not_quotable');
+        expect(result.reason).toBe('invalid_line_quantity');
+        expect(result).not.toHaveProperty('totalVes');
+    });
+
+    it('no cotiza un pago con monto no positivo, igual que el servidor', () => {
+        const result = calculateProvisionalSale({
+            exchangeRate: '200.00',
+            lines: rateGuardLines,
+            payments: [{ paymentMethodId: 1, currency: 'USD', amount: '0.00', appliesIgtf: false }],
+            igtfEnabled: false,
+            igtfRate: '3.00',
+        });
+
+        expect(result.status).toBe('not_quotable');
+        expect(result.reason).toBe('invalid_payment_amount');
+        expect(result).not.toHaveProperty('totalVes');
+    });
+
+    it('mantiene los totales exactos con una tasa válida', () => {
+        const result = calculateProvisionalSale({
+            exchangeRate: '200.00',
+            lines: rateGuardLines,
+            payments: [],
+            igtfEnabled: false,
+            igtfRate: '3.00',
+        });
+
+        expect(result.status).toBe('quoted');
+
+        const quote = result as ClientCalculatedSale;
+        expect(quote.exchangeRate).toBe('200.00');
+        expect(quote.lines[0].lineSubtotalVes).toBe('4000.00');
+        expect(quote.lines[0].lineSubtotalUsd).toBe('20.00');
+        expect(quote.exemptSubtotalVes).toBe('4000.00');
+        expect(quote.totalVes).toBe('4000.00');
+        expect(quote.totalUsd).toBe('20.00');
+        expect(quote.isCovered).toBe(false);
+    });
+});
+
+describe('PosWorkspace sin tasa BCV válida (C5, C9)', () => {
+    beforeEach(async () => {
+        await offlineDb.clearAll();
+        vi.restoreAllMocks();
+    });
+
+    it('muestra un aviso en español y no cotiza la venta cuando falta la tasa', async () => {
+        const snapshot = makeCreditSnapshot({ exchange_rate: null });
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => snapshot }));
+
+        const wrapper = mount(PosWorkspace, {
+            props: {
+                bootstrap: snapshot,
+                auth: { user: { id: 2, name: 'Ana Cajera', permissions: ['pos.sell'] } },
+            },
+        });
+        await flushPromises();
+
+        const notice = wrapper.find('[data-testid="pos-not-quotable"]');
+        expect(notice.exists()).toBe(true);
+        expect(notice.text()).toContain('tasa BCV');
+        expect(notice.text()).toContain('no se puede cotizar');
+        expect(notice.text()).not.toMatch(/BR-|DEC-|C\d/);
+
+        // No se muestra ningún total calculado con una tasa inventada.
+        expect(wrapper.text()).not.toContain('Ref. $');
+        expect(wrapper.text()).not.toContain('Total a cobrar');
+    });
+});
 
 describe('PosWorkspace ventas a crédito online [BR-29][BR-32][BR-22]', () => {
     beforeEach(async () => {

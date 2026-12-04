@@ -18,7 +18,13 @@ import TaxBadge from '@/components/TaxBadge.vue';
 import WeightDisplay from '@/components/WeightDisplay.vue';
 import { formatKg, formatMoney, formatShortDate, formatTime, normalizeDecimal } from '@/lib/format';
 import { clonePlain, offlineDb } from '@/lib/offlineDb';
-import { calculateProvisionalSale, formatScaled, parseScaled } from '@/lib/posCalculator';
+import {
+    calculateProvisionalSale,
+    formatScaled,
+    parseScaled,
+    type ClientCalculatedSale,
+    type ClientSaleNotQuotable,
+} from '@/lib/posCalculator';
 import type {
     CreditOverridePayload,
     CurrencyCode,
@@ -231,7 +237,7 @@ function cartQuantityForProduct(productId: number): number {
     return Number(formatScaled(totalScaled, 3));
 }
 
-const provisionalSale = computed(() => {
+const previewResult = computed(() => {
     const lineInputs = cart.value
         .map((line) => {
             const product = snapshot.value.products.find((p) => p.id === line.productId);
@@ -282,6 +288,33 @@ const provisionalSale = computed(() => {
         paymentCondition: paymentCondition.value,
     });
 });
+
+/** Sin tasa BCV válida (o con entradas que el servidor rechaza) no se cotiza: C5, C9. */
+const canQuote = computed<boolean>(() => previewResult.value.status === 'quoted');
+
+const notQuotable = computed<ClientSaleNotQuotable | null>(() =>
+    previewResult.value.status === 'quoted' ? null : previewResult.value,
+);
+
+const notQuotableMessage = computed<string>(() => {
+    const blocked = notQuotable.value;
+    if (blocked === null) {
+        return '';
+    }
+    if (blocked.reason === 'missing_exchange_rate') {
+        return 'No hay tasa BCV disponible. La venta no se puede cotizar hasta registrar la tasa del día.';
+    }
+    if (blocked.reason === 'invalid_line_quantity') {
+        return `La cantidad de ${blocked.productName ?? 'un artículo'} debe ser mayor a cero.`;
+    }
+
+    return 'El monto de cada pago debe ser mayor a cero.';
+});
+
+/** Cotización completa; `null` mientras la venta no se pueda cotizar. */
+const provisionalSale = computed<ClientCalculatedSale | null>(() =>
+    previewResult.value.status === 'quoted' ? previewResult.value : null,
+);
 
 // Crédito en mostrador (BR-29, BR-32): solo con conexión, permiso y cliente autorizado.
 const canSellCredit = computed<boolean>(() => {
@@ -344,9 +377,13 @@ const exceedsCreditLimit = computed<boolean>(() => {
     if (paymentCondition.value !== 'credit' || creditLimitUsd.value === null) {
         return false;
     }
+    const quote = provisionalSale.value;
+    if (quote === null) {
+        return false;
+    }
     const limit2 = parseScaled(creditLimitUsd.value, 2);
     const balance2 = parseScaled(creditBalanceUsd.value, 2);
-    const financed2 = parseScaled(provisionalSale.value.creditAmountUsd, 2);
+    const financed2 = parseScaled(quote.creditAmountUsd, 2);
 
     return balance2 + financed2 > limit2;
 });
@@ -355,8 +392,12 @@ const creditInitialPaymentCoversTotal = computed<boolean>(() => {
     if (paymentCondition.value !== 'credit') {
         return false;
     }
-    const total2 = parseScaled(provisionalSale.value.totalVes, 2);
-    const paid2 = parseScaled(provisionalSale.value.paidTotalVes, 2);
+    const quote = provisionalSale.value;
+    if (quote === null) {
+        return false;
+    }
+    const total2 = parseScaled(quote.totalVes, 2);
+    const paid2 = parseScaled(quote.paidTotalVes, 2);
 
     return total2 > 0n && paid2 >= total2;
 });
@@ -373,7 +414,7 @@ const canSubmitCheckout = computed<boolean>(() => {
         );
     }
 
-    return provisionalSale.value.isCovered;
+    return provisionalSale.value?.isCovered ?? false;
 });
 
 async function loadCustomerReceivables(customerId: number): Promise<void> {
@@ -497,8 +538,12 @@ const isInvoiceNumberDuplicate = computed(() => {
 });
 
 const coveredPercent = computed(() => {
-    const total = Number(provisionalSale.value.totalVes);
-    const paid = Number(provisionalSale.value.paidTotalVes);
+    const quote = provisionalSale.value;
+    if (quote === null) {
+        return 0;
+    }
+    const total = Number(quote.totalVes);
+    const paid = Number(quote.paidTotalVes);
     if (total <= 0) {
         return 0;
     }
@@ -665,9 +710,13 @@ function fillRemainingForSelectedMethod(): void {
     if (!method) {
         return;
     }
+    const quote = provisionalSale.value;
+    if (quote === null) {
+        return;
+    }
     const remaining = method.currency === 'USD'
-        ? provisionalSale.value.remainingUsd
-        : provisionalSale.value.remainingVes;
+        ? quote.remainingUsd
+        : quote.remainingVes;
 
     paymentAmountInput.value = Number(remaining) > 0 ? remaining.replace('.', ',') : '';
 }
@@ -804,6 +853,12 @@ async function confirmSale(creditOverride: CreditOverridePayload | null = null):
         paymentError.value = 'Debe abrir una sesión de caja antes de confirmar ventas.';
         return;
     }
+
+    const quote = provisionalSale.value;
+    if (quote === null) {
+        paymentError.value = notQuotableMessage.value;
+        return;
+    }
     if (!selectedCustomer.value) {
         paymentError.value = 'Debe seleccionar o registrar un cliente antes de confirmar la venta.';
         customerSheetOpen.value = true;
@@ -823,7 +878,7 @@ async function confirmSale(creditOverride: CreditOverridePayload | null = null):
             paymentError.value = 'El pago inicial cubre el total; cambia la condición a Contado.';
             return;
         }
-    } else if (!provisionalSale.value.isCovered) {
+    } else if (!quote.isCovered) {
         paymentError.value = 'El monto pagado aún no cubre el total de la venta.';
         return;
     }
@@ -841,7 +896,7 @@ async function confirmSale(creditOverride: CreditOverridePayload | null = null):
 
     const clientUuid = generateClientUuid();
     const soldAt = new Date().toISOString();
-    const changeMethodId = Number(provisionalSale.value.changeAmount) > 0
+    const changeMethodId = Number(quote.changeAmount) > 0
         ? resolveChangePaymentMethodId(changeCurrency.value)
         : null;
 
@@ -877,13 +932,13 @@ async function confirmSale(creditOverride: CreditOverridePayload | null = null):
         control_number: ctrlNum || null,
         sold_at: soldAt,
         provisional: {
-            exchange_rate: provisionalSale.value.exchangeRate,
-            total_ves: provisionalSale.value.totalVes,
-            total_usd: provisionalSale.value.totalUsd,
+            exchange_rate: quote.exchangeRate,
+            total_ves: quote.totalVes,
+            total_usd: quote.totalUsd,
         },
     };
 
-    const previewReceipt = buildOfflineReceiptPreview(payload, invNum, ctrlNum);
+    const previewReceipt = buildOfflineReceiptPreview(payload, invNum, ctrlNum, quote);
 
     if (!isOnline.value) {
         await saveOfflineSale(payload, previewReceipt);
@@ -963,8 +1018,8 @@ function buildOfflineReceiptPreview(
     payload: PendingOfflineSalePayload,
     invNum: string,
     ctrlNum: string,
+    calc: ClientCalculatedSale,
 ): PosSaleDto {
-    const calc = provisionalSale.value;
     return {
         code: `LOCAL-${payload.client_uuid.slice(0, 6).toUpperCase()}`,
         client_uuid: payload.client_uuid,
@@ -1639,6 +1694,21 @@ onUnmounted(() => {
                         {{ submitting ? 'Abriendo caja…' : 'Abrir caja y comenzar a vender' }}
                     </AppButton>
                 </div>
+            </section>
+
+            <!--
+                Sin tasa BCV válida (C5, C9) el POS no cotiza: se muestra el aviso en lugar del
+                ticket y del cobro, para no ofrecer totales que el servidor nunca aceptará.
+            -->
+            <section
+                v-else-if="!canQuote && (activeView === 'sell' || activeView === 'checkout')"
+                data-testid="pos-not-quotable"
+                class="mx-auto max-w-lg rounded-[24px] border border-line bg-surface p-6"
+            >
+                <h2 class="font-display text-2xl font-bold text-ink">Venta sin cotizar</h2>
+                <AppNotice tone="error" class="mt-3">
+                    {{ notQuotableMessage }}
+                </AppNotice>
             </section>
 
             <!-- 2. VENTA: CATÁLOGO + PANEL DE TICKET (m-vender.html + d-pos.html) -->
