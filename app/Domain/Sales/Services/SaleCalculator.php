@@ -10,6 +10,7 @@ use App\Domain\Sales\Data\CalculatedSaleLine;
 use App\Domain\Sales\Data\CalculatedSalePayment;
 use App\Domain\Sales\Data\SaleLineInput;
 use App\Domain\Sales\Data\SalePaymentInput;
+use App\Domain\Sales\Enums\PaymentCondition;
 use App\Support\ValueObjects\DecimalScale;
 use App\Support\ValueObjects\Money;
 use App\Support\ValueObjects\UnitAmount;
@@ -42,6 +43,7 @@ class SaleCalculator
         ?string $changeCurrency = 'VES',
         ?int $changePaymentMethodId = null,
         bool $validatePayments = true,
+        PaymentCondition $paymentCondition = PaymentCondition::Cash,
     ): CalculatedSale {
         if ($lines === []) {
             throw new InvalidArgumentException('La venta debe tener al menos un artículo.');
@@ -145,6 +147,43 @@ class SaleCalculator
         $totalVes = $preIgtfTotalVes->add($igtfAmountVes);
         $totalUsd = Money::rounded($totalVes->div($rateStr, 10));
 
+        if ($paymentCondition === PaymentCondition::Credit) {
+            if ($paidTotalVes->compareTo($totalVes) >= 0) {
+                throw new InvalidArgumentException('Si el pago inicial cubre el total, registre la venta de contado.');
+            }
+
+            $creditVes = $totalVes->sub($paidTotalVes);
+            $creditAmountUsd = $paidTotalVes->compareTo(Money::zero()) === 0
+                ? $totalUsd
+                : Money::rounded($creditVes->div($rateStr, 10));
+
+            return new CalculatedSale(
+                exchangeRate: $rateStr,
+                lines: $calculatedLines,
+                payments: $calculatedPayments,
+                exemptSubtotalVes: $exemptSubtotalVes,
+                exemptSubtotalUsd: $exemptSubtotalUsd,
+                taxableSubtotalVes: $taxableSubtotalVes,
+                taxableSubtotalUsd: $taxableSubtotalUsd,
+                taxTotalVes: $taxTotalVes,
+                taxTotalUsd: $taxTotalUsd,
+                taxBreakdown: $taxBreakdown,
+                igtfRate: $normalizedIgtfRate,
+                igtfBaseVes: $igtfBaseVes,
+                igtfAmountVes: $igtfAmountVes,
+                igtfAmountUsd: $igtfAmountUsd,
+                totalVes: $totalVes,
+                totalUsd: $totalUsd,
+                paidTotalVes: $paidTotalVes,
+                changeAmount: Money::zero(),
+                changeCurrency: null,
+                changePaymentMethodId: null,
+                changeEquivalentVes: Money::zero(),
+                changeEquivalentUsd: Money::zero(),
+                creditAmountUsd: $creditAmountUsd,
+            );
+        }
+
         if ($validatePayments) {
             if ($calculatedPayments === []) {
                 throw new InvalidArgumentException('Debe registrar al menos un método de pago.');
@@ -206,6 +245,7 @@ class SaleCalculator
             changePaymentMethodId: $effectiveChangeMethodId,
             changeEquivalentVes: $changeEquivalentVes,
             changeEquivalentUsd: $changeEquivalentUsd,
+            creditAmountUsd: Money::zero(),
         );
     }
 

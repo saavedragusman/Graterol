@@ -15,28 +15,36 @@ use App\Domain\Sales\Data\SaleLineInput;
 use App\Domain\Sales\Data\SalePaymentInput;
 use App\Domain\Sales\Enums\CashSessionStatus;
 use App\Domain\Sales\Enums\CustomerType;
+use App\Domain\Sales\Enums\PaymentCondition;
 use App\Domain\Sales\Enums\SaleStatus;
+use App\Domain\Sales\Exceptions\CreditLimitExceededException;
 use App\Domain\Sales\Models\CashSession;
 use App\Domain\Sales\Models\Customer;
 use App\Domain\Sales\Models\Sale;
 use App\Domain\Sales\Models\SaleLine;
 use App\Domain\Sales\Models\SalePayment;
+use App\Domain\Sales\Queries\CustomerReceivablesQuery;
 use App\Domain\Sales\Services\SaleCalculator;
 use App\Domain\Settings\CompanySettings;
+use App\Domain\Settings\Models\AuditLog;
 use App\Domain\Settings\Models\ExchangeRate;
 use App\Domain\Settings\Models\PaymentMethod;
+use App\Domain\Settings\PermissionKey;
+use App\Models\User;
+use App\Support\DisplayTimezone;
 use App\Support\ValueObjects\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 use RuntimeException;
 
 /**
- * BR-18 a BR-26 / C5 / C11: registra una venta de contado (online o sincronizada offline).
+ * BR-18 a BR-26 / BR-29 / BR-32 / C5 / C11 / C15: registra una venta (contado online/offline o crédito online).
  *
  * - Idempotencia estricta por `client_uuid` (BR-26): nunca duplica venta ni kardex.
- * - Autoridad en servidor (C5): recalcula precios, tasa BCV, impuestos, IGTF y vuelto.
+ * - Autoridad en servidor (C5): recalcula precios, tasa BCV, impuestos, IGTF, vuelto y saldo de crédito.
  * - Si viene offline y difiere de los totales provisionales, registra `has_sync_discrepancy = true`
  *   y el detalle exacto en `sync_discrepancy_details` sin detener la caja.
  */
@@ -48,6 +56,7 @@ class CreateSaleAction
         private readonly RegisterManualInvoiceAction $registerManualInvoice,
         private readonly UpsertCustomerAction $upsertCustomer,
         private readonly CompanySettings $settings,
+        private readonly CustomerReceivablesQuery $receivables = new CustomerReceivablesQuery,
     ) {}
 
     /**
@@ -57,6 +66,8 @@ class CreateSaleAction
      *     customer_id?: int|null,
      *     customer?: array{type: string, document_id: string, name: string, phone?: ?string, address?: ?string}|null,
      *     price_list?: string|null,
+     *     payment_condition?: string|null,
+     *     credit_override?: array{approved?: bool, email?: ?string, password?: ?string, reason?: ?string}|null,
      *     lines: list<array{product_id: int, quantity: string, scale_barcode?: ?string}>,
      *     payments: list<array{payment_method_id: int, amount: string, reference?: ?string}>,
      *     change_currency?: string|null,
@@ -79,6 +90,18 @@ class CreateSaleAction
         }
 
         $createdOffline = (bool) ($data['created_offline'] ?? false);
+        $paymentCondition = PaymentCondition::tryFrom((string) ($data['payment_condition'] ?? PaymentCondition::Cash->value))
+            ?? throw new InvalidArgumentException('Condición de pago inválida.');
+
+        if ($paymentCondition === PaymentCondition::Credit && $createdOffline) {
+            throw new InvalidArgumentException('Las ventas a crédito requieren conexión a internet; sin internet solo se vende de contado.');
+        }
+
+        $actor = User::find($userId);
+        if ($paymentCondition === PaymentCondition::Credit && ($actor === null || ! $actor->hasPermission(PermissionKey::SalesCreditSell->value))) {
+            throw new RuntimeException('No tiene permiso para realizar ventas a crédito.');
+        }
+
         $priceList = PriceList::tryFrom((string) ($data['price_list'] ?? PriceList::Detail->value))
             ?? PriceList::Detail;
 
@@ -97,8 +120,10 @@ class CreateSaleAction
         return DB::transaction(function () use (
             $data,
             $userId,
+            $actor,
             $clientUuid,
             $createdOffline,
+            $paymentCondition,
             $priceList,
             $invoiceNumber,
             $controlNumber,
@@ -131,6 +156,23 @@ class CreateSaleAction
             $rateDate = $exchangeRateModel->effective_at->toDateString();
 
             $customerId = $this->resolveCustomerId($data);
+
+            /** @var Customer $customer */
+            $customer = Customer::query()
+                ->whereKey($customerId)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($paymentCondition === PaymentCondition::Credit) {
+                if (! $customer->is_active) {
+                    throw new InvalidArgumentException('El cliente seleccionado está inactivo y no puede comprar a crédito.');
+                }
+
+                if (! $customer->credit_authorized || $customer->credit_term_days < 1) {
+                    throw new InvalidArgumentException('El cliente seleccionado no está autorizado para comprar a crédito.');
+                }
+            }
+
             $lineInputs = $this->buildLineInputs($data['lines'], $priceList);
             $paymentInputs = $this->buildPaymentInputs($data['payments']);
 
@@ -151,8 +193,9 @@ class CreateSaleAction
                 igtfRate: $this->settings->igtfRate(),
                 changeCurrency: $changeCurrency,
                 changePaymentMethodId: $changeMethodId,
-                // Online exige pagos >= total; offline nunca se pierde (registra discrepancia).
-                validatePayments: ! $createdOffline,
+                // Online contado exige pagos >= total; offline nunca se pierde; crédito valida en SaleCalculator.
+                validatePayments: ! $createdOffline && $paymentCondition === PaymentCondition::Cash,
+                paymentCondition: $paymentCondition,
             );
 
             if ($createdOffline && $calculated->payments === []) {
@@ -161,6 +204,7 @@ class CreateSaleAction
 
             if (
                 ! $createdOffline
+                && $paymentCondition === PaymentCondition::Cash
                 && $calculated->changeEquivalentVes->compareTo(Money::zero()) > 0
                 && $calculated->changePaymentMethodId === null
             ) {
@@ -169,11 +213,55 @@ class CreateSaleAction
                 );
             }
 
-            $discrepancy = $this->detectDiscrepancy($createdOffline, $data['provisional'] ?? null, $calculated);
-
             $soldAt = isset($data['sold_at']) && trim((string) $data['sold_at']) !== ''
                 ? CarbonImmutable::parse((string) $data['sold_at'])->utc()
                 : CarbonImmutable::now('UTC');
+
+            $creditDueAt = null;
+            $overrideApprover = null;
+            $overrideReason = null;
+            $overrideAuditBefore = null;
+            $overrideAuditAfter = null;
+
+            if ($paymentCondition === PaymentCondition::Credit) {
+                $creditDueAt = $soldAt
+                    ->setTimezone(DisplayTimezone::CARACAS)
+                    ->addDays($customer->credit_term_days)
+                    ->toDateString();
+
+                if ($customer->credit_limit_usd !== null) {
+                    $currentBalance = $this->receivables->balanceForCustomer($customer->id);
+                    $limit = Money::fromString((string) $customer->credit_limit_usd);
+                    $projected = $currentBalance->add($calculated->creditAmountUsd);
+
+                    if ($projected->compareTo($limit) > 0) {
+                        $overrideData = is_array($data['credit_override'] ?? null) ? $data['credit_override'] : null;
+
+                        if ($overrideData === null || ! ((bool) ($overrideData['approved'] ?? false))) {
+                            throw new CreditLimitExceededException(
+                                currentBalanceUsd: $currentBalance,
+                                creditLimitUsd: $limit,
+                                projectedBalanceUsd: $projected,
+                                excessUsd: $projected->sub($limit),
+                            );
+                        }
+
+                        $overrideApprover = $this->resolveOverrideApprover($actor, $overrideData);
+                        $rawReason = isset($overrideData['reason']) ? trim((string) $overrideData['reason']) : '';
+                        $overrideReason = $rawReason !== '' ? $rawReason : 'Autorización de exceso de límite';
+                        $overrideAuditBefore = [
+                            'current_balance_usd' => $currentBalance->toInternalString(),
+                            'credit_limit_usd' => $limit->toInternalString(),
+                        ];
+                        $overrideAuditAfter = [
+                            'credit_amount_usd' => $calculated->creditAmountUsd->toInternalString(),
+                            'projected_balance_usd' => $projected->toInternalString(),
+                        ];
+                    }
+                }
+            }
+
+            $discrepancy = $this->detectDiscrepancy($createdOffline, $data['provisional'] ?? null, $calculated);
 
             $saleCode = $this->nextSaleCode();
 
@@ -184,7 +272,7 @@ class CreateSaleAction
                 'user_id' => $userId,
                 'customer_id' => $customerId,
                 'price_list' => $priceList->value,
-                'payment_condition' => 'cash',
+                'payment_condition' => $paymentCondition->value,
                 'status' => SaleStatus::Confirmed,
                 'currency' => 'VES',
                 'exchange_rate' => $calculated->exchangeRate,
@@ -203,6 +291,10 @@ class CreateSaleAction
                 'total_ves' => $calculated->totalVes->toInternalString(),
                 'total_usd' => $calculated->totalUsd->toInternalString(),
                 'total_cost' => '0.00',
+                'credit_amount_usd' => $calculated->creditAmountUsd->toInternalString(),
+                'credit_due_at' => $creditDueAt,
+                'credit_override_by' => $overrideApprover?->id,
+                'credit_override_reason' => $overrideReason,
                 'paid_total_ves' => $calculated->paidTotalVes->toInternalString(),
                 'change_amount' => $calculated->changeAmount->toInternalString(),
                 'change_currency' => $calculated->changeCurrency,
@@ -286,12 +378,55 @@ class CreateSaleAction
                 );
             }
 
+            if ($overrideApprover !== null) {
+                AuditLog::create([
+                    'auditable_type' => 'sale',
+                    'auditable_id' => $sale->id,
+                    'action' => 'credit_limit_overridden',
+                    'user_id' => $overrideApprover->id,
+                    'reason' => $overrideReason,
+                    'before' => $overrideAuditBefore,
+                    'after' => $overrideAuditAfter,
+                ]);
+            }
+
             return new CreateSaleResult(
                 sale: $sale->load(['lines', 'payments.paymentMethod', 'customer', 'fiscalDocument', 'user']),
                 wasDuplicate: false,
                 fiscalDocument: $fiscalDocument,
             );
         });
+    }
+
+    /**
+     * BR-32 / DEC-01 (A): verifica permiso de aprobación del usuario actual o credenciales
+     * activas del supervisor que autoriza el exceso de límite de crédito.
+     *
+     * @param  array<string, mixed>  $overrideData
+     */
+    private function resolveOverrideApprover(?User $actor, array $overrideData): User
+    {
+        $email = isset($overrideData['email']) ? mb_strtolower(trim((string) $overrideData['email'])) : '';
+        $password = isset($overrideData['password']) ? (string) $overrideData['password'] : '';
+
+        if ($email === '' && $password === '' && $actor !== null && $actor->is_active && $actor->hasPermission(PermissionKey::SalesCreditOverride->value)) {
+            return $actor;
+        }
+
+        if ($email === '' || $password === '') {
+            throw new RuntimeException('Debe indicar el correo y la contraseña de un usuario autorizado para aprobar el exceso de límite.');
+        }
+
+        $approver = User::query()
+            ->whereRaw('lower(email) = ?', [$email])
+            ->where('is_active', true)
+            ->first();
+
+        if ($approver === null || ! Hash::check($password, $approver->password) || ! $approver->hasPermission(PermissionKey::SalesCreditOverride->value)) {
+            throw new RuntimeException('Credenciales inválidas o el usuario no tiene permiso para autorizar excesos de límite de crédito.');
+        }
+
+        return $approver;
     }
 
     private function resolveCashSession(?int $cashSessionId, int $userId): CashSession
