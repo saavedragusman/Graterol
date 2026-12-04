@@ -25,7 +25,7 @@
                 {{ $detail['code'] }}
             </strong>
             <p class="text-xs text-ink-muted dark:text-gray-400">
-                {{ $detail['soldAt'] }} · Cajero: {{ $detail['cashierName'] }} · Lista {{ $detail['priceListLabel'] }}
+                {{ $detail['soldAt'] }} · Cajero: {{ $detail['cashierName'] }} · Lista {{ $detail['priceListLabel'] }} · {{ $detail['paymentConditionLabel'] }}
             </p>
             <div class="flex flex-wrap gap-1.5">
                 @if ($detail['createdOffline'])
@@ -147,6 +147,27 @@
         <div role="alert" class="flex items-start gap-2.5 rounded-[14px] bg-brand-soft px-4 py-3 text-sm font-semibold text-brand dark:bg-red-950/40 dark:text-red-300">
             <x-filament::icon icon="heroicon-o-archive-box-x-mark" class="mt-0.5 h-5 w-5 shrink-0" />
             <p>Ajuste de inventario pendiente: esta venta sin conexión se sincronizó cuando un producto no tenía stock suficiente o lote activo.</p>
+        </div>
+    @endif
+
+    @if ($detail['isCredit'])
+        <div class="flex flex-wrap items-center justify-between gap-3 rounded-[14px] bg-warning-soft px-4 py-3 text-sm text-warning dark:bg-amber-950/40 dark:text-amber-200">
+            <div class="flex flex-col gap-0.5 tabular-nums">
+                <span class="font-bold">
+                    Venta a crédito · Financiado: {{ $detail['creditAmountUsd'] }} · Saldo pendiente: {{ $detail['creditPendingUsd'] }}
+                </span>
+                <span class="text-xs">
+                    @if ($detail['creditDueAt']) Vence el {{ $detail['creditDueAt'] }}. @endif
+                    @if ($detail['creditOverrideBy'])
+                        Límite excedido autorizado por {{ $detail['creditOverrideBy'] }}@if ($detail['creditOverrideReason']) ({{ $detail['creditOverrideReason'] }})@endif.
+                    @endif
+                </span>
+            </div>
+            @if ($detail['customerStatementUrl'] && \Illuminate\Support\Facades\Gate::allows('viewAny', \App\Domain\Sales\Models\CustomerPayment::class))
+                <a href="{{ $detail['customerStatementUrl'] }}" class="inline-flex min-h-9 items-center rounded-lg bg-surface px-3 py-1.5 text-xs font-bold text-ink ring-1 ring-line hover:bg-canvas dark:bg-gray-900 dark:text-white dark:ring-white/15">
+                    Ver estado de cuenta
+                </a>
+            @endif
         </div>
     @endif
 
