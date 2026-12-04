@@ -46,12 +46,12 @@ Cada regla se verifica con un test Pest que lleva su ID (C16). `[abierto]` = pen
 - **BR-26** El POS vende sin internet con su copia local de catálogo, precios y tasa del día, que se actualiza cada vez que hay conexión. Cada venta hecha sin conexión lleva un identificador único generado en el dispositivo y queda en cola. Al volver la conexión se sincroniza: el servidor recalcula (C5), registra cualquier diferencia de precio o tasa, y nunca duplica una venta. No se puede cerrar caja mientras haya ventas pendientes de sincronizar.
 
 ## Cuentas por cobrar
-- **BR-29** Solo se vende a crédito a clientes registrados y autorizados, cada uno con límite de crédito en USD y días de plazo. La venta puede ser a crédito total o con un pago inicial. Vender a crédito requiere un permiso propio. La venta a crédito necesita conexión: sin internet solo se vende de contado.
+- **BR-29** Solo se vende a crédito a clientes registrados y autorizados, cada uno con días de plazo y un límite de crédito en USD opcional (si no se fija, no bloquea por monto). La venta puede ser a crédito total o con un pago inicial. Vender a crédito requiere un permiso propio. La venta a crédito necesita conexión: sin internet solo se vende de contado. Enmendada por DEC-06 (A), 2026-12-04.
 - **BR-30** La deuda se registra en USD. Un abono en Bs se convierte a la tasa BCV del día del abono, y esa tasa queda guardada en el abono.
 - **BR-31** Los abonos pueden ser parciales, con cualquier método de pago y en cualquier moneda, hasta saldar la deuda. Se aplican primero a la venta a crédito más antigua, salvo que se elija una venta específica. Un abono no puede superar el saldo pendiente del cliente.
-- **BR-32** Si una venta a crédito haría superar el límite del cliente, se bloquea; solo un usuario con el permiso de autorización puede aprobarla, y la aprobación queda auditada. Al vencer el plazo se genera una alerta, sin bloquear al cliente.
+- **BR-32** Si el cliente tiene límite de crédito configurado y una venta a crédito haría superarlo, se bloquea; solo un usuario con el permiso de autorización puede aprobarla, y la aprobación queda auditada. Al vencer el plazo se genera una alerta, sin bloquear al cliente. Enmendada por DEC-06 (A), 2026-12-04.
 - **BR-33** No hay intereses ni recargos por mora.
-- **BR-34** Los abonos se pueden registrar sin conexión y se sincronizan como las ventas (BR-26). Los abonos cobrados entran en el cierre de caja de su método de pago (BR-21).
+- **BR-34** Los abonos se registran únicamente desde la oficina (con conexión) y no entran en el cierre de caja del POS, manteniendo separada la cobranza de clientes de las operaciones de mostrador. Enmendada por DEC-02, 2026-12-04.
 - **BR-35** Cada cliente tiene estado de cuenta (ventas a crédito, abonos y saldo). El reporte de cuentas por cobrar agrupa los saldos por antigüedad: al día, 1–15, 16–30 y más de 30 días vencidos.
 
 ## Reportes
