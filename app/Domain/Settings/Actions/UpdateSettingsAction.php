@@ -71,6 +71,18 @@ class UpdateSettingsAction
             CompanySettings::IGTF_ENABLED,
             CompanySettings::REQUIRE_MANUAL_INVOICE => $this->booleanString($value),
             CompanySettings::SCALE_EAN13_PREFIX => $this->ean13Prefix($value),
+            CompanySettings::SOLD_AT_MAX_AGE_DAYS => $this->integerInRange(
+                $value,
+                1,
+                CompanySettings::SOLD_AT_MAX_AGE_DAYS_LIMIT,
+                'La antigüedad máxima de la venta debe ser un número entero de días entre 1 y '.CompanySettings::SOLD_AT_MAX_AGE_DAYS_LIMIT.'.',
+            ),
+            CompanySettings::SOLD_AT_CLOCK_TOLERANCE_MINUTES => $this->integerInRange(
+                $value,
+                0,
+                CompanySettings::SOLD_AT_CLOCK_TOLERANCE_MINUTES_LIMIT,
+                'La tolerancia de reloj debe ser un número entero de minutos entre 0 y '.CompanySettings::SOLD_AT_CLOCK_TOLERANCE_MINUTES_LIMIT.'.',
+            ),
             default => throw new InvalidArgumentException("Configuración desconocida: {$key}"),
         };
     }
@@ -141,6 +153,26 @@ class UpdateSettingsAction
         }
 
         return $prefix;
+    }
+
+    /**
+     * DEC-12: umbrales numéricos de sanidad. Se normaliza a entero sin ceros a la izquierda.
+     */
+    private function integerInRange(?string $value, int $min, int $max, string $message): string
+    {
+        $digits = trim((string) $value);
+
+        if (preg_match('/^\d{1,4}\z/', $digits) !== 1) {
+            throw new InvalidArgumentException($message);
+        }
+
+        $number = (int) $digits;
+
+        if ($number < $min || $number > $max) {
+            throw new InvalidArgumentException($message);
+        }
+
+        return (string) $number;
     }
 
     private function color(string $key, ?string $value): string

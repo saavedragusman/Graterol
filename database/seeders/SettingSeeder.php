@@ -34,6 +34,9 @@ class SettingSeeder extends Seeder
             CompanySettings::IGTF_RATE => CompanySettings::DEFAULT_IGTF_RATE,
             CompanySettings::SCALE_EAN13_PREFIX => CompanySettings::DEFAULT_SCALE_EAN13_PREFIX,
             CompanySettings::REQUIRE_MANUAL_INVOICE => CompanySettings::DEFAULT_REQUIRE_MANUAL_INVOICE,
+            // M5b (DEC-12): ventana de sanidad de `sold_at`; los valores de DEC-09 por defecto.
+            CompanySettings::SOLD_AT_MAX_AGE_DAYS => (string) CompanySettings::DEFAULT_SOLD_AT_MAX_AGE_DAYS,
+            CompanySettings::SOLD_AT_CLOCK_TOLERANCE_MINUTES => (string) CompanySettings::DEFAULT_SOLD_AT_CLOCK_TOLERANCE_MINUTES,
         ];
 
         foreach ($defaults as $key => $value) {

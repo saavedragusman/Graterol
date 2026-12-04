@@ -53,6 +53,8 @@ class ManageCompanySettings extends Page
         'default_currency' => CompanySettings::DEFAULT_CURRENCY,
         'scale_ean13_prefix' => CompanySettings::SCALE_EAN13_PREFIX,
         'require_manual_invoice_on_sale' => CompanySettings::REQUIRE_MANUAL_INVOICE,
+        'sold_at_max_age_days' => CompanySettings::SOLD_AT_MAX_AGE_DAYS,
+        'sold_at_clock_tolerance_minutes' => CompanySettings::SOLD_AT_CLOCK_TOLERANCE_MINUTES,
     ];
 
     /** @var list<string> */
@@ -182,6 +184,20 @@ class ManageCompanySettings extends Page
                                         Toggle::make('require_manual_invoice_on_sale')
                                             ->label('Exigir factura manual al cobrar')
                                             ->helperText('Desactivado por defecto: el n.º de talonario es opcional.'),
+                                        TextInput::make('sold_at_max_age_days')
+                                            ->label('Antigüedad máxima de la venta (días)')
+                                            ->helperText('Hasta cuántos días atrás puede fecharse una venta (por defecto 7).')
+                                            ->required()
+                                            ->integer()
+                                            ->minValue(1)
+                                            ->maxValue(CompanySettings::SOLD_AT_MAX_AGE_DAYS_LIMIT),
+                                        TextInput::make('sold_at_clock_tolerance_minutes')
+                                            ->label('Tolerancia de reloj (minutos)')
+                                            ->helperText('Adelanto de reloj aceptado sin rechazar la venta (por defecto 5).')
+                                            ->required()
+                                            ->integer()
+                                            ->minValue(0)
+                                            ->maxValue(CompanySettings::SOLD_AT_CLOCK_TOLERANCE_MINUTES_LIMIT),
                                     ]),
                                 Section::make('Monedas y despiece')
                                     ->columns(['default' => 1, 'sm' => 2])
@@ -234,6 +250,9 @@ class ManageCompanySettings extends Page
 
             if (in_array($field, self::BOOLEAN_FIELDS, true)) {
                 $serialized = $raw ? 'true' : 'false';
+            } elseif (is_int($raw)) {
+                // Un campo `integer()` emite int (NumberStateCast); settings guarda texto.
+                $serialized = (string) $raw;
             } else {
                 $serialized = is_string($raw) && $raw !== '' ? $raw : null;
             }

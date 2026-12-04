@@ -53,6 +53,11 @@ class CompanySettings
     // M5 (BR-25, DEC-07): factura manual opcional por defecto.
     public const REQUIRE_MANUAL_INVOICE = 'fiscal.require_manual_invoice_on_sale';
 
+    // M5b (DEC-12): ventana de sanidad de `sold_at` en el registro de ventas.
+    public const SOLD_AT_MAX_AGE_DAYS = 'sales.sold_at_max_age_days';
+
+    public const SOLD_AT_CLOCK_TOLERANCE_MINUTES = 'sales.sold_at_clock_tolerance_minutes';
+
     /** @var list<string> */
     public const CURRENCIES = ['USD', 'VES'];
 
@@ -76,6 +81,21 @@ class CompanySettings
 
     public const DEFAULT_REQUIRE_MANUAL_INVOICE = 'false';
 
+    // DEC-09 (enmendada) fijó estos valores; DEC-12 los deja configurables sin cambiar el comportamiento.
+    public const DEFAULT_SOLD_AT_MAX_AGE_DAYS = 7;
+
+    public const DEFAULT_SOLD_AT_CLOCK_TOLERANCE_MINUTES = 5;
+
+    /**
+     * Límites técnicos de sanidad —no regla de negocio—: la antigüedad nunca es cero (rechazaría
+     * toda venta fechada antes de este instante) ni supera un año, que ya desborda cualquier
+     * sincronización offline razonable; la tolerancia admite desde 0 minutos (reloj exacto) hasta
+     * dos horas de adelanto de reloj, muy por encima de cualquier desfase real de un POS.
+     */
+    public const SOLD_AT_MAX_AGE_DAYS_LIMIT = 365;
+
+    public const SOLD_AT_CLOCK_TOLERANCE_MINUTES_LIMIT = 120;
+
     public const LOGO_DIRECTORY = 'branding';
 
     // \z y no $: $ acepta un salto de línea final.
@@ -98,6 +118,8 @@ class CompanySettings
         self::IGTF_RATE,
         self::SCALE_EAN13_PREFIX,
         self::REQUIRE_MANUAL_INVOICE,
+        self::SOLD_AT_MAX_AGE_DAYS,
+        self::SOLD_AT_CLOCK_TOLERANCE_MINUTES,
     ];
 
     /** @var array<string, string>|null */
@@ -145,6 +167,28 @@ class CompanySettings
     public function requireManualInvoiceOnSale(): bool
     {
         return $this->get(self::REQUIRE_MANUAL_INVOICE) === 'true';
+    }
+
+    /** DEC-12: antigüedad máxima de `sold_at` en días, 7 por defecto. */
+    public function soldAtMaxAgeDays(): int
+    {
+        return $this->boundedInt(
+            self::SOLD_AT_MAX_AGE_DAYS,
+            1,
+            self::SOLD_AT_MAX_AGE_DAYS_LIMIT,
+            self::DEFAULT_SOLD_AT_MAX_AGE_DAYS,
+        );
+    }
+
+    /** DEC-12: tolerancia de reloj de `sold_at` en minutos, 5 por defecto. */
+    public function soldAtClockToleranceMinutes(): int
+    {
+        return $this->boundedInt(
+            self::SOLD_AT_CLOCK_TOLERANCE_MINUTES,
+            0,
+            self::SOLD_AT_CLOCK_TOLERANCE_MINUTES_LIMIT,
+            self::DEFAULT_SOLD_AT_CLOCK_TOLERANCE_MINUTES,
+        );
     }
 
     public function brandColor(): string
@@ -220,6 +264,8 @@ class CompanySettings
             self::IGTF_RATE => $this->igtfRate(),
             self::SCALE_EAN13_PREFIX => $this->scaleEan13Prefix(),
             self::REQUIRE_MANUAL_INVOICE => $this->requireManualInvoiceOnSale() ? 'true' : 'false',
+            self::SOLD_AT_MAX_AGE_DAYS => (string) $this->soldAtMaxAgeDays(),
+            self::SOLD_AT_CLOCK_TOLERANCE_MINUTES => (string) $this->soldAtClockToleranceMinutes(),
         ];
     }
 
@@ -236,6 +282,23 @@ class CompanySettings
      * El color termina en CSS del layout y en la paleta del panel: si la fila
      * no tiene formato #RRGGBB (escrita fuera de UpdateSettingsAction), se usa el valor por defecto.
      */
+    /**
+     * Entero dentro de rango; una fila escrita fuera de UpdateSettingsAction con otro contenido
+     * (texto, negativo, fuera de límites) usa el valor por defecto.
+     */
+    private function boundedInt(string $key, int $min, int $max, int $default): int
+    {
+        $value = $this->get($key);
+
+        if ($value === null || preg_match('/^\d{1,4}\z/', $value) !== 1) {
+            return $default;
+        }
+
+        $number = (int) $value;
+
+        return $number >= $min && $number <= $max ? $number : $default;
+    }
+
     private function color(string $key, string $default): string
     {
         $value = $this->get($key);

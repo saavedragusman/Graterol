@@ -21,11 +21,14 @@ use App\Domain\Sales\Exceptions\CreditLimitExceededException;
 use App\Domain\Sales\Models\Sale;
 use App\Domain\Sales\Queries\CustomerReceivablesQuery;
 use App\Domain\Sales\Services\CashSessionExpectedCalculator;
+use App\Domain\Settings\Actions\UpdateSettingsAction;
+use App\Domain\Settings\CompanySettings;
 use App\Domain\Settings\Models\AuditLog;
 use App\Domain\Settings\Models\ExchangeRate;
 use App\Domain\Settings\Models\PaymentMethod;
 use App\Domain\Settings\Models\Permission;
 use App\Domain\Settings\Models\Role;
+use App\Domain\Settings\Models\Setting;
 use App\Domain\Settings\PermissionKey;
 use App\Models\User;
 use App\Support\DisplayTimezone;
@@ -753,4 +756,138 @@ it('serializes the sale code correlative with an advisory lock instead of LOCK T
         ->and(collect($statements)->contains(
             fn (string $sql): bool => str_contains($sql, 'pg_advisory_xact_lock')
         ))->toBeTrue();
+});
+
+/**
+ * DEC-12 (A): la ventana de sanidad de `sold_at` no es una constante en el código; es
+ * configuración por instalación (C6) con los valores de DEC-09 como valor por defecto: 7 días de
+ * antigüedad máxima y 5 minutos de tolerancia de reloj.
+ */
+it('reads the sold_at window from configuration with 7 days and 5 minutes as defaults [C5][C6][DEC-09]', function () {
+    $company = app(CompanySettings::class);
+
+    expect($company->soldAtMaxAgeDays())->toBe(7)
+        ->and($company->soldAtClockToleranceMinutes())->toBe(5);
+});
+
+/**
+ * DEC-12: con la antigüedad máxima configurada en 2 días, una venta de hace 3 días se rechaza y una
+ * de hace 1 día se registra. El mensaje nombra el límite configurado, no una constante.
+ */
+it('rejects a sold_at older than the configured maximum age and accepts one inside it [C5][C6][DEC-09]', function () {
+    $cashier = makeCreditCashier();
+    [$product, $session] = setupCreditSaleFixture($cashier);
+    $cashVes = PaymentMethod::where('code', 'cash_ves')->firstOrFail();
+
+    app(UpdateSettingsAction::class)->execute([CompanySettings::SOLD_AT_MAX_AGE_DAYS => '2'], null);
+
+    $cashSale = fn (string $soldAt): array => [
+        'cash_session_id' => $session->id,
+        'customer' => [
+            'type' => CustomerType::FinalConsumer->value,
+            'document_id' => 'V-18999005',
+            'name' => 'Cliente Antiguedad Configurada',
+        ],
+        'lines' => [['product_id' => $product->id, 'quantity' => '1.000']],
+        'payments' => [['payment_method_id' => $cashVes->id, 'amount' => '2000.00']],
+        'sold_at' => $soldAt,
+    ];
+
+    // 3 días atrás: fuera de la ventana configurada de 2 días; no se crea la venta ni se mueve el kardex.
+    expect(fn () => app(CreateSaleAction::class)->execute(
+        $cashSale(CarbonImmutable::now('UTC')->subDays(3)->toIso8601String()),
+        $cashier->id,
+    ))->toThrow(InvalidArgumentException::class, 'La fecha de la venta no puede tener más de 2 días de antigüedad');
+
+    expect(Sale::query()->count())->toBe(0)
+        ->and(InventoryMovement::query()->where('type', MovementType::SaleOut->value)->count())->toBe(0);
+
+    // 1 día atrás: dentro de la ventana configurada, la venta se registra con normalidad.
+    $sale = app(CreateSaleAction::class)->execute(
+        $cashSale(CarbonImmutable::now('UTC')->subDay()->toIso8601String()),
+        $cashier->id,
+    )->sale;
+
+    expect($sale->id)->not->toBeNull()
+        ->and((string) $sale->total_ves)->toBe('2000.00');
+});
+
+/**
+ * DEC-12: con la tolerancia de reloj configurada en 0 minutos no se admite ningún adelanto, ni
+ * siquiera de un minuto, y la venta no se crea.
+ */
+it('rejects a sold_at one minute in the future when the clock tolerance is configured to zero [C5][C6][DEC-09]', function () {
+    $cashier = makeCreditCashier();
+    [$product, $session] = setupCreditSaleFixture($cashier);
+    $cashVes = PaymentMethod::where('code', 'cash_ves')->firstOrFail();
+
+    app(UpdateSettingsAction::class)->execute([CompanySettings::SOLD_AT_CLOCK_TOLERANCE_MINUTES => '0'], null);
+
+    $cashSale = fn (string $soldAt): array => [
+        'cash_session_id' => $session->id,
+        'customer' => [
+            'type' => CustomerType::FinalConsumer->value,
+            'document_id' => 'V-18999006',
+            'name' => 'Cliente Tolerancia Cero',
+        ],
+        'lines' => [['product_id' => $product->id, 'quantity' => '1.000']],
+        'payments' => [['payment_method_id' => $cashVes->id, 'amount' => '2000.00']],
+        'sold_at' => $soldAt,
+    ];
+
+    expect(fn () => app(CreateSaleAction::class)->execute(
+        $cashSale(CarbonImmutable::now('UTC')->addMinute()->toIso8601String()),
+        $cashier->id,
+    ))->toThrow(InvalidArgumentException::class, 'La fecha de la venta no puede ser futura. Verifique la fecha y la hora del equipo y vuelva a intentarlo.');
+
+    expect(Sale::query()->count())->toBe(0);
+
+    // Un minuto en el pasado sigue siendo válido: la tolerancia sólo acota el futuro.
+    $sale = app(CreateSaleAction::class)->execute(
+        $cashSale(CarbonImmutable::now('UTC')->subMinute()->toIso8601String()),
+        $cashier->id,
+    )->sale;
+
+    expect($sale->id)->not->toBeNull();
+});
+
+/**
+ * DEC-12: una fila escrita fuera de UpdateSettingsAction (edición directa en la base) no debe
+ * romper la venta; el sistema cae al valor por defecto de cada umbral, como el resto de la
+ * configuración de empresa (CompanySettings::boundedInt).
+ */
+it('falls back to the default sold_at window when the stored configuration is invalid [C5][C6][DEC-09]', function () {
+    $cashier = makeCreditCashier();
+    [$product, $session] = setupCreditSaleFixture($cashier);
+    $cashVes = PaymentMethod::where('code', 'cash_ves')->firstOrFail();
+
+    Setting::where('key', CompanySettings::SOLD_AT_MAX_AGE_DAYS)->update(['value' => 'siete']);
+    Setting::where('key', CompanySettings::SOLD_AT_CLOCK_TOLERANCE_MINUTES)->update(['value' => '-5']);
+    app()->forgetInstance(CompanySettings::class);
+
+    $cashSale = fn (string $soldAt): array => [
+        'cash_session_id' => $session->id,
+        'customer' => [
+            'type' => CustomerType::FinalConsumer->value,
+            'document_id' => 'V-18999007',
+            'name' => 'Cliente Configuracion Invalida',
+        ],
+        'lines' => [['product_id' => $product->id, 'quantity' => '1.000']],
+        'payments' => [['payment_method_id' => $cashVes->id, 'amount' => '2000.00']],
+        'sold_at' => $soldAt,
+    ];
+
+    // 3 días atrás: dentro del valor por defecto de 7 días, la venta se registra sin error.
+    $sale = app(CreateSaleAction::class)->execute(
+        $cashSale(CarbonImmutable::now('UTC')->subDays(3)->toIso8601String()),
+        $cashier->id,
+    )->sale;
+
+    expect($sale->id)->not->toBeNull();
+
+    // 8 días atrás: fuera del valor por defecto, se rechaza con el mensaje de 7 días, no con un error 500.
+    expect(fn () => app(CreateSaleAction::class)->execute(
+        $cashSale(CarbonImmutable::now('UTC')->subDays(8)->toIso8601String()),
+        $cashier->id,
+    ))->toThrow(InvalidArgumentException::class, 'La fecha de la venta no puede tener más de 7 días de antigüedad');
 });
