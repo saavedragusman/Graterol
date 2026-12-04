@@ -11,12 +11,14 @@ use App\Domain\Catalog\Unit;
 use App\Domain\Inventory\Models\Batch;
 use App\Domain\Inventory\Models\InventoryMovement;
 use App\Domain\Inventory\MovementType;
+use App\Domain\Sales\Actions\CloseCashSessionAction;
 use App\Domain\Sales\Actions\CreateSaleAction;
 use App\Domain\Sales\Actions\OpenCashSessionAction;
 use App\Domain\Sales\Actions\UpsertCustomerAction;
 use App\Domain\Sales\Enums\CustomerType;
 use App\Domain\Sales\Enums\PaymentCondition;
 use App\Domain\Sales\Exceptions\CreditLimitExceededException;
+use App\Domain\Sales\Models\Sale;
 use App\Domain\Sales\Queries\CustomerReceivablesQuery;
 use App\Domain\Sales\Services\CashSessionExpectedCalculator;
 use App\Domain\Settings\Models\AuditLog;
@@ -26,11 +28,14 @@ use App\Domain\Settings\Models\Permission;
 use App\Domain\Settings\Models\Role;
 use App\Domain\Settings\PermissionKey;
 use App\Models\User;
+use App\Support\DisplayTimezone;
+use App\Support\ValueObjects\Money;
 use Carbon\CarbonImmutable;
 use Database\Seeders\PaymentMethodSeeder;
 use Database\Seeders\RolePermissionSeeder;
 use Database\Seeders\SettingSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 
 uses(RefreshDatabase::class);
 
@@ -375,6 +380,12 @@ it('allows multiple credit sales without blocking when credit_limit_usd is null 
 
 it('flags overdue debt without blocking new credit sales and adds zero interest or late fees [BR-32][BR-33]', function () {
     $cashier = makeCreditCashier();
+
+    // La venta se emite hace 20 días (vencida hace 15 días) y DEC-09 (enmendada) acota `sold_at` a
+    // 7 días de antigüedad: el reloj de la prueba se retrasa al momento de la venta y luego vuelve.
+    $oldSoldAt = CarbonImmutable::now('America/Caracas')->subDays(20)->utc();
+    $this->travelTo($oldSoldAt);
+
     [$product, $session] = setupCreditSaleFixture($cashier);
 
     $customer = app(UpsertCustomerAction::class)->execute([
@@ -385,16 +396,15 @@ it('flags overdue debt without blocking new credit sales and adds zero interest 
         'credit_term_days' => 5,
     ]);
 
-    // Venta emitida hace 20 días (vencida hace 15 días).
-    $oldSoldAt = CarbonImmutable::now('America/Caracas')->subDays(20)->utc();
     app(CreateSaleAction::class)->execute([
         'cash_session_id' => $session->id,
         'customer_id' => $customer->id,
         'payment_condition' => PaymentCondition::Credit->value,
         'lines' => [['product_id' => $product->id, 'quantity' => '2.000']],
         'payments' => [],
-        'sold_at' => $oldSoldAt->toIso8601String(),
+        'sold_at' => CarbonImmutable::now('UTC')->toIso8601String(),
     ], $cashier->id);
+    $this->travelBack();
 
     $query = app(CustomerReceivablesQuery::class);
     $openSales = $query->openCreditSalesForCustomer($customer->id);
@@ -417,4 +427,289 @@ it('flags overdue debt without blocking new credit sales and adds zero interest 
 
     expect($second->id)->not->toBeNull()
         ->and($query->balanceForCustomer($customer->id)->toInternalString())->toBe('30.00');
+});
+
+it('keeps total_usd exactly equal to the sum of payment equivalents plus credit_amount_usd with the residual in a single part [C9]', function () {
+    $cashier = makeCreditCashier();
+    [$product, $session] = setupCreditSaleFixture($cashier);
+
+    // Tasa del día 3,00 Bs/USD (la más reciente manda sobre la del fixture).
+    ExchangeRate::create([
+        'rate' => '3.00',
+        'source' => 'manual',
+        'registered_by' => $cashier->id,
+        'effective_at' => now()->subMinute(),
+    ]);
+
+    // Producto con precio en Bs: 1,000 kg = Bs 10,00 exactos.
+    $productVes = Product::create([
+        'name' => 'Corte en bolívares',
+        'plu_code' => '00302',
+        'product_type' => ProductType::Derived,
+        'unit' => Unit::Kilogram,
+        'product_category' => ProductCategory::NaturalMeat,
+        'tax_rate' => '0.00',
+        'is_tax_exempt' => true,
+        'active' => true,
+    ]);
+
+    ProductPrice::create([
+        'product_id' => $productVes->id,
+        'price_list' => PriceList::Detail->value,
+        'amount' => '10.0000',
+        'currency' => 'VES',
+    ]);
+
+    $batch = Batch::create([
+        'code' => 'L-9002',
+        'product_id' => $productVes->id,
+        'source_type' => 'purchase_line',
+        'source_id' => 9002,
+        'unit' => 'kg',
+        'unit_cost' => '6.0000',
+        'total_cost' => '60.00',
+        'currency' => 'USD',
+        'received_at' => now(),
+    ]);
+
+    InventoryMovement::create([
+        'batch_id' => $batch->id,
+        'quantity' => '10.000',
+        'type' => MovementType::PurchaseIn->value,
+        'unit_cost' => '6.0000',
+        'total_cost' => '60.00',
+        'user_id' => $cashier->id,
+        'reference_type' => 'purchase',
+        'reference_id' => 9002,
+        'reason' => 'Stock inicial',
+        'occurred_at' => now(),
+    ]);
+
+    $customer = app(UpsertCustomerAction::class)->execute([
+        'type' => CustomerType::FinalConsumer,
+        'document_id' => 'V-18777888',
+        'name' => 'Cliente del Centavo',
+        'credit_authorized' => true,
+        'credit_term_days' => 15,
+    ]);
+
+    $cashVes = PaymentMethod::where('code', 'cash_ves')->firstOrFail();
+
+    $sale = app(CreateSaleAction::class)->execute([
+        'cash_session_id' => $session->id,
+        'customer_id' => $customer->id,
+        'payment_condition' => PaymentCondition::Credit->value,
+        'lines' => [['product_id' => $productVes->id, 'quantity' => '1.000']],
+        'payments' => [['payment_method_id' => $cashVes->id, 'amount' => '5.00']],
+    ], $cashier->id)->sale;
+
+    $paymentsUsd = $sale->payments->reduce(
+        fn (Money $carry, $payment): Money => $carry->add(Money::fromString((string) $payment->equivalent_usd)),
+        Money::zero(),
+    );
+    $creditUsd = Money::fromString((string) $sale->credit_amount_usd);
+
+    expect((string) $sale->total_ves)->toBe('10.00')
+        ->and((string) $sale->total_usd)->toBe('3.33')
+        ->and($paymentsUsd->toInternalString())->toBe('1.67')
+        // El residuo del redondeo queda en una sola parte: el saldo a crédito.
+        ->and($creditUsd->toInternalString())->toBe('1.66')
+        ->and($paymentsUsd->add($creditUsd)->toInternalString())->toBe((string) $sale->total_usd)
+        ->and(app(CustomerReceivablesQuery::class)->pendingForSale($sale)->toInternalString())->toBe('1.66');
+});
+
+/**
+ * DEC-09 (A): la venta no puede fecharse en el futuro. Se toleran 5 minutos de desfase de reloj
+ * para no rechazar un POS cuyo reloj va ligeramente adelantado.
+ */
+it('rejects a sold_at in the future beyond the clock tolerance and accepts one inside it [C5][DEC-09]', function () {
+    $cashier = makeCreditCashier();
+    [$product, $session] = setupCreditSaleFixture($cashier);
+    $cashVes = PaymentMethod::where('code', 'cash_ves')->firstOrFail();
+
+    $cashSale = fn (string $soldAt): array => [
+        'cash_session_id' => $session->id,
+        'customer' => [
+            'type' => CustomerType::FinalConsumer->value,
+            'document_id' => 'V-18999001',
+            'name' => 'Cliente Hora Manipulada',
+        ],
+        'lines' => [['product_id' => $product->id, 'quantity' => '1.000']],
+        'payments' => [['payment_method_id' => $cashVes->id, 'amount' => '2000.00']],
+        'sold_at' => $soldAt,
+    ];
+
+    // Una hora en el futuro: se rechaza sin crear la venta ni mover el kardex.
+    $thrown = null;
+
+    try {
+        app(CreateSaleAction::class)->execute($cashSale(now()->addHour()->toIso8601String()), $cashier->id);
+    } catch (InvalidArgumentException $e) {
+        $thrown = $e;
+    }
+
+    expect($thrown?->getMessage())->toBe('La fecha de la venta no puede ser futura. Verifique la fecha y la hora del equipo y vuelva a intentarlo.')
+        ->and(Sale::query()->count())->toBe(0)
+        ->and(InventoryMovement::query()->where('type', MovementType::SaleOut->value)->count())->toBe(0);
+
+    // Dos minutos en el futuro: dentro de la tolerancia de reloj, la venta se registra.
+    $insideTolerance = app(CreateSaleAction::class)->execute(
+        $cashSale(now()->addMinutes(2)->toIso8601String()),
+        $cashier->id,
+    )->sale;
+
+    expect($insideTolerance->id)->not->toBeNull()
+        ->and((string) $insideTolerance->total_ves)->toBe('2000.00');
+});
+
+/**
+ * DEC-09 (enmendada el 2026-12-04): la cota inferior de `sold_at` deja de ser el último cierre de
+ * caja —dependía del turno de otro cajero y rompía la sincronización de una venta hecha sin
+ * conexión— y pasa a ser una antigüedad máxima de 7 días, que cubre el mismo riesgo de reloj
+ * desfasado sin depender del cierre de otra caja.
+ */
+it('rejects a sold_at older than 7 days and accepts one 6 days old [C5][DEC-09]', function () {
+    $cashier = makeCreditCashier();
+    [$product, $session] = setupCreditSaleFixture($cashier);
+    $cashVes = PaymentMethod::where('code', 'cash_ves')->firstOrFail();
+
+    $cashSale = fn (string $soldAt): array => [
+        'cash_session_id' => $session->id,
+        'customer' => [
+            'type' => CustomerType::FinalConsumer->value,
+            'document_id' => 'V-18999002',
+            'name' => 'Cliente Fecha Anterior',
+        ],
+        'lines' => [['product_id' => $product->id, 'quantity' => '1.000']],
+        'payments' => [['payment_method_id' => $cashVes->id, 'amount' => '2000.00']],
+        'sold_at' => $soldAt,
+    ];
+
+    // 8 días atrás: fuera de la ventana, se rechaza sin crear la venta ni mover el kardex.
+    expect(fn () => app(CreateSaleAction::class)->execute(
+        $cashSale(CarbonImmutable::now('UTC')->subDays(8)->toIso8601String()),
+        $cashier->id,
+    ))->toThrow(InvalidArgumentException::class, 'La fecha de la venta no puede tener más de 7 días de antigüedad');
+
+    expect(Sale::query()->count())->toBe(0)
+        ->and(InventoryMovement::query()->where('type', MovementType::SaleOut->value)->count())->toBe(0);
+
+    // 6 días atrás: dentro de la ventana, la venta se registra con normalidad.
+    $sale = app(CreateSaleAction::class)->execute(
+        $cashSale(CarbonImmutable::now('UTC')->subDays(6)->toIso8601String()),
+        $cashier->id,
+    )->sale;
+
+    expect($sale->id)->not->toBeNull()
+        ->and((string) $sale->total_ves)->toBe('2000.00');
+});
+
+/**
+ * BR-26: una venta hecha sin conexión el sábado y sincronizada el lunes es legítima, aunque su
+ * fecha sea anterior al último cierre de caja; por eso DEC-09 (enmendada) no depende de ese cierre
+ * y sólo exige que la fecha caiga dentro de los 7 días.
+ */
+it('accepts an offline sync sale dated before the last cash session close when it is within 7 days [BR-26][C5][DEC-09]', function () {
+    $cashier = makeCreditCashier();
+    [$product, $session] = setupCreditSaleFixture($cashier);
+    $cashVes = PaymentMethod::where('code', 'cash_ves')->firstOrFail();
+
+    // Caso de sincronización offline (sábado -> lunes): el sábado se cierra la caja y el lunes se
+    // abre una nueva sesión para registrar la venta que quedó pendiente sin conexión.
+    $closed = app(CloseCashSessionAction::class)->execute($session, $cashier->id, []);
+    $monday = app(OpenCashSessionAction::class)->execute($cashier->id);
+
+    // Venta del sábado: anterior al último cierre de caja, pero dentro de la ventana de 7 días.
+    $soldAt = $closed->closed_at->subDays(2);
+
+    $sale = app(CreateSaleAction::class)->execute([
+        'cash_session_id' => $monday->id,
+        'customer' => [
+            'type' => CustomerType::FinalConsumer->value,
+            'document_id' => 'V-18999004',
+            'name' => 'Cliente Sincronizacion Offline',
+        ],
+        'lines' => [['product_id' => $product->id, 'quantity' => '1.000']],
+        'payments' => [['payment_method_id' => $cashVes->id, 'amount' => '2000.00']],
+        'created_offline' => true,
+        'sold_at' => $soldAt->toIso8601String(),
+    ], $cashier->id)->sale;
+
+    expect($sale->sold_at->utc()->lessThan($closed->closed_at))->toBeTrue()
+        ->and($sale->sold_at->utc()->toIso8601String())->toBe($soldAt->toIso8601String())
+        ->and((string) $sale->total_ves)->toBe('2000.00');
+});
+
+it('keeps deriving credit_due_at from a valid sold_at inside the allowed window [C5][BR-32]', function () {
+    $cashier = makeCreditCashier();
+    [$product, $session] = setupCreditSaleFixture($cashier);
+
+    $customer = app(UpsertCustomerAction::class)->execute([
+        'type' => CustomerType::FinalConsumer,
+        'document_id' => 'V-18999003',
+        'name' => 'Cliente Fecha Válida',
+        'credit_authorized' => true,
+        'credit_term_days' => 15,
+    ]);
+
+    // Venta de ayer a las 03:00 UTC (23:00 del día anterior en Caracas) con plazo de 15 días.
+    $soldAt = CarbonImmutable::now()->subDay()->startOfDay()->addHours(3);
+    $sale = app(CreateSaleAction::class)->execute([
+        'cash_session_id' => $session->id,
+        'customer_id' => $customer->id,
+        'payment_condition' => PaymentCondition::Credit->value,
+        'lines' => [['product_id' => $product->id, 'quantity' => '1.000']],
+        'payments' => [],
+        'sold_at' => $soldAt->toIso8601String(),
+    ], $cashier->id)->sale;
+
+    $expectedDue = $soldAt->setTimezone(DisplayTimezone::CARACAS)->addDays(15)->toDateString();
+
+    expect($sale->sold_at->utc()->toIso8601String())->toBe($soldAt->toIso8601String())
+        ->and($sale->credit_due_at?->toDateString())->toBe($expectedDue);
+});
+
+/**
+ * DEC-08 (A): el correlativo se serializa con pg_advisory_xact_lock por recurso, no con LOCK TABLE.
+ * Una prueba de concurrencia real corresponde a 5b.13 (tests/Concurrency); aquí se verifica el
+ * contrato observable: códigos únicos y consecutivos, y ninguna sentencia LOCK TABLE en la ruta.
+ */
+it('serializes the sale code correlative with an advisory lock instead of LOCK TABLE [C11][DEC-08]', function () {
+    $cashier = makeCreditCashier();
+    [$product, $session] = setupCreditSaleFixture($cashier);
+    $cashVes = PaymentMethod::where('code', 'cash_ves')->firstOrFail();
+
+    $statements = [];
+    DB::listen(function ($query) use (&$statements): void {
+        $statements[] = (string) $query->sql;
+    });
+
+    foreach ([1, 2, 3] as $i) {
+        app(CreateSaleAction::class)->execute([
+            'cash_session_id' => $session->id,
+            'customer' => [
+                'type' => CustomerType::FinalConsumer->value,
+                'document_id' => "V-1899910{$i}",
+                'name' => "Cliente Correlativo {$i}",
+            ],
+            'lines' => [['product_id' => $product->id, 'quantity' => '1.000']],
+            'payments' => [['payment_method_id' => $cashVes->id, 'amount' => '2000.00']],
+        ], $cashier->id);
+    }
+
+    $codes = Sale::query()->orderBy('id')->pluck('code')->all();
+    $numbers = array_map(fn (string $code): int => (int) substr($code, 2), $codes);
+
+    // El código se deriva de max(id) + 1, así que la secuencia de PostgreSQL puede adelantarse entre
+    // pruebas: el invariante verificable es que ningún correlativo se repite y que solo avanza.
+    expect($codes)->toHaveCount(3)
+        ->and(array_unique($codes))->toHaveCount(3)
+        ->and($numbers[1])->toBeGreaterThan($numbers[0])
+        ->and($numbers[2])->toBeGreaterThan($numbers[1])
+        ->and(collect($statements)->contains(
+            fn (string $sql): bool => str_contains(strtoupper($sql), 'LOCK TABLE')
+        ))->toBeFalse()
+        ->and(collect($statements)->contains(
+            fn (string $sql): bool => str_contains($sql, 'pg_advisory_xact_lock')
+        ))->toBeTrue();
 });

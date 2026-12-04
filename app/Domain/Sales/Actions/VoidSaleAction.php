@@ -37,9 +37,13 @@ class VoidSaleAction
         }
 
         return DB::transaction(function () use ($sale, $userId, $cleanReason): Sale {
-            // Orden canónico de bloqueos C11 (Customer -> Sale) evita carreras y deadlocks con abonos concurrentes.
-            if ($sale->customer_id !== null) {
-                Customer::query()->whereKey($sale->customer_id)->lockForUpdate()->first();
+            // C11 / W-5: el cliente se resuelve desde la fila persistida, nunca desde la instancia en
+            // memoria (que puede venir incompleta o desactualizada), para sostener el orden canónico
+            // de bloqueos Customer -> Sale frente a abonos concurrentes.
+            $customerId = Sale::query()->whereKey($sale->id)->value('customer_id');
+
+            if ($customerId !== null) {
+                Customer::query()->whereKey($customerId)->lockForUpdate()->first();
             }
 
             /** @var Sale $locked */
@@ -57,6 +61,8 @@ class VoidSaleAction
                 throw new RuntimeException('No se puede anular una venta que ya tiene devoluciones registradas.');
             }
 
+            // C11 / W-5: se relee la condición de abonos activos con el cliente y la venta ya
+            // bloqueados, dentro de la transacción, para no decidir sobre un estado viejo.
             $hasActivePayments = $locked->paymentAllocations()
                 ->whereHas('payment', fn ($query) => $query->where('status', CustomerPaymentStatus::Confirmed->value))
                 ->exists();

@@ -50,6 +50,20 @@ use RuntimeException;
  */
 class CreateSaleAction
 {
+    /**
+     * DEC-09 (enmendada el 2026-12-04): tolerancia de reloj para `sold_at`. Un POS con el reloj
+     * ligeramente adelantado no debe bloquear la venta, pero una fecha manipulada con horas de
+     * ventaja sí se rechaza.
+     */
+    private const SOLD_AT_CLOCK_TOLERANCE_MINUTES = 5;
+
+    /**
+     * DEC-09 (enmendada el 2026-12-04): antigüedad máxima de `sold_at` medida contra el reloj UTC del
+     * servidor. Sustituye a la cota inferior del último cierre de caja, que dependía del turno de otro
+     * cajero y rechazaba la sincronización legítima de una venta hecha sin conexión (BR-26).
+     */
+    private const SOLD_AT_MAX_AGE_DAYS = 7;
+
     public function __construct(
         private readonly SaleCalculator $calculator,
         private readonly ConsumeStockFefoAction $consumeStock,
@@ -216,6 +230,8 @@ class CreateSaleAction
             $soldAt = isset($data['sold_at']) && trim((string) $data['sold_at']) !== ''
                 ? CarbonImmutable::parse((string) $data['sold_at'])->utc()
                 : CarbonImmutable::now('UTC');
+
+            $this->assertSoldAtIsAllowed($soldAt);
 
             $creditDueAt = null;
             $overrideApprover = null;
@@ -658,10 +674,34 @@ class CreateSaleAction
         return $diffs === [] ? null : $diffs;
     }
 
+    /**
+     * DEC-09 (enmendada el 2026-12-04): `sold_at` lo elige el cliente y de él se derivan `credit_due_at`
+     * y la antigüedad de la deuda, así que la ventana aceptada es acotada por arriba (futuro con
+     * tolerancia de reloj) y por abajo (antigüedad máxima de 7 días). La cota inferior no depende del
+     * último cierre de caja: una venta hecha sin conexión puede sincronizarse después del cierre y
+     * BR-26 exige aceptarla.
+     */
+    private function assertSoldAtIsAllowed(CarbonImmutable $soldAt): void
+    {
+        $now = CarbonImmutable::now('UTC');
+        $latestAllowed = $now->addMinutes(self::SOLD_AT_CLOCK_TOLERANCE_MINUTES);
+
+        if ($soldAt->greaterThan($latestAllowed)) {
+            throw new InvalidArgumentException('La fecha de la venta no puede ser futura. Verifique la fecha y la hora del equipo y vuelva a intentarlo.');
+        }
+
+        $oldestAllowed = $now->subDays(self::SOLD_AT_MAX_AGE_DAYS);
+
+        if ($soldAt->lessThan($oldestAllowed)) {
+            throw new InvalidArgumentException('La fecha de la venta no puede tener más de '.self::SOLD_AT_MAX_AGE_DAYS.' días de antigüedad. Verifique la fecha y la hora del equipo y vuelva a intentarlo.');
+        }
+    }
+
     private function nextSaleCode(): string
     {
-        // Bloqueo ligero para correlativo legible V-0001 sin colisiones concurrentes.
-        DB::statement('LOCK TABLE sales IN SHARE ROW EXCLUSIVE MODE');
+        // DEC-08 (A): advisory lock transaccional por recurso de correlativo. Serializa el cálculo
+        // de max(id) + 1 sin bloquear los INSERT/UPDATE concurrentes de la tabla `sales`.
+        DB::statement('SELECT pg_advisory_xact_lock(hashtext(?))', ['sales:code']);
         $nextId = ((int) Sale::query()->max('id')) + 1;
 
         return 'V-'.str_pad((string) $nextId, 4, '0', STR_PAD_LEFT);

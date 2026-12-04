@@ -152,15 +152,19 @@ it('registers and voids customer payments from ViewCustomerStatement and renders
         'credit_term_days' => 10,
     ]);
 
-    // Venta emitida hace 30 días (20 días vencida -> tramo 16-30 días).
+    // Venta emitida hace 30 días (20 días vencida -> tramo 16-30 días). DEC-09 (enmendada) acota
+    // `sold_at` a 7 días de antigüedad, así que el reloj de la prueba se mueve al momento de la venta
+    // —el mismo instante congelado de `sold_at`— y vuelve antes de registrar el abono.
+    $this->travelTo(CarbonImmutable::now('UTC')->subDays(30));
     app(CreateSaleAction::class)->execute([
         'cash_session_id' => $session->id,
         'customer_id' => $customer->id,
         'payment_condition' => PaymentCondition::Credit->value,
         'lines' => [['product_id' => $product->id, 'quantity' => '5.000']],
         'payments' => [],
-        'sold_at' => CarbonImmutable::now('America/Caracas')->subDays(30)->utc()->toIso8601String(),
+        'sold_at' => CarbonImmutable::now('UTC')->toIso8601String(),
     ], $admin->id); // $50.00
+    $this->travelBack();
 
     $this->actingAs($admin);
 
