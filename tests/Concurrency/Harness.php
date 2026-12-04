@@ -5,19 +5,33 @@ declare(strict_types=1);
 namespace Tests\Concurrency;
 
 use App\Domain\Catalog\Models\Product;
+use App\Domain\Catalog\Models\ProductPrice;
+use App\Domain\Catalog\PriceList;
 use App\Domain\Inventory\Actions\OpenInventoryCountAction;
 use App\Domain\Inventory\Actions\RegisterCountedWeightAction;
 use App\Domain\Inventory\Models\Batch;
 use App\Domain\Inventory\Models\InventoryCount;
 use App\Domain\Inventory\Models\InventoryMovement;
 use App\Domain\Inventory\MovementType;
+use App\Domain\Sales\Actions\OpenCashSessionAction;
+use App\Domain\Sales\Actions\UpsertCustomerAction;
+use App\Domain\Sales\Enums\CustomerType;
+use App\Domain\Sales\Models\CashSession;
+use App\Domain\Sales\Models\Customer;
+use App\Domain\Sales\Models\CustomerPayment;
+use App\Domain\Sales\Models\Sale;
+use App\Domain\Settings\Models\ExchangeRate;
+use App\Domain\Settings\Models\Role;
 use App\Models\User;
+use Database\Seeders\PaymentMethodSeeder;
+use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
 /**
- * Apoyo de las pruebas de concurrencia de M4: seguridad de base de datos, datos confirmados (sin
- * RefreshDatabase), procesos hijos con barrera de arranque y limpieza al terminar.
+ * Apoyo de las pruebas de concurrencia de M4 (inventario) y M5b (rutas de dinero): seguridad de base de
+ * datos, datos confirmados (sin RefreshDatabase), procesos hijos con barrera de arranque y limpieza al
+ * terminar.
  *
  * Los datos se crean con commit real porque los procesos hijos usan otras conexiones y solo ven lo confirmado.
  */
@@ -34,6 +48,12 @@ final class Harness
 
     /** @var list<int> */
     private static array $productIds = [];
+
+    /** @var list<int> */
+    private static array $customerIds = [];
+
+    /** @var list<int> */
+    private static array $exchangeRateIds = [];
 
     /**
      * Se niega a correr salvo contra la base `testing` y con las tablas ya migradas.
@@ -57,6 +77,8 @@ final class Harness
         self::assertSafeDatabase();
         self::$userIds = [];
         self::$productIds = [];
+        self::$customerIds = [];
+        self::$exchangeRateIds = [];
     }
 
     public static function user(): User
@@ -73,6 +95,93 @@ final class Harness
         self::$productIds[] = $product->id;
 
         return $product;
+    }
+
+    /**
+     * Datos base de ventas (permisos/roles iniciales y métodos de pago). Los seeders de la aplicación son
+     * idempotentes y no pisan lo editado, así que se pueden correr sobre la base `testing` ya poblada.
+     */
+    public static function seedSalesBase(): void
+    {
+        self::assertSafeDatabase();
+
+        (new RolePermissionSeeder)->run();
+        (new PaymentMethodSeeder)->run();
+    }
+
+    /**
+     * Cajero con permiso de venta a crédito: usa el rol de sistema, que reúne todos los permisos.
+     */
+    public static function cashier(): User
+    {
+        self::seedSalesBase();
+
+        $user = self::user();
+        $user->roles()->syncWithoutDetaching([Role::query()->where('is_system', true)->firstOrFail()->id]);
+
+        return $user;
+    }
+
+    /**
+     * Producto con precio de detalle, para que una venta pueda calcular su línea.
+     */
+    public static function sellableProduct(string $unitPriceUsd = '10.0000'): Product
+    {
+        $product = self::product();
+
+        ProductPrice::create([
+            'product_id' => $product->id,
+            'price_list' => PriceList::Detail->value,
+            'amount' => $unitPriceUsd,
+            'currency' => 'USD',
+        ]);
+
+        return $product;
+    }
+
+    /**
+     * Tasa BCV vigente creada por la prueba (BR-02). Se borra en la limpieza para no alterar la tasa
+     * vigente de rondas posteriores.
+     */
+    public static function exchangeRate(string $rate = '200.00', ?int $userId = null): ExchangeRate
+    {
+        $model = ExchangeRate::create([
+            'rate' => $rate,
+            'source' => 'manual',
+            'registered_by' => $userId,
+            'effective_at' => now()->subHours(2),
+        ]);
+
+        self::$exchangeRateIds[] = $model->id;
+
+        return $model;
+    }
+
+    /**
+     * Cliente autorizado a crédito: plazo obligatorio y límite en USD opcional (BR-29 / DEC-06 A).
+     */
+    public static function creditCustomer(?string $limitUsd = null, int $termDays = 15): Customer
+    {
+        $customer = (new UpsertCustomerAction)->execute([
+            'type' => CustomerType::FinalConsumer,
+            'document_id' => 'V-'.random_int(10000000, 99999999),
+            'name' => 'Cliente concurrencia '.bin2hex(random_bytes(3)),
+            'credit_authorized' => true,
+            'credit_limit_usd' => $limitUsd,
+            'credit_term_days' => $termDays,
+        ]);
+
+        self::$customerIds[] = $customer->id;
+
+        return $customer;
+    }
+
+    /**
+     * Sesión de caja abierta del cajero (BR-21).
+     */
+    public static function openCashSession(int $userId): CashSession
+    {
+        return (new OpenCashSessionAction)->execute($userId);
     }
 
     /**
@@ -322,23 +431,37 @@ final class Harness
     {
         self::assertSafeDatabase();
 
-        if (self::$userIds === [] && self::$productIds === []) {
+        if (self::$userIds === [] && self::$productIds === [] && self::$customerIds === []) {
             return;
         }
 
         $users = self::$userIds;
         $products = self::$productIds;
+        $customers = self::$customerIds;
+        $rates = self::$exchangeRateIds;
 
-        DB::transaction(function () use ($users, $products) {
+        DB::transaction(function () use ($users, $products, $customers, $rates) {
             $batches = Batch::query()->whereIn('product_id', $products)->pluck('id')->all();
             $counts = InventoryCount::query()->whereIn('created_by', $users)->pluck('id')->all();
+
+            // Ventas y abonos de las rutas de dinero (M5b): se ubican por cliente y por usuario, porque
+            // los crean los procesos hijos y el padre no conoce sus identificadores.
+            $sales = Sale::query()->where(function ($query) use ($customers, $users) {
+                $query->whereIn('customer_id', $customers)->orWhereIn('user_id', $users);
+            })->pluck('id')->all();
+            $payments = CustomerPayment::query()->where(function ($query) use ($customers, $users) {
+                $query->whereIn('customer_id', $customers)->orWhereIn('user_id', $users);
+            })->pluck('id')->all();
+            $sessions = CashSession::query()->whereIn('user_id', $users)->pluck('id')->all();
 
             DB::table('inventory_count_lines')->where(function ($query) use ($counts, $batches) {
                 $query->whereIn('count_id', $counts)->orWhereIn('batch_id', $batches);
             })->delete();
             DB::table('inventory_counts')->whereIn('id', $counts)->delete();
-            DB::table('audit_logs')->where(function ($query) use ($batches, $users) {
+            DB::table('audit_logs')->where(function ($query) use ($batches, $users, $sales, $customers) {
                 $query->where(fn ($q) => $q->where('auditable_type', 'batch')->whereIn('auditable_id', $batches))
+                    ->orWhere(fn ($q) => $q->where('auditable_type', 'sale')->whereIn('auditable_id', $sales))
+                    ->orWhere(fn ($q) => $q->where('auditable_type', 'customer')->whereIn('auditable_id', $customers))
                     ->orWhereIn('user_id', $users);
             })->delete();
 
@@ -348,12 +471,27 @@ final class Harness
             })->delete();
             DB::statement('ALTER TABLE inventory_movements ENABLE TRIGGER trg_inventory_movements_immutable');
 
+            DB::table('customer_payment_allocations')->where(function ($query) use ($sales, $payments) {
+                $query->whereIn('sale_id', $sales)->orWhereIn('customer_payment_id', $payments);
+            })->delete();
+            DB::table('customer_payments')->whereIn('id', $payments)->delete();
+            DB::table('fiscal_documents')->whereIn('sale_id', $sales)->delete();
+            DB::table('sale_payments')->whereIn('sale_id', $sales)->delete();
+            DB::table('sale_lines')->whereIn('sale_id', $sales)->delete();
+            DB::table('sales')->whereIn('id', $sales)->delete();
+            DB::table('cash_session_counts')->whereIn('cash_session_id', $sessions)->delete();
+            DB::table('cash_sessions')->whereIn('id', $sessions)->delete();
+
             DB::table('batches')->whereIn('id', $batches)->delete();
             DB::table('products')->whereIn('id', $products)->delete();
+            DB::table('exchange_rates')->whereIn('id', $rates)->delete();
+            DB::table('customers')->whereIn('id', $customers)->delete();
             DB::table('users')->whereIn('id', $users)->delete();
         });
 
         self::$userIds = [];
         self::$productIds = [];
+        self::$customerIds = [];
+        self::$exchangeRateIds = [];
     }
 }
