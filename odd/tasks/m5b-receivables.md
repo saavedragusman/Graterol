@@ -225,32 +225,54 @@ No existen HTML estáticos para M5b (`docs/design.md` §5); se siguen estrictame
 
 Ordenadas por dependencia y tramos revisables (TDD estricto en dominio/crédito por C18):
 
-- [ ] **5b.1 Migraciones, permisos, enums, modelos y políticas base** *(BR-29, BR-30, C9, C14)*
+- [x] **5b.1 Migraciones, permisos, enums, modelos y políticas base** *(BR-29, BR-30, C9, C14)*
   - Migraciones (`customers` crédito con `credit_limit_usd` nullable, `sales` crédito, `customer_payments`, `customer_payment_allocations`), `PermissionKey` (`sales.credit-sell`, `sales.credit-override`, `receivables.view`, `receivables.collect`), enums, modelos y `CustomerPaymentPolicy` / `SalePolicy`.
   - Tests: permisos y políticas C14, arquitectura C9/C14.
-- [ ] **5b.2 Crédito en clientes y venta a crédito con límite opcional y autorización** *(BR-29, BR-32, BR-33, C11, C15)* — *depende de 5b.1*
+- [x] **5b.2 Crédito en clientes y venta a crédito con límite opcional y autorización** *(BR-29, BR-32, BR-33, C11, C15)* — *depende de 5b.1*
   - `CustomerReceivablesQuery`, `CreditLimitExceededException`, `UpsertCustomerAction` (límite opcional + auditoría C15), `SaleCalculator` y `CreateSaleAction` (crédito total o con pago inicial, bloqueo offline, límite opcional, autorización con `sales.credit-override` + `AuditLog`, cero intereses BR-33).
   - Tests Pest (`BR-29`, `BR-32`, `BR-33`).
-- [ ] **5b.3 Abonos multimoneda en oficina, aplicación FIFO/específica, anulación y antigüedad** *(BR-30, BR-31, BR-34, BR-35, C9, C11, C12, C15)* — *depende de 5b.2*
+- [x] **5b.3 Abonos multimoneda en oficina, aplicación FIFO/específica, anulación y antigüedad** *(BR-30, BR-31, BR-34, BR-35, C9, C11, C12, C15)* — *depende de 5b.2*
   - `RegisterCustomerPaymentAction`, `VoidCustomerPaymentAction`, actualización de `VoidSaleAction` / `ReturnSaleAction` y validación de no afectación a `CashSessionExpectedCalculator`.
   - Tests Pest (`BR-30`, `BR-31`, `BR-34`, `BR-35`).
-- [ ] **5b.4 Oficina Filament: crédito en clientes, estado de cuenta y reporte por antigüedad** *(BR-29, BR-32, BR-35, C14)* — *depende de 5b.3*
+- [x] **5b.4 Oficina Filament: crédito en clientes, estado de cuenta y reporte por antigüedad** *(BR-29, BR-32, BR-35, C14)* — *depende de 5b.3*
   - Extender `CustomerResource` (`CreateCustomer`, `EditCustomer`), página `ViewCustomerStatement` (registrar/anular abono), página `ReceivablesAgingReport` (`/admin/cuentas-por-cobrar` con los 4 tramos de BR-35) y detalle en `SaleResource`.
   - Tests Pest (`BR-35`, Livewire + permisos C14).
-- [ ] **5b.5 POS PWA: venta a crédito online y autorización de límite** *(BR-29, BR-32, C5)* — *depende de 5b.2*
+- [x] **5b.5 POS PWA: venta a crédito online y autorización de límite** *(BR-29, BR-32, C5)* — *depende de 5b.2*
   - `StoreSaleRequest`, `SaleController@store`, `CustomerController@receivables`, `PosBootstrapBuilder`, `posTypes.ts`, `posCalculator.ts`, `PosWorkspace.vue` y `SaleReceipt.vue` (selector Contado/Crédito solo online/autorizado, modal «Autorizar exceso de límite», ocultamiento offline).
   - Tests Pest HTTP + Vitest (`tests/js/pos-credit.test.ts`).
-- [ ] **5b.6 Verificación C18, revisión 4R y cierre de calidad** *(C16, C17, C18, AGENTS §8)* — *depende de 5b.4 y 5b.5*
+- [x] **5b.6 Verificación C18, revisión 4R y cierre de calidad** *(C16, C17, C18, AGENTS §8)* — *depende de 5b.4 y 5b.5*
   - Suite completa (`artisan test`, `composer types:check`, `pint --test`, `pnpm build`, `pnpm test`, arquitectura C6/C9/C14), verificador independiente y review 4R sobre `main..HEAD`, registro de Evidencia en §6 y espera de confirmación del humano (Puerta 2).
 
 ---
 
 ## 6. Evidencia
 
-*(Pendiente de ejecución.)*
-
-- **Tests por BR (`BR-29` a `BR-35`):** pendiente.
-- **Comandos de verificación (`AGENTS.md` §2):** pendiente.
-- **Verificador independiente y 4R (C18):** pendiente.
-- **Commits:** pendiente.
-- **Siguiente paso:** ejecución de tramos 5b.1 a 5b.6 en rama `feat/m5b-receivables`.
+- **Tests por BR (`BR-29` a `BR-35`):**
+  - **BR-29:** `tests/Feature/Sales/ReceivablesPermissionsTest.php` (`assigns M5b receivables and credit permissions only to administrador`), `tests/Feature/Sales/CreditSalesTest.php` (autorización de cliente con plazo obligatorio y límite opcional, crédito total y con pago inicial, rechazo offline/no autorizado/sin permiso/pago completo), `tests/Feature/Sales/CreditSalesHttpTest.php` (`POST /pos/sales` 201 y 403), `tests/Feature/Sales/ReceivablesFilamentTest.php` (`CustomerResource` crear/editar crédito), `tests/js/pos-credit.test.ts` (Crédito solo con conexión, ocultamiento offline y límite opcional).
+  - **BR-30:** `tests/Feature/Sales/CustomerPaymentTest.php` (conversión Bs → USD a la tasa BCV del día del abono guardando `exchange_rate` y `exchange_rate_date`), `tests/Feature/Sales/ReceivablesFilamentTest.php`.
+  - **BR-31:** `tests/Feature/Sales/CustomerPaymentTest.php` (abono parcial/total FIFO a la venta más antigua o a venta específica elegida, rechazo si supera el saldo pendiente del cliente, suma exacta C9), `tests/Feature/Sales/ReceivablesFilamentTest.php`.
+  - **BR-32:** `tests/Feature/Sales/CreditSalesTest.php` (límite opcional `null`, bloqueo `CreditLimitExceededException` cuando excede límite, aprobación auditada `sales.credit-override` + `AuditLog` C15, alerta de vencido sin bloquear ventas), `tests/Feature/Sales/CreditSalesHttpTest.php` (422 `credit_limit_exceeded` + override 201), `tests/js/pos-credit.test.ts` (botón «Pedir autorización» y modal supervisor).
+  - **BR-33:** `tests/Feature/Sales/CreditSalesTest.php` (saldo pendiente tras vencimiento sin intereses ni recargos por mora).
+  - **BR-34:** `tests/Feature/Sales/CustomerPaymentTest.php` (abonos registrados en oficina sin alterar `CashSessionExpectedCalculator`).
+  - **BR-35:** `tests/Feature/Sales/CustomerPaymentTest.php` (estado de cuenta cronológico y reporte por antigüedad en los 4 tramos exactos `Al día`, `1–15`, `16–30`, `> 30` en `America/Caracas`), `tests/Feature/Sales/ReceivablesFilamentTest.php` (`ViewCustomerStatement`, `ReceivablesAgingReport` y autorización C14).
+  - **C9 / C12 / C14 / C15 / BR-22:** `tests/Feature/Settings/UserHistoryForeignKeysTest.php`, `tests/Architecture/{C6NoClientInCodeTest,C9NoFloatTest,C14NoRoleHelpersTest}.php`, `tests/js/pos-credit.test.ts` (`SaleReceipt` sin palabra «factura»).
+- **Comandos de verificación (`AGENTS.md` §2, ejecutados tras el último cambio de código `0333a89`):**
+  - `./vendor/bin/sail artisan test`: **PASSED** (662 tests, 4049 assertions, PostgreSQL `testing`).
+  - `./vendor/bin/sail composer types:check`: **PASSED** (Larastan nivel 6, 0 errors).
+  - `./vendor/bin/sail pint --test`: **PASSED**.
+  - `./vendor/bin/sail pnpm build`: **PASSED** (637 módulos compilados).
+  - `./vendor/bin/sail pnpm test`: **PASSED** (12 archivos, 90 tests Vitest).
+  - `grep -ri graterol app/ database/migrations`: **0** coincidencias.
+  - **GGA:** omitido explícitamente por instrucción del humano el 2026-12-04 («obvia la verficacion de agg»; el hook fallaba con código 41 por falta de credenciales `gemini` CLI en el entorno).
+- **Verificación independiente C18 (revisión ciega dual):**
+  - Dos revisores ciegos independientes (`jd-judge-a` y `jd-judge-b`) sobre `main..688824d` confirmaron: (1) orden de bloqueos disjunto `Customer` vs `Sale` en `RegisterCustomerPaymentAction`/`VoidSaleAction`/`ReturnSaleAction`/`VoidCustomerPaymentAction`, (2) N+1 en `CustomerResource::table()`, (3) fracción en Bs cuyo saldo USD redondeaba a `0.00` en `SaleCalculator`, (4) truncamiento potencial a 255 caracteres en `audit_logs.reason` y (5) redondeo por línea de `$0.01` en devolución 100 % de venta a crédito multilínea. Todos corregidos y cubiertos con tests en `0333a89` junto a `UserHistoryForeignKeysTest`.
+  - **Recomendación de revisión externa (`gentle-review`):** **SÍ (riesgo alto C18)** — M5b agrega migraciones, saldos por cobrar, autorización de límite y anulaciones.
+- **Commits en `feat/m5b-receivables`:**
+  - `49be768` `docs(M5b): enmendar BR-29, BR-32 y BR-34 y aprobar ODD de cuentas por cobrar`
+  - `a40022d` `feat(M5b): migraciones, permisos, modelos y politicas de cuentas por cobrar [BR-29][C14]`
+  - `b99a508` `feat(M5b): ventas a credito con limite opcional y autorizacion auditada [BR-29][BR-32][BR-33]`
+  - `34dcf8e` `feat(M5b): abonos multimoneda en oficina, FIFO, anulacion y antiguedad [BR-30][BR-31][BR-34][BR-35]`
+  - `406ff9a` `feat(M5b): oficina de cuentas por cobrar, estado de cuenta y antiguedad [BR-32][BR-35]`
+  - `688824d` `feat(M5b): venta a credito online y autorizacion de limite en POS PWA [BR-29][BR-32]`
+  - `0333a89` `fix(M5b): registrar claves foraneas de usuarios y corregir hallazgos C18`
+- **Siguiente paso:** revisión con `gentle-review` y confirmación de cierre del humano (Puerta 2) antes de integrar `feat/m5b-receivables` y retomar M6.
