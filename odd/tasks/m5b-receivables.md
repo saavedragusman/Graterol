@@ -331,3 +331,44 @@ Cada tarea cierra con sus pruebas en verde y su tramo en un commit revisable. La
   - **DEC-11 queda cerrada con ese alcance:** 5b.15 sólo deja constancia del reintegro en la venta, con su auditoría (C15), sin mover caja.
   - **Requisito nuevo para el hito de caja:** el flujo general de **egresos** —varios egresos por sesión de caja, cada uno con nota obligatoria y auditoría, válido para cualquier causa— queda diferido a ese hito y no se implementa en M5b.
   - **Consecuencia aceptada:** si el cajero entrega efectivo del cajón, el arqueo de la sesión no lo reflejará hasta que exista ese flujo de egresos. El humano lo aceptó explícitamente.
+
+---
+
+## 8. Evidencia de la corrección (2026-12-04)
+
+### 8.1 Commits
+
+- `beacd1d` `fix(M5b): integridad monetaria en devoluciones y abonos [BR-30][BR-31][C9][C11]`
+- `7dbd195` `fix(M5b): autorizacion, throttle y preview de tasa del POS [C5][C14]`
+- `081b4af` `fix(M5b): ventana de sold_at y bloqueo de anulacion [C5][C11]`
+- `4dea786` `test(M5b): concurrencia en las rutas de dinero [C11][C18]`
+- `a1c0054` `docs(M5b): registrar correcciones de la revision de cierre`
+- `aa19b36` `fix(M5b): acotar el aviso de tasa y documentar el borde de credito [C5][C9]` (corrección acotada pedida por la revisión nativa)
+
+Quedan **fuera del commit** a propósito: `.gga` (provider cambiado por el humano, rompe el pre-commit de GGA) y `odd/tasks/m6-reports.md` (borrador de M6, fuera de alcance).
+
+### 8.2 Comandos de verificación (`AGENTS.md` §2, sobre el árbol corregido `aa19b36`)
+
+- `./vendor/bin/sail artisan test`: **PASSED** (682 tests, 4221 assertions, PostgreSQL `testing`, incluye `tests/Concurrency`).
+- `./vendor/bin/sail composer types:check`: **PASSED** (Larastan nivel 6, 0 errores).
+- `./vendor/bin/sail pint --test`: **PASSED**.
+- `./vendor/bin/sail pnpm build`: **PASSED**.
+- `./vendor/bin/sail pnpm test`: **PASSED** (12 archivos, 96 tests Vitest).
+- `tests/Concurrency`: 21 tests en dos corridas consecutivas, sin flakiness observada.
+- **GGA:** no corrió. El pre-commit aborta con `Unknown provider: openrouter:deepseek/deepseek-v4.1-flash-1017` por la configuración de `.gga`; el humano autorizó commitear con `--no-verify`.
+
+### 8.3 Revisión nativa 4R (C18)
+
+- Lineage `review-8f2a3c0fbda242ca`, rango `b9e0612..aa19b36`, tier **high** (escalado por el orquestador al ítem 1), 4 lentes (risk, resilience, readability, reliability) + refutador.
+- Resultado: `correction_required` con **6 hallazgos bloqueantes** y presupuesto de corrección 200.
+- Corrección aplicada y contrato de validación dirigida presentado: `original_criteria.passed = true`, `correction_regression.passed = true`.
+- Estado final: **`approved`**, autoridad quemada (`gentle-ai.review-acknowledged/v1`, revisión consumida `sha256:db27004e…`, target `sha256:d0064bfa…`).
+- Observaciones de la revisión atendidas: R4-002 (aviso acotado a la falta de tasa), R3-002 (borde de crédito menor a un centavo fijado como comportamiento intencional y con test), R1-001/R3-003/R4-001 (DEC-11 cerrada y §7.4 sin pendientes), R3-001 **refutado** con evidencia (`Money::toNumber(): BcMath\Number`, `Money.php:87-90`).
+
+### 8.4 Corte de revisión y forma de entrega
+
+La rama acumula **7693 líneas autoradas en 14 commits** desde `main`, muy por encima de un tramo revisable de ~400. Antes de publicar hay que **elegir la forma de entrega** (PR encadenado por tramo, con su frontera declarada) — decisión del humano, no del agente.
+
+### 8.5 Puerta 2
+
+Bloqueante de código: **cumplido**. La revisión 4R de riesgo alto está aprobada y la suite completa está en verde. Queda la **confirmación explícita del humano** y la decisión de forma de entrega de §8.4.
