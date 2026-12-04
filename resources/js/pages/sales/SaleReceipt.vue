@@ -75,6 +75,14 @@ const subtotalBeforeTaxVes = computed(() => {
 
 const hasIgtf = computed(() => props.sale.igtf_amount_ves !== '0.00' && Number(props.sale.igtf_amount_ves) > 0);
 const hasChange = computed(() => props.sale.change_amount !== '0.00' && Number(props.sale.change_amount) > 0);
+const isCreditSale = computed(() => props.sale.payment_condition === 'credit');
+const formattedDueDate = computed(() => {
+    if (!props.sale.credit_due_at) {
+        return null;
+    }
+    const [y, m, d] = props.sale.credit_due_at.split('-');
+    return y && m && d ? `${d}/${m}/${y}` : props.sale.credit_due_at;
+});
 
 /**
  * Prefijo de alícuota fiscal venezolana (SNAT/2011/0071):
@@ -144,7 +152,9 @@ function taxBracketPrefix(rate: string): string {
                 </div>
                 <div class="flex justify-between gap-3">
                     <dt class="text-ink-muted">Condición / Cajero:</dt>
-                    <dd class="text-right text-ink">CONTADO · {{ sale.cashier_name }}</dd>
+                    <dd class="text-right text-ink">
+                        {{ isCreditSale ? 'CRÉDITO' : 'CONTADO' }} · {{ sale.cashier_name }}
+                    </dd>
                 </div>
             </dl>
         </section>
@@ -262,7 +272,7 @@ function taxBracketPrefix(rate: string): string {
         <!-- Formas de pago y vuelto (BR-19) -->
         <section class="border-b border-dashed border-line py-3 text-xs tabular-nums">
             <p class="mb-2 font-semibold tracking-wider text-ink-muted uppercase">Forma de pago</p>
-            <ul class="space-y-1.5">
+            <ul v-if="sale.payments.length > 0" class="space-y-1.5">
                 <li
                     v-for="(payment, idx) in sale.payments"
                     :key="payment.id ?? idx"
@@ -284,6 +294,24 @@ function taxBracketPrefix(rate: string): string {
                     </div>
                 </li>
             </ul>
+            <p v-else-if="isCreditSale" class="text-ink-muted">
+                Crédito total (sin abono inicial).
+            </p>
+
+            <div
+                v-if="isCreditSale"
+                class="mt-3 rounded-[14px] bg-warning-soft px-3 py-2 text-warning"
+            >
+                <div class="flex items-center justify-between gap-2 font-semibold">
+                    <span>Saldo financiado a crédito</span>
+                    <span class="font-display text-base font-bold">
+                        $ {{ fmtMoney(sale.credit_amount_usd ?? sale.total_usd) }}
+                    </span>
+                </div>
+                <p v-if="formattedDueDate" class="mt-0.5 text-[11px]">
+                    Vencimiento: {{ formattedDueDate }}
+                </p>
+            </div>
 
             <div
                 v-if="hasChange"

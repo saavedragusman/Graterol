@@ -7,11 +7,18 @@ namespace App\Filament\Resources;
 use App\Domain\Sales\Actions\UpsertCustomerAction;
 use App\Domain\Sales\Enums\CustomerType;
 use App\Domain\Sales\Models\Customer;
+use App\Domain\Sales\Models\CustomerPayment;
+use App\Domain\Sales\Queries\CustomerReceivablesQuery;
+use App\Domain\Settings\PermissionKey;
 use App\Filament\Resources\CustomerResource\Pages\CreateCustomer;
 use App\Filament\Resources\CustomerResource\Pages\EditCustomer;
 use App\Filament\Resources\CustomerResource\Pages\ListCustomers;
+use App\Filament\Resources\CustomerResource\Pages\ViewCustomerStatement;
+use App\Models\User;
+use App\Support\ValueObjects\Money;
 use BackedEnum;
 use Closure;
+use Filament\Actions\Action;
 use Filament\Actions\EditAction;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
@@ -26,13 +33,15 @@ use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Gate;
 use InvalidArgumentException;
 use UnitEnum;
 
 /**
- * M5 (BR-23): gestión de clientes desde oficina (consumidor final con cédula o contribuyente con RIF y razón social).
- * Toda creación o actualización delega en UpsertCustomerAction (C3).
- * Autorización: CustomerPolicy (customers.manage / pos.sell para consulta y alta rápida).
+ * M5 / M5b (BR-23, BR-29, BR-32, BR-35): gestión de clientes desde oficina,
+ * autorización opcional de crédito con límite en USD opcional y enlace al estado de cuenta.
  */
 class CustomerResource extends Resource
 {
@@ -58,6 +67,13 @@ class CustomerResource extends Resource
             CustomerType::FinalConsumer->value => CustomerType::FinalConsumer->label(),
             CustomerType::Taxpayer->value => CustomerType::Taxpayer->label(),
         ];
+    }
+
+    public static function canManageCredit(): bool
+    {
+        $user = Auth::user();
+
+        return $user instanceof User && $user->hasPermission(PermissionKey::CustomersManage->value);
     }
 
     public static function form(Schema $schema): Schema
@@ -111,12 +127,55 @@ class CustomerResource extends Resource
                         ->maxLength(500)
                         ->columnSpanFull(),
                 ]),
+
+            Section::make('Crédito')
+                ->columns(2)
+                ->visible(fn (): bool => self::canManageCredit())
+                ->schema([
+                    Toggle::make('credit_authorized')
+                        ->label('Autorizado para comprar a crédito')
+                        ->live()
+                        ->columnSpanFull(),
+                    TextInput::make('credit_limit_usd')
+                        ->label('Límite de crédito (USD)')
+                        ->placeholder('Sin límite')
+                        ->helperText('Opcional. Si se deja vacío, el cliente puede acumular facturas sin tope por monto.')
+                        ->inputMode('decimal')
+                        ->prefix('$')
+                        ->visible(fn (Get $get): bool => (bool) $get('credit_authorized'))
+                        ->rule(fn (): Closure => function (string $attribute, mixed $value, Closure $fail): void {
+                            if ($value === null || trim((string) $value) === '') {
+                                return;
+                            }
+
+                            $normalized = str_replace(',', '.', trim((string) $value));
+                            if (preg_match('/^\d+(?:\.\d{1,2})?\z/', $normalized) !== 1) {
+                                $fail('Escriba el límite en USD con hasta 2 decimales.');
+
+                                return;
+                            }
+
+                            if (Money::fromString($normalized)->compareTo(Money::zero()) <= 0) {
+                                $fail('Si fija un límite de crédito en USD, debe ser mayor a cero.');
+                            }
+                        }),
+                    TextInput::make('credit_term_days')
+                        ->label('Días de plazo')
+                        ->integer()
+                        ->minValue(1)
+                        ->maxValue(3650)
+                        ->default(15)
+                        ->required(fn (Get $get): bool => (bool) $get('credit_authorized'))
+                        ->visible(fn (Get $get): bool => (bool) $get('credit_authorized'))
+                        ->suffix('días'),
+                ]),
         ]);
     }
 
     public static function table(Table $table): Table
     {
         return $table
+            ->modifyQueryUsing(fn (Builder $query) => app(CustomerReceivablesQuery::class)->scopeTableSummary($query))
             ->columns([
                 TextColumn::make('document_id')
                     ->label('Cédula / RIF')
@@ -132,17 +191,64 @@ class CustomerResource extends Resource
                     ->badge()
                     ->formatStateUsing(fn (CustomerType $state): string => $state->label())
                     ->color(fn (CustomerType $state): string => $state === CustomerType::Taxpayer ? 'info' : 'gray'),
-                TextColumn::make('phone')
-                    ->label('Teléfono')
-                    ->placeholder('—'),
+                TextColumn::make('credit_limit_usd')
+                    ->label('Límite')
+                    ->alignEnd()
+                    ->extraAttributes(['class' => 'tabular-nums'])
+                    ->formatStateUsing(function (mixed $state, Customer $record): string {
+                        if (! $record->credit_authorized) {
+                            return 'Sin crédito';
+                        }
+
+                        return $record->credit_limit_usd !== null
+                            ? Money::display((string) $record->credit_limit_usd, 'USD')
+                            : 'Sin límite';
+                    }),
+                TextColumn::make('credit_balance')
+                    ->label('Saldo pendiente')
+                    ->alignEnd()
+                    ->extraAttributes(['class' => 'tabular-nums font-semibold'])
+                    ->state(fn (Customer $record): string => Money::display(
+                        Money::rounded((string) ($record->getAttribute('credit_balance_usd') ?? '0.00'))->toInternalString(),
+                        'USD',
+                    )),
+                TextColumn::make('credit_status')
+                    ->label('Estado crédito')
+                    ->badge()
+                    ->state(function (Customer $record): string {
+                        if (! $record->credit_authorized) {
+                            return 'Contado';
+                        }
+
+                        if ((int) ($record->getAttribute('credit_overdue_count') ?? 0) > 0) {
+                            return 'Vencido';
+                        }
+
+                        $balance = Money::rounded((string) ($record->getAttribute('credit_balance_usd') ?? '0.00'));
+
+                        return $balance->compareTo(Money::zero()) > 0
+                            ? 'Al día'
+                            : 'Sin saldo';
+                    })
+                    ->color(fn (string $state): string => match ($state) {
+                        'Vencido' => 'warning',
+                        'Al día' => 'success',
+                        default => 'gray',
+                    }),
                 IconColumn::make('is_active')->label('Activo')->boolean(),
             ])
             ->filters([
                 SelectFilter::make('type')->label('Tipo')->options(self::typeOptions()),
+                TernaryFilter::make('credit_authorized')->label('Crédito autorizado'),
                 TernaryFilter::make('is_active')->label('Activo'),
             ])
             ->defaultSort('name', 'asc')
             ->recordActions([
+                Action::make('statement')
+                    ->label('Estado de cuenta')
+                    ->icon('heroicon-o-document-text')
+                    ->url(fn (Customer $record): string => static::getUrl('statement', ['record' => $record]))
+                    ->visible(fn (): bool => Gate::allows('viewAny', CustomerPayment::class)),
                 EditAction::make()->visible(fn (Customer $record): bool => static::canEdit($record)),
             ]);
     }
@@ -153,6 +259,7 @@ class CustomerResource extends Resource
             'index' => ListCustomers::route('/'),
             'create' => CreateCustomer::route('/create'),
             'edit' => EditCustomer::route('/{record}/edit'),
+            'statement' => ViewCustomerStatement::route('/{record}/estado-de-cuenta'),
         ];
     }
 

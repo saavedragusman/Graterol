@@ -6,12 +6,14 @@ namespace App\Filament\Resources;
 
 use App\Domain\Catalog\PriceList;
 use App\Domain\Catalog\Unit;
+use App\Domain\Sales\Enums\PaymentCondition;
 use App\Domain\Sales\Enums\SaleStatus;
 use App\Domain\Sales\Models\Sale;
 use App\Domain\Sales\Models\SaleLine;
 use App\Domain\Sales\Models\SalePayment;
 use App\Domain\Sales\Models\SaleReturn;
 use App\Domain\Sales\Models\SaleReturnLine;
+use App\Domain\Sales\Queries\CustomerReceivablesQuery;
 use App\Domain\Settings\PermissionKey;
 use App\Filament\Resources\SaleResource\Pages\ListSales;
 use App\Filament\Resources\SaleResource\Pages\ViewSale;
@@ -141,6 +143,11 @@ class SaleResource extends Resource
                     ->badge()
                     ->formatStateUsing(fn (SaleStatus $state): string => $state->label())
                     ->color(fn (SaleStatus $state): string => $state === SaleStatus::Confirmed ? 'success' : 'danger'),
+                TextColumn::make('payment_condition')
+                    ->label('Condición')
+                    ->badge()
+                    ->formatStateUsing(fn (PaymentCondition $state): string => $state->label())
+                    ->color(fn (PaymentCondition $state): string => $state === PaymentCondition::Credit ? 'warning' : 'gray'),
                 TextColumn::make('alerts')
                     ->label('Alertas')
                     ->badge()
@@ -166,6 +173,12 @@ class SaleResource extends Resource
                     ->options([
                         SaleStatus::Confirmed->value => SaleStatus::Confirmed->label(),
                         SaleStatus::Voided->value => SaleStatus::Voided->label(),
+                    ]),
+                SelectFilter::make('payment_condition')
+                    ->label('Condición de pago')
+                    ->options([
+                        PaymentCondition::Cash->value => PaymentCondition::Cash->label(),
+                        PaymentCondition::Credit->value => PaymentCondition::Credit->label(),
                     ]),
                 TernaryFilter::make('has_sync_discrepancy')->label('Diferencia registrada'),
                 TernaryFilter::make('needs_inventory_adjustment')->label('Ajuste de inventario pendiente'),
@@ -208,10 +221,12 @@ class SaleResource extends Resource
             'customer',
             'user',
             'voidedByUser',
+            'creditOverrideByUser',
             'cashSession',
             'changePaymentMethod',
             'lines.product',
             'payments.paymentMethod',
+            'paymentAllocations.payment',
             'fiscalDocument.registeredByUser',
             'returns.user',
             'returns.lines.product',
@@ -413,6 +428,18 @@ class SaleResource extends Resource
             'payments' => $payments,
             'fiscal' => $fiscal,
             'returns' => $returns,
+            'isCredit' => $sale->payment_condition === PaymentCondition::Credit,
+            'paymentConditionLabel' => $sale->payment_condition->label(),
+            'creditAmountUsd' => Money::display((string) $sale->credit_amount_usd, 'USD'),
+            'creditPendingUsd' => $sale->payment_condition === PaymentCondition::Credit
+                ? Money::display(app(CustomerReceivablesQuery::class)->pendingForSale($sale)->toInternalString(), 'USD')
+                : null,
+            'creditDueAt' => $sale->credit_due_at?->format('d/m/Y'),
+            'creditOverrideBy' => $sale->creditOverrideByUser?->name,
+            'creditOverrideReason' => $sale->credit_override_reason,
+            'customerStatementUrl' => $sale->customer_id !== null
+                ? CustomerResource::getUrl('statement', ['record' => $sale->customer_id])
+                : null,
         ];
     }
 }

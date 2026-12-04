@@ -7,7 +7,9 @@ namespace App\Domain\Sales\Actions;
 use App\Domain\Fiscal\Contracts\FiscalGateway;
 use App\Domain\Fiscal\Enums\FiscalDocumentStatus;
 use App\Domain\Inventory\Actions\RestoreStockFromSaleAction;
+use App\Domain\Sales\Enums\CustomerPaymentStatus;
 use App\Domain\Sales\Enums\SaleStatus;
+use App\Domain\Sales\Models\Customer;
 use App\Domain\Sales\Models\Sale;
 use App\Domain\Settings\Models\AuditLog;
 use Carbon\CarbonImmutable;
@@ -35,6 +37,15 @@ class VoidSaleAction
         }
 
         return DB::transaction(function () use ($sale, $userId, $cleanReason): Sale {
+            // C11 / W-5: el cliente se resuelve desde la fila persistida, nunca desde la instancia en
+            // memoria (que puede venir incompleta o desactualizada), para sostener el orden canónico
+            // de bloqueos Customer -> Sale frente a abonos concurrentes.
+            $customerId = Sale::query()->whereKey($sale->id)->value('customer_id');
+
+            if ($customerId !== null) {
+                Customer::query()->whereKey($customerId)->lockForUpdate()->first();
+            }
+
             /** @var Sale $locked */
             $locked = Sale::query()
                 ->with(['fiscalDocument', 'returns'])
@@ -48,6 +59,16 @@ class VoidSaleAction
 
             if ($locked->returns->isNotEmpty()) {
                 throw new RuntimeException('No se puede anular una venta que ya tiene devoluciones registradas.');
+            }
+
+            // C11 / W-5: se relee la condición de abonos activos con el cliente y la venta ya
+            // bloqueados, dentro de la transacción, para no decidir sobre un estado viejo.
+            $hasActivePayments = $locked->paymentAllocations()
+                ->whereHas('payment', fn ($query) => $query->where('status', CustomerPaymentStatus::Confirmed->value))
+                ->exists();
+
+            if ($hasActivePayments) {
+                throw new RuntimeException('No se puede anular una venta a crédito que tiene abonos activos aplicados; anule primero los abonos.');
             }
 
             $before = [

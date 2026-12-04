@@ -28,6 +28,10 @@ enum PermissionKey: string
     case SalesView = 'sales.view';
     case SalesVoid = 'sales.void';
     case SalesReturn = 'sales.return';
+    case SalesCreditSell = 'sales.credit-sell';
+    case SalesCreditOverride = 'sales.credit-override';
+    case ReceivablesView = 'receivables.view';
+    case ReceivablesCollect = 'receivables.collect';
     case CustomersManage = 'customers.manage';
     case SettingsManage = 'settings.manage';
     case AuditView = 'audit.view';
@@ -57,6 +61,10 @@ enum PermissionKey: string
             self::SalesView => 'Ver ventas y sesiones de caja',
             self::SalesVoid => 'Anular ventas',
             self::SalesReturn => 'Devolver ventas',
+            self::SalesCreditSell => 'Vender a crédito en el POS',
+            self::SalesCreditOverride => 'Autorizar exceso de límite de crédito',
+            self::ReceivablesView => 'Ver cuentas por cobrar y antigüedad',
+            self::ReceivablesCollect => 'Registrar abonos de clientes',
             self::CustomersManage => 'Gestionar clientes',
             self::SettingsManage => 'Gestionar la configuración de la empresa',
             self::AuditView => 'Ver la auditoría',
@@ -88,6 +96,10 @@ enum PermissionKey: string
             self::SalesView,
             self::SalesVoid,
             self::SalesReturn,
+            self::SalesCreditSell,
+            self::SalesCreditOverride,
+            self::ReceivablesView,
+            self::ReceivablesCollect,
             self::CustomersManage => 'Ventas',
             self::SettingsManage,
             self::AuditView,

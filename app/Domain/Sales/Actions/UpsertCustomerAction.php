@@ -6,12 +6,14 @@ namespace App\Domain\Sales\Actions;
 
 use App\Domain\Sales\Enums\CustomerType;
 use App\Domain\Sales\Models\Customer;
+use App\Domain\Settings\Models\AuditLog;
+use App\Support\ValueObjects\Money;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
 /**
- * BR-23: registra o actualiza un cliente validando cédula (consumidor final)
- * o RIF y razón social (contribuyente).
+ * BR-23 / BR-29 (DEC-06 A) / C15: registra o actualiza un cliente validando cédula/RIF,
+ * autorización de crédito con plazo obligatorio y límite opcional en USD, auditando cambios de crédito.
  */
 class UpsertCustomerAction
 {
@@ -29,9 +31,12 @@ class UpsertCustomerAction
      *     phone?: string|null,
      *     address?: string|null,
      *     is_active?: bool,
+     *     credit_authorized?: bool,
+     *     credit_limit_usd?: string|int|null,
+     *     credit_term_days?: int|string|null,
      * }  $data
      */
-    public function execute(array $data, ?Customer $existing = null): Customer
+    public function execute(array $data, ?Customer $existing = null, ?int $actorUserId = null): Customer
     {
         $type = $data['type'] instanceof CustomerType
             ? $data['type']
@@ -49,10 +54,48 @@ class UpsertCustomerAction
             throw new InvalidArgumentException("{$label} es obligatorio y tiene como máximo 180 caracteres.");
         }
 
-        $phone = isset($data['phone']) && trim($data['phone']) !== '' ? trim($data['phone']) : null;
-        $address = isset($data['address']) && trim($data['address']) !== '' ? trim($data['address']) : null;
+        $phone = isset($data['phone']) && trim((string) $data['phone']) !== '' ? trim((string) $data['phone']) : null;
+        $address = isset($data['address']) && trim((string) $data['address']) !== '' ? trim((string) $data['address']) : null;
 
-        return DB::transaction(function () use ($type, $documentId, $name, $phone, $address, $data, $existing): Customer {
+        $creditAuthorized = (bool) ($data['credit_authorized'] ?? ($existing !== null ? $existing->credit_authorized : false));
+        $creditTermDays = array_key_exists('credit_term_days', $data)
+            ? (int) ($data['credit_term_days'] ?? 0)
+            : ($existing !== null ? (int) $existing->credit_term_days : 0);
+
+        if ($creditAuthorized && ($creditTermDays < 1 || $creditTermDays > 3650)) {
+            throw new InvalidArgumentException('Debe indicar los días de plazo del crédito (entre 1 y 3650 días).');
+        }
+
+        if (! $creditAuthorized && $creditTermDays < 0) {
+            $creditTermDays = 0;
+        }
+
+        $rawLimit = array_key_exists('credit_limit_usd', $data)
+            ? $data['credit_limit_usd']
+            : ($existing?->credit_limit_usd);
+
+        $creditLimitUsd = null;
+        if ($rawLimit !== null && trim((string) $rawLimit) !== '') {
+            $limitMoney = Money::fromString((string) $rawLimit);
+            if ($limitMoney->compareTo(Money::zero()) <= 0) {
+                throw new InvalidArgumentException('Si fija un límite de crédito en USD, debe ser mayor a cero.');
+            }
+            $creditLimitUsd = $limitMoney->toInternalString();
+        }
+
+        return DB::transaction(function () use (
+            $type,
+            $documentId,
+            $name,
+            $phone,
+            $address,
+            $data,
+            $existing,
+            $creditAuthorized,
+            $creditLimitUsd,
+            $creditTermDays,
+            $actorUserId,
+        ): Customer {
             $duplicate = Customer::query()
                 ->where('document_id', $documentId)
                 ->when($existing !== null, fn ($q) => $q->where('id', '!=', $existing->id))
@@ -62,6 +105,12 @@ class UpsertCustomerAction
                 throw new InvalidArgumentException("Ya existe un cliente registrado con el documento {$documentId}.");
             }
 
+            $beforeCredit = $existing !== null ? [
+                'credit_authorized' => (bool) $existing->credit_authorized,
+                'credit_limit_usd' => $existing->credit_limit_usd !== null ? (string) $existing->credit_limit_usd : null,
+                'credit_term_days' => (int) $existing->credit_term_days,
+            ] : null;
+
             $customer = $existing ?? new Customer;
             $customer->fill([
                 'type' => $type,
@@ -69,9 +118,29 @@ class UpsertCustomerAction
                 'name' => $name,
                 'phone' => $phone,
                 'address' => $address,
-                'is_active' => (bool) ($data['is_active'] ?? true),
+                'is_active' => (bool) ($data['is_active'] ?? ($existing !== null ? $existing->is_active : true)),
+                'credit_authorized' => $creditAuthorized,
+                'credit_limit_usd' => $creditLimitUsd,
+                'credit_term_days' => $creditTermDays,
             ]);
             $customer->save();
+
+            $afterCredit = [
+                'credit_authorized' => $customer->credit_authorized,
+                'credit_limit_usd' => $customer->credit_limit_usd !== null ? (string) $customer->credit_limit_usd : null,
+                'credit_term_days' => (int) $customer->credit_term_days,
+            ];
+
+            if ($beforeCredit !== null && $beforeCredit !== $afterCredit) {
+                AuditLog::create([
+                    'auditable_type' => 'customer',
+                    'auditable_id' => $customer->id,
+                    'action' => 'credit_updated',
+                    'user_id' => $actorUserId,
+                    'before' => $beforeCredit,
+                    'after' => $afterCredit,
+                ]);
+            }
 
             return $customer;
         });

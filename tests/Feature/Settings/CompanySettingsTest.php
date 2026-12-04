@@ -137,6 +137,46 @@ it('rejects a currency other than USD or VES and changes nothing [S7][S10]', fun
         ->and(AuditLog::count())->toBe(0);
 })->with(['EUR', 'usd', '', 'VES ']);
 
+// M5b / DEC-12: la ventana de sanidad de `sold_at` es configuración por instalación (C6), con los
+// valores de DEC-09 como valor por defecto.
+it('exposes the sold_at window with 7 days and 5 minutes by default [C6][DEC-09]', function () {
+    $company = app(CompanySettings::class);
+
+    expect($company->soldAtMaxAgeDays())->toBe(7)
+        ->and($company->soldAtClockToleranceMinutes())->toBe(5);
+});
+
+it('stores the sold_at window and falls back to the defaults on an invalid stored row [C6][DEC-09]', function () {
+    (new UpdateSettingsAction)->execute([
+        CompanySettings::SOLD_AT_MAX_AGE_DAYS => '2',
+        CompanySettings::SOLD_AT_CLOCK_TOLERANCE_MINUTES => '0',
+    ], null);
+
+    expect(app(CompanySettings::class)->soldAtMaxAgeDays())->toBe(2)
+        ->and(app(CompanySettings::class)->soldAtClockToleranceMinutes())->toBe(0);
+
+    // Filas escritas fuera de UpdateSettingsAction no rompen la lectura: cada umbral cae a su valor por defecto.
+    Setting::where('key', CompanySettings::SOLD_AT_MAX_AGE_DAYS)->update(['value' => 'siete']);
+    Setting::where('key', CompanySettings::SOLD_AT_CLOCK_TOLERANCE_MINUTES)->update(['value' => '999']);
+    app()->forgetInstance(CompanySettings::class);
+
+    expect(app(CompanySettings::class)->soldAtMaxAgeDays())->toBe(7)
+        ->and(app(CompanySettings::class)->soldAtClockToleranceMinutes())->toBe(5);
+});
+
+it('rejects sold_at window values outside their technical bounds and stores nothing [C6][DEC-09]', function (string $key, string $value) {
+    expect(fn () => (new UpdateSettingsAction)->execute([$key => $value], null))
+        ->toThrow(InvalidArgumentException::class);
+
+    expect(Setting::count())->toBe(0);
+})->with([
+    'age zero' => [CompanySettings::SOLD_AT_MAX_AGE_DAYS, '0'],
+    'age over a year' => [CompanySettings::SOLD_AT_MAX_AGE_DAYS, '366'],
+    'age not numeric' => [CompanySettings::SOLD_AT_MAX_AGE_DAYS, 'siete'],
+    'negative tolerance' => [CompanySettings::SOLD_AT_CLOCK_TOLERANCE_MINUTES, '-1'],
+    'tolerance over two hours' => [CompanySettings::SOLD_AT_CLOCK_TOLERANCE_MINUTES, '121'],
+]);
+
 it('builds image URLs relative to the current host, not to a fixed APP_URL [C6]', function () {
     app(UpdateSettingsAction::class)->execute([CompanySettings::LOGO_PATH => 'branding/logo.png'], null);
 

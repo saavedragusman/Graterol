@@ -18,14 +18,23 @@ import TaxBadge from '@/components/TaxBadge.vue';
 import WeightDisplay from '@/components/WeightDisplay.vue';
 import { formatKg, formatMoney, formatShortDate, formatTime, normalizeDecimal } from '@/lib/format';
 import { clonePlain, offlineDb } from '@/lib/offlineDb';
-import { calculateProvisionalSale, formatScaled, parseScaled } from '@/lib/posCalculator';
+import {
+    calculateProvisionalSale,
+    formatScaled,
+    parseScaled,
+    type ClientCalculatedSale,
+    type ClientSaleNotQuotable,
+} from '@/lib/posCalculator';
 import type {
+    CreditOverridePayload,
     CurrencyCode,
     CustomerTypeCode,
     OfflineQueueItem,
+    PaymentConditionCode,
     PendingOfflineSalePayload,
     PosBootstrapSnapshot,
     PosCustomer,
+    PosCustomerReceivables,
     PosExpectedRow,
     PosPaymentMethod,
     PosProduct,
@@ -122,6 +131,14 @@ const paymentAmountInput = ref('');
 const paymentReferenceInput = ref('');
 const paymentError = ref<string | null>(null);
 const changeCurrency = ref<CurrencyCode>('VES');
+const paymentCondition = ref<PaymentConditionCode>('cash');
+const customerReceivables = ref<PosCustomerReceivables | null>(null);
+const loadingReceivables = ref(false);
+const overrideSheetOpen = ref(false);
+const overrideEmail = ref('');
+const overridePassword = ref('');
+const overrideReason = ref('');
+const overrideError = ref<string | null>(null);
 const invoiceNumberInput = ref('');
 const controlNumberInput = ref('');
 const showManualInvoiceFields = ref(false);
@@ -220,7 +237,9 @@ function cartQuantityForProduct(productId: number): number {
     return Number(formatScaled(totalScaled, 3));
 }
 
-const provisionalSale = computed(() => {
+type QuoteParams = Parameters<typeof calculateProvisionalSale>[0];
+
+const quoteParams = computed<QuoteParams>(() => {
     const lineInputs = cart.value
         .map((line) => {
             const product = snapshot.value.products.find((p) => p.id === line.productId);
@@ -261,14 +280,191 @@ const provisionalSale = computed(() => {
         })
         .filter((item): item is NonNullable<typeof item> => item !== null);
 
-    return calculateProvisionalSale({
+    return {
         exchangeRate: effectiveRate.value,
         lines: lineInputs,
         payments: paymentInputs,
         igtfEnabled: snapshot.value.settings.igtf_enabled,
         igtfRate: snapshot.value.settings.igtf_rate,
         changeCurrency: changeCurrency.value,
-    });
+        paymentCondition: paymentCondition.value,
+    };
+});
+
+/** Cotización de confirmación: bloquea con la tasa ausente y con las entradas que el servidor rechaza (C5). */
+const previewResult = computed(() => calculateProvisionalSale(quoteParams.value));
+
+/** Cotización de pantalla (R4-002): una cantidad o un pago en cero se avisa sin cerrar el formulario. */
+const displayPreview = computed(() =>
+    calculateProvisionalSale({ ...quoteParams.value, validateInputs: false }),
+);
+
+/** R4-002: solo la falta de tasa BCV reemplaza la sección; una cantidad o un pago en cero se avisan. */
+const rateMissing = computed<boolean>(() =>
+    previewResult.value.status === 'not_quotable' && previewResult.value.reason === 'missing_exchange_rate',
+);
+
+const notQuotable = computed<ClientSaleNotQuotable | null>(() =>
+    previewResult.value.status === 'quoted' ? null : previewResult.value,
+);
+
+const notQuotableMessage = computed<string>(() => {
+    const blocked = notQuotable.value;
+    if (blocked === null) {
+        return '';
+    }
+    if (blocked.reason === 'missing_exchange_rate') {
+        return 'No hay tasa BCV disponible. La venta no se puede cotizar hasta registrar la tasa del día.';
+    }
+    if (blocked.reason === 'invalid_line_quantity') {
+        return `La cantidad de ${blocked.productName ?? 'un artículo'} debe ser mayor a cero.`;
+    }
+
+    return 'El monto de cada pago debe ser mayor a cero.';
+});
+
+/** Cotización de pantalla; `null` solo sin tasa BCV, donde la sección completa se reemplaza (C5). */
+const provisionalSale = computed<ClientCalculatedSale | null>(() =>
+    displayPreview.value.status === 'quoted' ? displayPreview.value : null,
+);
+
+// Crédito en mostrador (BR-29, BR-32): solo con conexión, permiso y cliente autorizado.
+const canSellCredit = computed<boolean>(() => {
+    if (snapshot.value.permissions?.can_sell_credit !== undefined) {
+        return snapshot.value.permissions.can_sell_credit;
+    }
+
+    return props.auth?.user?.permissions?.includes('sales.credit-sell') ?? false;
+});
+
+const canOverrideCredit = computed<boolean>(() => {
+    if (snapshot.value.permissions?.can_override_credit !== undefined) {
+        return snapshot.value.permissions.can_override_credit;
+    }
+
+    return props.auth?.user?.permissions?.includes('sales.credit-override') ?? false;
+});
+
+const canUseCreditForCurrentSale = computed<boolean>(() => {
+    return (
+        isOnline.value &&
+        canSellCredit.value &&
+        Boolean(selectedCustomer.value?.credit_authorized) &&
+        (selectedCustomer.value?.id ?? 0) > 0
+    );
+});
+
+const creditBalanceUsd = computed<string>(() => {
+    return customerReceivables.value?.credit_balance_usd ?? selectedCustomer.value?.credit_balance_usd ?? '0.00';
+});
+
+const creditLimitUsd = computed<string | null>(() => {
+    if (customerReceivables.value) {
+        return customerReceivables.value.credit_limit_usd;
+    }
+
+    return selectedCustomer.value?.credit_limit_usd ?? null;
+});
+
+const creditAvailableUsd = computed<string | null>(() => {
+    if (creditLimitUsd.value === null) {
+        return null;
+    }
+    const limit2 = parseScaled(creditLimitUsd.value, 2);
+    const bal2 = parseScaled(creditBalanceUsd.value, 2);
+    const diff = limit2 > bal2 ? limit2 - bal2 : 0n;
+
+    return formatScaled(diff, 2);
+});
+
+const creditOverdueCount = computed<number>(() => {
+    return customerReceivables.value?.overdue_count ?? selectedCustomer.value?.overdue_count ?? 0;
+});
+
+const creditOverdueUsd = computed<string>(() => {
+    return customerReceivables.value?.overdue_amount_usd ?? selectedCustomer.value?.overdue_amount_usd ?? '0.00';
+});
+
+const exceedsCreditLimit = computed<boolean>(() => {
+    if (paymentCondition.value !== 'credit' || creditLimitUsd.value === null) {
+        return false;
+    }
+    const quote = provisionalSale.value;
+    if (quote === null) {
+        return false;
+    }
+    const limit2 = parseScaled(creditLimitUsd.value, 2);
+    const balance2 = parseScaled(creditBalanceUsd.value, 2);
+    const financed2 = parseScaled(quote.creditAmountUsd, 2);
+
+    return balance2 + financed2 > limit2;
+});
+
+const creditInitialPaymentCoversTotal = computed<boolean>(() => {
+    if (paymentCondition.value !== 'credit') {
+        return false;
+    }
+    const quote = provisionalSale.value;
+    if (quote === null) {
+        return false;
+    }
+    const total2 = parseScaled(quote.totalVes, 2);
+    const paid2 = parseScaled(quote.paidTotalVes, 2);
+
+    return total2 > 0n && paid2 >= total2;
+});
+
+const canSubmitCheckout = computed<boolean>(() => {
+    if (!selectedCustomer.value || submitting.value) {
+        return false;
+    }
+    if (paymentCondition.value === 'credit') {
+        return (
+            canUseCreditForCurrentSale.value &&
+            cart.value.length > 0 &&
+            !creditInitialPaymentCoversTotal.value
+        );
+    }
+
+    return provisionalSale.value?.isCovered ?? false;
+});
+
+async function loadCustomerReceivables(customerId: number): Promise<void> {
+    if (!isOnline.value || customerId <= 0) {
+        customerReceivables.value = null;
+        return;
+    }
+    loadingReceivables.value = true;
+    try {
+        const res = await fetch(`/pos/customers/${customerId}/receivables`, {
+            credentials: 'same-origin',
+            headers: {
+                Accept: 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+            },
+        });
+        if (res.ok) {
+            customerReceivables.value = (await res.json()) as PosCustomerReceivables;
+        }
+    } catch {
+        // Si falla la consulta puntual, usamos los valores del snapshot.
+    } finally {
+        loadingReceivables.value = false;
+    }
+}
+
+watch(canUseCreditForCurrentSale, (allowed) => {
+    if (!allowed && paymentCondition.value === 'credit') {
+        paymentCondition.value = 'cash';
+    }
+});
+
+watch(selectedCustomer, (customer) => {
+    customerReceivables.value = null;
+    overrideError.value = null;
+    if (customer && customer.id > 0 && customer.credit_authorized && isOnline.value) {
+        void loadCustomerReceivables(customer.id);
+    }
 });
 
 const selectedMethod = computed<PosPaymentMethod | null>(() => {
@@ -354,8 +550,12 @@ const isInvoiceNumberDuplicate = computed(() => {
 });
 
 const coveredPercent = computed(() => {
-    const total = Number(provisionalSale.value.totalVes);
-    const paid = Number(provisionalSale.value.paidTotalVes);
+    const quote = provisionalSale.value;
+    if (quote === null) {
+        return 0;
+    }
+    const total = Number(quote.totalVes);
+    const paid = Number(quote.paidTotalVes);
     if (total <= 0) {
         return 0;
     }
@@ -522,9 +722,13 @@ function fillRemainingForSelectedMethod(): void {
     if (!method) {
         return;
     }
+    const quote = provisionalSale.value;
+    if (quote === null) {
+        return;
+    }
     const remaining = method.currency === 'USD'
-        ? provisionalSale.value.remainingUsd
-        : provisionalSale.value.remainingVes;
+        ? quote.remainingUsd
+        : quote.remainingVes;
 
     paymentAmountInput.value = Number(remaining) > 0 ? remaining.replace('.', ',') : '';
 }
@@ -626,11 +830,45 @@ async function submitQuickCustomer(): Promise<void> {
     }
 }
 
-async function confirmSale(): Promise<void> {
+async function handleConfirmCheckoutClick(): Promise<void> {
+    if (paymentCondition.value === 'credit' && exceedsCreditLimit.value) {
+        overrideError.value = null;
+        overrideSheetOpen.value = true;
+        return;
+    }
+
+    await confirmSale();
+}
+
+async function submitCreditWithOverride(): Promise<void> {
+    overrideError.value = null;
+
+    if (!canOverrideCredit.value && (!overrideEmail.value.trim() || !overridePassword.value)) {
+        overrideError.value = 'Ingresa el correo y la contraseña del supervisor autorizado.';
+        return;
+    }
+
+    const overridePayload: CreditOverridePayload = {
+        approved: true,
+        email: canOverrideCredit.value ? null : overrideEmail.value.trim(),
+        password: canOverrideCredit.value ? null : overridePassword.value,
+        reason: overrideReason.value.trim() || null,
+    };
+
+    await confirmSale(overridePayload);
+}
+
+async function confirmSale(creditOverride: CreditOverridePayload | null = null): Promise<void> {
     paymentError.value = null;
 
     if (!snapshot.value.cash_session) {
         paymentError.value = 'Debe abrir una sesión de caja antes de confirmar ventas.';
+        return;
+    }
+
+    const quote = previewResult.value.status === 'quoted' ? previewResult.value : null;
+    if (quote === null) {
+        paymentError.value = notQuotableMessage.value;
         return;
     }
     if (!selectedCustomer.value) {
@@ -638,7 +876,21 @@ async function confirmSale(): Promise<void> {
         customerSheetOpen.value = true;
         return;
     }
-    if (!provisionalSale.value.isCovered) {
+    if (paymentCondition.value === 'credit') {
+        if (!isOnline.value) {
+            paymentCondition.value = 'cash';
+            paymentError.value = 'Las ventas a crédito requieren conexión a internet.';
+            return;
+        }
+        if (!canUseCreditForCurrentSale.value) {
+            paymentError.value = 'Este cliente o usuario no está autorizado para ventas a crédito.';
+            return;
+        }
+        if (creditInitialPaymentCoversTotal.value) {
+            paymentError.value = 'El pago inicial cubre el total; cambia la condición a Contado.';
+            return;
+        }
+    } else if (!quote.isCovered) {
         paymentError.value = 'El monto pagado aún no cubre el total de la venta.';
         return;
     }
@@ -656,7 +908,7 @@ async function confirmSale(): Promise<void> {
 
     const clientUuid = generateClientUuid();
     const soldAt = new Date().toISOString();
-    const changeMethodId = Number(provisionalSale.value.changeAmount) > 0
+    const changeMethodId = Number(quote.changeAmount) > 0
         ? resolveChangePaymentMethodId(changeCurrency.value)
         : null;
 
@@ -674,6 +926,8 @@ async function confirmSale(): Promise<void> {
             }
             : null,
         price_list: priceList.value,
+        payment_condition: paymentCondition.value,
+        credit_override: creditOverride,
         lines: cart.value.map((line) => ({
             product_id: line.productId,
             quantity: line.quantity,
@@ -690,13 +944,13 @@ async function confirmSale(): Promise<void> {
         control_number: ctrlNum || null,
         sold_at: soldAt,
         provisional: {
-            exchange_rate: provisionalSale.value.exchangeRate,
-            total_ves: provisionalSale.value.totalVes,
-            total_usd: provisionalSale.value.totalUsd,
+            exchange_rate: quote.exchangeRate,
+            total_ves: quote.totalVes,
+            total_usd: quote.totalUsd,
         },
     };
 
-    const previewReceipt = buildOfflineReceiptPreview(payload, invNum, ctrlNum);
+    const previewReceipt = buildOfflineReceiptPreview(payload, invNum, ctrlNum, quote);
 
     if (!isOnline.value) {
         await saveOfflineSale(payload, previewReceipt);
@@ -718,16 +972,27 @@ async function confirmSale(): Promise<void> {
         });
 
         const body = (await res.json()) as {
+            code?: string;
             sale?: PosSaleDto;
             is_duplicate_invoice?: boolean;
             message?: string;
         };
 
         if (!res.ok || !body.sale) {
-            paymentError.value = body.message ?? 'No se pudo confirmar la venta.';
+            if (body.code === 'credit_limit_exceeded') {
+                overrideError.value = body.message ?? 'La venta supera el límite de crédito.';
+                overrideSheetOpen.value = true;
+                return;
+            }
+            if (overrideSheetOpen.value) {
+                overrideError.value = body.message ?? 'No se pudo autorizar el exceso de límite.';
+            } else {
+                paymentError.value = body.message ?? 'No se pudo confirmar la venta.';
+            }
             return;
         }
 
+        overrideSheetOpen.value = false;
         currentReceipt.value = body.sale;
         snapshot.value.session_sales.unshift(body.sale);
         if (invNum && !snapshot.value.used_invoice_numbers.includes(invNum)) {
@@ -745,6 +1010,13 @@ async function confirmSale(): Promise<void> {
 
         await refreshBootstrapFromServer();
     } catch {
+        if (paymentCondition.value === 'credit') {
+            isOnline.value = false;
+            syncState.value = 'offline';
+            paymentCondition.value = 'cash';
+            paymentError.value = 'Se perdió la conexión; las ventas a crédito requieren conexión a internet.';
+            return;
+        }
         // Fallo de red real al confirmar: guardamos en cola sin perder la venta (BR-26).
         isOnline.value = false;
         syncState.value = 'offline';
@@ -758,8 +1030,8 @@ function buildOfflineReceiptPreview(
     payload: PendingOfflineSalePayload,
     invNum: string,
     ctrlNum: string,
+    calc: ClientCalculatedSale,
 ): PosSaleDto {
-    const calc = provisionalSale.value;
     return {
         code: `LOCAL-${payload.client_uuid.slice(0, 6).toUpperCase()}`,
         client_uuid: payload.client_uuid,
@@ -854,6 +1126,13 @@ function resetDraftAfterSale(): void {
     paymentAmountInput.value = '';
     paymentReferenceInput.value = '';
     changeCurrency.value = 'VES';
+    paymentCondition.value = 'cash';
+    customerReceivables.value = null;
+    overrideSheetOpen.value = false;
+    overrideEmail.value = '';
+    overridePassword.value = '';
+    overrideReason.value = '';
+    overrideError.value = null;
 }
 
 async function attachDeferredInvoice(): Promise<void> {
@@ -1381,6 +1660,19 @@ onUnmounted(() => {
                 </div>
             </AppNotice>
 
+            <!--
+                R4-002: solo la falta de tasa BCV reemplaza la sección; una cantidad o un pago en cero
+                se avisan sin cerrar el formulario, para que el cajero pueda corregirlos.
+            -->
+            <AppNotice
+                v-if="notQuotable !== null && !rateMissing && (activeView === 'sell' || activeView === 'checkout')"
+                data-testid="pos-quote-notice"
+                tone="warning"
+                class="mb-4"
+            >
+                {{ notQuotableMessage }}
+            </AppNotice>
+
             <!-- 1. APERTURA DE CAJA (si el cajero no tiene sesión abierta) -->
             <section
                 v-if="!snapshot.cash_session"
@@ -1427,6 +1719,21 @@ onUnmounted(() => {
                         {{ submitting ? 'Abriendo caja…' : 'Abrir caja y comenzar a vender' }}
                     </AppButton>
                 </div>
+            </section>
+
+            <!--
+                Sin tasa BCV válida (C5, C9) el POS no cotiza: se muestra el aviso en lugar del
+                ticket y del cobro, para no ofrecer totales que el servidor nunca aceptará.
+            -->
+            <section
+                v-else-if="rateMissing && (activeView === 'sell' || activeView === 'checkout')"
+                data-testid="pos-not-quotable"
+                class="mx-auto max-w-lg rounded-[24px] border border-line bg-surface p-6"
+            >
+                <h2 class="font-display text-2xl font-bold text-ink">Venta sin cotizar</h2>
+                <AppNotice tone="error" class="mt-3">
+                    {{ notQuotableMessage }}
+                </AppNotice>
             </section>
 
             <!-- 2. VENTA: CATÁLOGO + PANEL DE TICKET (m-vender.html + d-pos.html) -->
@@ -1724,6 +2031,68 @@ onUnmounted(() => {
                             {{ selectedCustomer ? 'Cambiar' : 'Seleccionar o registrar cliente' }}
                         </AppButton>
                     </div>
+
+                    <!-- Condición Contado / Crédito (BR-29: solo con conexión, permiso y cliente autorizado) -->
+                    <div v-if="canUseCreditForCurrentSale" class="mt-4 border-t border-line-soft pt-4">
+                        <p class="mb-2 text-xs font-bold tracking-wider text-ink-muted uppercase">
+                            Condición de pago
+                        </p>
+                        <SegmentedControl
+                            v-model="paymentCondition"
+                            data-testid="payment-condition-toggle"
+                            aria-label="Condición de pago"
+                            :options="[
+                                { value: 'cash', label: 'Contado' },
+                                { value: 'credit', label: 'Crédito' },
+                            ]"
+                        />
+
+                        <div
+                            v-if="paymentCondition === 'credit'"
+                            data-testid="credit-summary-card"
+                            class="mt-3 space-y-2 rounded-[16px] bg-canvas p-3.5 text-xs tabular-nums"
+                        >
+                            <div class="grid grid-cols-3 gap-2">
+                                <div>
+                                    <p class="text-ink-muted">Saldo actual</p>
+                                    <p class="font-bold text-ink">{{ formatMoney(creditBalanceUsd, 'USD') }}</p>
+                                </div>
+                                <div>
+                                    <p class="text-ink-muted">Límite</p>
+                                    <p class="font-bold text-ink">
+                                        {{ creditLimitUsd !== null ? formatMoney(creditLimitUsd, 'USD') : 'Sin límite' }}
+                                    </p>
+                                </div>
+                                <div>
+                                    <p class="text-ink-muted">Disponible</p>
+                                    <p class="font-bold text-ink">
+                                        {{ creditAvailableUsd !== null ? formatMoney(creditAvailableUsd, 'USD') : 'Sin límite' }}
+                                    </p>
+                                </div>
+                            </div>
+
+                            <div class="flex items-center justify-between border-t border-line-soft pt-2">
+                                <span class="font-semibold text-ink-muted">Financiado en esta venta:</span>
+                                <span class="font-display text-base font-bold text-brand-strong">
+                                    {{ formatMoney(provisionalSale.creditAmountUsd, 'USD') }}
+                                </span>
+                            </div>
+
+                            <div v-if="creditOverdueCount > 0" class="pt-1">
+                                <StatusBadge tone="warning">
+                                    Saldo vencido: {{ formatMoney(creditOverdueUsd, 'USD') }}
+                                </StatusBadge>
+                            </div>
+
+                            <AppNotice v-if="exceedsCreditLimit" tone="error" class="mt-2">
+                                Esta venta supera el límite de crédito del cliente. Requiere autorización.
+                            </AppNotice>
+
+                            <AppNotice v-if="creditInitialPaymentCoversTotal" tone="warning" class="mt-2">
+                                El pago inicial ya cubre el total de la venta; cambia la condición a Contado.
+                            </AppNotice>
+                        </div>
+                    </div>
                 </div>
 
                 <!-- Métodos de pago configurados (cuadrícula de 3) -->
@@ -1942,21 +2311,25 @@ onUnmounted(() => {
                 <!-- Barra fija inferior de confirmación -->
                 <StickyActionBar>
                     <AppButton
-                        variant="accent"
+                        :variant="exceedsCreditLimit ? 'primary' : 'accent'"
                         size="lg"
                         block
                         data-testid="confirm-sale-submit"
-                        :disabled="!provisionalSale.isCovered || !selectedCustomer || submitting"
-                        @click="confirmSale"
+                        :disabled="!canSubmitCheckout"
+                        @click="handleConfirmCheckoutClick"
                     >
                         {{
                             submitting
                                 ? 'Confirmando…'
                                 : !selectedCustomer
                                     ? 'Selecciona o registra un cliente para confirmar'
-                                    : isOnline
-                                        ? 'Confirmar venta'
-                                        : 'Guardar venta sin conexión'
+                                    : paymentCondition === 'credit' && exceedsCreditLimit
+                                        ? (canOverrideCredit ? 'Autorizar y confirmar venta' : 'Pedir autorización')
+                                        : paymentCondition === 'credit'
+                                            ? 'Confirmar venta a crédito'
+                                            : isOnline
+                                                ? 'Confirmar venta'
+                                                : 'Guardar venta sin conexión'
                         }}
                     </AppButton>
                 </StickyActionBar>
@@ -2391,6 +2764,68 @@ onUnmounted(() => {
             <template #footer>
                 <AppButton variant="accent" size="lg" block @click="attachDeferredInvoice">
                     Guardar registro de talonario
+                </AppButton>
+            </template>
+        </BottomSheet>
+
+        <!-- Hoja inferior de autorización de exceso de límite de crédito (BR-32, DEC-01 A) -->
+        <BottomSheet
+            v-model:open="overrideSheetOpen"
+            title="Autorizar exceso de límite"
+            subtitle="Esta venta supera el límite de crédito configurado para el cliente"
+        >
+            <div data-testid="credit-override-sheet" class="space-y-3">
+                <div class="rounded-[14px] bg-brand-soft p-3 text-xs text-brand tabular-nums">
+                    <p class="font-bold">Resumen del exceso</p>
+                    <p class="mt-1">
+                        Saldo actual: {{ formatMoney(creditBalanceUsd, 'USD') }} ·
+                        Esta venta: {{ formatMoney(provisionalSale.creditAmountUsd, 'USD') }} ·
+                        Límite: {{ creditLimitUsd !== null ? formatMoney(creditLimitUsd, 'USD') : 'Sin límite' }}
+                    </p>
+                </div>
+
+                <template v-if="!canOverrideCredit">
+                    <AppInput
+                        id="credit-override-email"
+                        v-model="overrideEmail"
+                        label="Correo del supervisor autorizado"
+                        placeholder="supervisor@empresa.com"
+                        type="email"
+                    />
+                    <AppInput
+                        id="credit-override-password"
+                        v-model="overridePassword"
+                        label="Contraseña del supervisor"
+                        placeholder="••••••••"
+                        type="password"
+                    />
+                </template>
+                <AppNotice v-else tone="info">
+                    Tu usuario cuenta con permiso para autorizar excesos de límite de crédito.
+                </AppNotice>
+
+                <AppInput
+                    id="credit-override-reason"
+                    v-model="overrideReason"
+                    label="Motivo de autorización (opcional)"
+                    placeholder="Ej. Pedido aprobado por gerencia"
+                />
+
+                <AppNotice v-if="overrideError" tone="error">
+                    {{ overrideError }}
+                </AppNotice>
+            </div>
+
+            <template #footer>
+                <AppButton
+                    variant="accent"
+                    size="lg"
+                    block
+                    data-testid="credit-override-submit"
+                    :disabled="submitting"
+                    @click="submitCreditWithOverride"
+                >
+                    {{ submitting ? 'Autorizando…' : 'Autorizar y confirmar venta' }}
                 </AppButton>
             </template>
         </BottomSheet>

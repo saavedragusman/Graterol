@@ -10,6 +10,7 @@ use App\Domain\Sales\Data\CalculatedSaleLine;
 use App\Domain\Sales\Data\CalculatedSalePayment;
 use App\Domain\Sales\Data\SaleLineInput;
 use App\Domain\Sales\Data\SalePaymentInput;
+use App\Domain\Sales\Enums\PaymentCondition;
 use App\Support\ValueObjects\DecimalScale;
 use App\Support\ValueObjects\Money;
 use App\Support\ValueObjects\UnitAmount;
@@ -24,6 +25,9 @@ use InvalidArgumentException;
  * - Exento y base gravable son sumas exactas de líneas; el IVA se calcula sobre el subtotal de cada
  *   alícuota, redondeado una vez half-up.
  * - Pagos mixtos en Bs y USD se llevan a equivalente en Bs a la tasa de la venta; Σ pagos ≥ total.
+ * - Crédito (C9): `total_usd` es la autoridad; `credit_amount_usd` se deriva de él
+ *   (total_usd − Σ equivalente USD de los pagos), así la suma de las partes es exacta y el
+ *   residuo del redondeo queda en una sola parte.
  * - IGTF (si está activo) grava solo la porción efectivamente cubierta por métodos sujetos a IGTF,
  *   nunca el excedente entregado como vuelto.
  */
@@ -42,6 +46,7 @@ class SaleCalculator
         ?string $changeCurrency = 'VES',
         ?int $changePaymentMethodId = null,
         bool $validatePayments = true,
+        PaymentCondition $paymentCondition = PaymentCondition::Cash,
     ): CalculatedSale {
         if ($lines === []) {
             throw new InvalidArgumentException('La venta debe tener al menos un artículo.');
@@ -145,6 +150,53 @@ class SaleCalculator
         $totalVes = $preIgtfTotalVes->add($igtfAmountVes);
         $totalUsd = Money::rounded($totalVes->div($rateStr, 10));
 
+        if ($paymentCondition === PaymentCondition::Credit) {
+            if ($paidTotalVes->compareTo($totalVes) >= 0) {
+                throw new InvalidArgumentException('Si el pago inicial cubre el total, registre la venta de contado.');
+            }
+
+            // C9: `total_usd` es la autoridad y el saldo a crédito es exactamente lo que falta
+            // (total_usd − Σ equivalente USD de los pagos). El residuo del redondeo queda en una
+            // sola parte —el crédito— y ningún monto se redondea dos veces.
+            $paymentsUsd = Money::zero();
+
+            foreach ($calculatedPayments as $calculatedPayment) {
+                $paymentsUsd = $paymentsUsd->add($calculatedPayment->equivalentUsd);
+            }
+
+            $creditAmountUsd = $totalUsd->sub($paymentsUsd);
+
+            if ($creditAmountUsd->compareTo(Money::zero()) <= 0) {
+                throw new InvalidArgumentException('El saldo restante a crédito convertido a USD es menor a $ 0,01; registre la venta de contado.');
+            }
+
+            return new CalculatedSale(
+                exchangeRate: $rateStr,
+                lines: $calculatedLines,
+                payments: $calculatedPayments,
+                exemptSubtotalVes: $exemptSubtotalVes,
+                exemptSubtotalUsd: $exemptSubtotalUsd,
+                taxableSubtotalVes: $taxableSubtotalVes,
+                taxableSubtotalUsd: $taxableSubtotalUsd,
+                taxTotalVes: $taxTotalVes,
+                taxTotalUsd: $taxTotalUsd,
+                taxBreakdown: $taxBreakdown,
+                igtfRate: $normalizedIgtfRate,
+                igtfBaseVes: $igtfBaseVes,
+                igtfAmountVes: $igtfAmountVes,
+                igtfAmountUsd: $igtfAmountUsd,
+                totalVes: $totalVes,
+                totalUsd: $totalUsd,
+                paidTotalVes: $paidTotalVes,
+                changeAmount: Money::zero(),
+                changeCurrency: null,
+                changePaymentMethodId: null,
+                changeEquivalentVes: Money::zero(),
+                changeEquivalentUsd: Money::zero(),
+                creditAmountUsd: $creditAmountUsd,
+            );
+        }
+
         if ($validatePayments) {
             if ($calculatedPayments === []) {
                 throw new InvalidArgumentException('Debe registrar al menos un método de pago.');
@@ -206,6 +258,7 @@ class SaleCalculator
             changePaymentMethodId: $effectiveChangeMethodId,
             changeEquivalentVes: $changeEquivalentVes,
             changeEquivalentUsd: $changeEquivalentUsd,
+            creditAmountUsd: Money::zero(),
         );
     }
 

@@ -7,7 +7,7 @@ namespace App\Domain\Sales\Data;
 use App\Support\ValueObjects\Money;
 
 /**
- * Resultado completo del cálculo de una venta en el servidor (C5, BR-19, BR-20, BR-24).
+ * Resultado completo del cálculo de una venta en el servidor (C5, BR-19, BR-20, BR-24, BR-29).
  */
 final readonly class CalculatedSale
 {
@@ -39,5 +39,6 @@ final readonly class CalculatedSale
         public ?int $changePaymentMethodId,
         public Money $changeEquivalentVes,
         public Money $changeEquivalentUsd,
+        public Money $creditAmountUsd,
     ) {}
 }

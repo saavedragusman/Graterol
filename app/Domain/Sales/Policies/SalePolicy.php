@@ -43,4 +43,14 @@ class SalePolicy
     {
         return $user->hasPermission(PermissionKey::SalesReturn->value);
     }
+
+    public function sellOnCredit(User $user): bool
+    {
+        return $user->hasPermission(PermissionKey::SalesCreditSell->value);
+    }
+
+    public function overrideCreditLimit(User $user): bool
+    {
+        return $user->hasPermission(PermissionKey::SalesCreditOverride->value);
+    }
 }

@@ -22,8 +22,10 @@ use App\Domain\Purchasing\Policies\PurchasePolicy;
 use App\Domain\Purchasing\Policies\SupplierPolicy;
 use App\Domain\Sales\Models\CashSession;
 use App\Domain\Sales\Models\Customer;
+use App\Domain\Sales\Models\CustomerPayment;
 use App\Domain\Sales\Models\Sale;
 use App\Domain\Sales\Policies\CashSessionPolicy;
+use App\Domain\Sales\Policies\CustomerPaymentPolicy;
 use App\Domain\Sales\Policies\CustomerPolicy;
 use App\Domain\Sales\Policies\SalePolicy;
 use App\Domain\Settings\CompanySettings;
@@ -39,7 +41,10 @@ use App\Domain\Settings\Policies\UserPolicy;
 use App\Models\User;
 use App\Support\DisplayTimezone;
 use Filament\Support\Facades\FilamentTimezone;
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -63,6 +68,11 @@ class AppServiceProvider extends ServiceProvider
         // C13/S11: se guarda en UTC; la oficina muestra siempre en Caracas.
         FilamentTimezone::set(DisplayTimezone::CARACAS);
 
+        // C5 / W-7: corta el oráculo de credenciales del POS limitando por usuario autenticado.
+        // 60/min sostiene una caja ocupada y frena el ensayo de contraseñas de supervisores.
+        RateLimiter::for('pos', fn (Request $request) => Limit::perMinute(60)
+            ->by($request->user() !== null ? (string) $request->user()->getAuthIdentifier() : (string) $request->ip()));
+
         Gate::policy(Product::class, ProductPolicy::class);
         Gate::policy(Purchase::class, PurchasePolicy::class);
         Gate::policy(Supplier::class, SupplierPolicy::class);
@@ -74,6 +84,7 @@ class AppServiceProvider extends ServiceProvider
         Gate::policy(ExchangeRate::class, ExchangeRatePolicy::class);
         Gate::policy(PaymentMethod::class, PaymentMethodPolicy::class);
         Gate::policy(Customer::class, CustomerPolicy::class);
+        Gate::policy(CustomerPayment::class, CustomerPaymentPolicy::class);
         Gate::policy(CashSession::class, CashSessionPolicy::class);
         Gate::policy(Sale::class, SalePolicy::class);
         Gate::policy(FiscalDocument::class, FiscalDocumentPolicy::class);

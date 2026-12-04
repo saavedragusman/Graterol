@@ -17,7 +17,9 @@ class CustomerPolicy
     public function viewAny(User $user): bool
     {
         return $user->hasPermission(PermissionKey::CustomersManage->value)
-            || $user->hasPermission(PermissionKey::PosSell->value);
+            || $user->hasPermission(PermissionKey::PosSell->value)
+            || $user->hasPermission(PermissionKey::ReceivablesView->value)
+            || $user->hasPermission(PermissionKey::ReceivablesCollect->value);
     }
 
     public function view(User $user, Customer $customer): bool
