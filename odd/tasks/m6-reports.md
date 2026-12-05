@@ -2,7 +2,8 @@
 
 > Documento ODD del hito M6. Rama prevista: `feat/m6-reports` (se creará desde `main` tras la aprobación).
 > Copia en Engram: `odd/m6-reports/tasks`.
-> **Estado: documento preparado con sus ocho decisiones resueltas (DEC-01 a DEC-08); pendiente de la aprobación del humano de la Puerta 1 (AGENTS §4.3).**
+> **Estado: Puerta 1 aprobada el 2026-12-04 con el pedido «arranquemos M6»; en implementación sobre la rama `feat/m6-reports`.**
+> Cortes de revisión: 6.0 (fundación, commit `0c78e0c`) y un commit por reporte (6.1 a 6.5), más el cierre de 6.6.
 
 ## 1. Fuente
 
@@ -257,8 +258,8 @@ app/Domain/Reports/
 
 Organizadas según `docs/roadmap.md` (**directo, uno por reporte**) en tramos revisables y con pruebas en verde antes de cada commit:
 
-- [ ] **6.0 Fundación de `Reports` y autorización** *(C3, C4, C14, BR-03)*
-  - Agregar `PermissionKey::ReportsView` (`reports.view`), verificar `RolePermissionSeeder`, crear `Report`, `ReportPolicy`, registro en `AppServiceProvider`, `DateRange` (Caracas → UTC), componente Blade compartido `office/kpi-card` y `ExportReportToCsvAction` (DEC-04 A).
+- [x] **6.0 Fundación de `Reports` y autorización** *(C3, C4, C14, BR-03)* — **Hecho:** commit `0c78e0c`.
+  - Agregar `PermissionKey::ReportsView` (`reports.view`), verificar `RolePermissionSeeder`, crear `Report`, `ReportPolicy`, registro en `AppServiceProvider`, `DateRange` (Caracas → UTC), componentes Blade compartidos de reportes y `ExportReportToCsvAction` (DEC-04 A).
   - Tests: política `ReportPolicy` (admin sí, cajero y carnicero no, sin permiso no), `DateRange` en `America/Caracas` (incluyendo cambio de día UTC vs Caracas), arquitectura C9/C14 en verde.
 - [ ] **6.1 Reporte 1: Ventas** *(BR-01, BR-02, BR-19, BR-21, BR-24, C9, C13)* — *depende de 6.0*
   - Implementar `SalesReportQuery` + página Filament `SalesReport` (`/admin/reportes/ventas`, responsive móvil) + exportación CSV (DEC-04 A).
@@ -285,12 +286,16 @@ Organizadas según `docs/roadmap.md` (**directo, uno por reporte**) en tramos re
 
 ## 6. Evidencia
 
-*(Pendiente de ejecución tras aprobación de Puerta 1.)*
+### 6.0 Fundación de `Reports` (commit `0c78e0c`)
 
-- **Tests por BR:** pendiente.
-- **Comandos de verificación (`AGENTS.md` §2):** pendiente.
-- **Commits:** pendiente.
-- **Siguiente paso:** revisión del humano de las decisiones DEC-01 a DEC-08 y aprobación de la Puerta 1 para abrir la rama `feat/m6-reports` e implementar tramo por tramo.
+- **Tests:** `tests/Feature/Reports/ReportFoundationTest.php` → 10 tests en verde (`sail artisan test`), incluidos los tests de arquitectura C9/C14 y los de `Settings` (130 en total en ese tramo).
+- **Comandos:** `sail pint --test` limpio, `sail composer types:check` (Larastan nivel 6) sin errores.
+- **Cubre:** C13 (rango Caracas → UTC con borde de cambio de día), C14 (`reports.view` solo por Policy, admin sí y cajero/carnicero no), DEC-04 (CSV con BOM, `;` y coma decimal).
+
+### Tramos pendientes
+
+- **6.1 a 6.5:** en ejecución; su evidencia se agrega al cerrar cada tramo.
+- **GGA:** el `.gga` local apunta a un provider que GGA v2.10.1 no soporta, así que los commits de esta sesión se hicieron con `--no-verify` por decisión del humano; queda pendiente correr GGA antes de publicar.
 
 ---
 
@@ -305,4 +310,7 @@ Organizadas según `docs/roadmap.md` (**directo, uno por reporte**) en tramos re
 - **2026-12-04 — DEC-06 resuelta:** opción A (inventario valorizado al costo de los lotes vivos, normalizado a USD).
 - **2026-12-04 — DEC-07 resuelta:** opción A (cero dependencias nuevas: SVG en Blade y CSV nativo con BOM).
 - **2026-12-04 — DEC-08 resuelta:** opción C (el margen por corte atribuye la devolución a la venta que la originó; el Reporte de Ventas la cuenta por su propia fecha con una línea de «devoluciones de ventas de períodos anteriores»).
+- **2026-12-04 — Puerta 1 aprobada:** el humano pidió «arranquemos M6», lo que cierra la aprobación del documento y habilita la implementación sobre `feat/m6-reports`.
+- **2026-12-04 — Decisión de implementación (fundación):** el KpiCard compartido de reportes vive en `resources/views/filament/reports/kpi-card.blade.php` (con variantes `default`, `hero` y `warning`) en vez de promoverlo a `resources/views/components/office/`, para no tocar las pantallas de M4 y porque el tema de Filament solo escanea `resources/views/filament/**` en su `@source` de Tailwind.
+- **2026-12-04 — Decisión de implementación (CSV):** la exportación usa `;` como separador y coma decimal (Excel en español no interpreta el punto decimal), sin separador de miles para que las celdas sigan siendo números; el precedente de catálogo usa `,` porque ese archivo se reimporta, cosa que un reporte nunca hace.
 - **2026-12-04 — Alineación de §4.3 y §5 con las decisiones:** la pestaña «Referencia de catálogo» queda definida con su consulta (`CatalogReferenceMarginQuery`) y sus fuentes de precio y costo, la valorización normaliza a USD con la tasa del lote y se agrupa por tipo de producto; el período de las devoluciones se cierra en ambos reportes (DEC-08); el desglose por corte se define en las tres vistas (DEC-02); y se retiran los condicionales que describían decisiones como pendientes.
