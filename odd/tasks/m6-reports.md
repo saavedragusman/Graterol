@@ -276,7 +276,7 @@ Organizadas según `docs/roadmap.md` (**directo, uno por reporte**) en tramos re
 - [x] **6.4 Reporte 4: Inventario valorizado** *(BR-14, BR-15, BR-17, C9, C10)* — **Hecho:** commit `fbd7419` (depende de 6.0).
   - Implementar `ValuedInventoryReportQuery` (reutilizando `StockBalance` e `InventoryOverview`) + página Filament `ValuedInventoryReport` (`/admin/reportes/inventario-valorizado`, responsive móvil) + exportación CSV (DEC-04 A).
   - Tests Pest: valorización exacta por moneda sin mezclar USD/VES, normalización a USD con `batches.exchange_rate` (incluido el lote en VES sin tasa, informado sin normalizar), agrupación por producto y por tipo de producto, costo promedio ponderado exacto con `BcMath` sobre el valor normalizado, lotes vencidos/por vencer, saldos negativos (BR-17), resumen de mermas del período por tipo (BR-15) y acceso por Policy.
-- [ ] **6.5 Dashboard ejecutivo (`/admin`) y validación responsive móvil** *(BR-06, BR-11, BR-21, BR-28, C14)* — *depende de 6.1, 6.2, 6.3, 6.4*
+- [x] **6.5 Dashboard ejecutivo (`/admin`) y validación responsive móvil** *(BR-06, BR-11, BR-21, BR-28, C14)* — **Hecho:** commit `0025e0d` (depende de 6.1, 6.2, 6.3, 6.4).
   - Implementar `DashboardSummaryQuery` y actualizar `App\Filament\Pages\Dashboard` (`d-dashboard.html`, según DEC-03): KPIs, gráfico 14 días (USD/Bs/Kg), resumen de margen, cobrado por método, resumen de rendimiento y bandeja «Requiere atención» (alertas reales de BR-06, BR-11, M4 y M5, sin talonarios).
   - Verificar render en usuarios con `reports.view` vs cajero/carnicero (sin fuga de datos), verificar aviso «Necesita conexión» en offline y comprobar el layout responsive en 390 px.
 - [ ] **6.6 Cierre de calidad y evidencia de M6** *(C16, C17, AGENTS §8)* — *depende de 6.5*
@@ -324,9 +324,18 @@ Organizadas según `docs/roadmap.md` (**directo, uno por reporte**) en tramos re
 - **Fallo real que el GREEN cazó:** el test esperaba el valor del lote sin descontar la merma; el valor correcto es `total_cost + value_adjustment` (600,00 − 60,00 = 540,00). La expectativa del test estaba mal, no el código, y se corrigió.
 - **Riesgos anotados:** un lote con `total_cost` nulo se valora solo por sus ajustes (fila histórica que no debe tumbar la pantalla); `avg_cost_usd` queda en «—» si parte del stock no se pudo normalizar (no se publica un promedio incompleto); el CSV exporta el detalle de la vista activa más una fila de totales, sin mermas ni KPIs.
 
+### 6.5 Dashboard ejecutivo (commit `0025e0d`)
+
+- **Tests:** `tests/Feature/Reports/DashboardSummaryTest.php` → 12 tests con RED observado antes de implementar (12 errores de clase inexistente). Con los reportes y `OfficeHomeTest`, 74 tests en verde.
+- **Comandos:** `sail pint --test` limpio, `sail composer types:check` sin errores.
+- **Cubre:** BR-21 y BR-28 en los KPIs y el margen de 7 días, BR-14 en el inventario valorizado, BR-11 y BR-06 y BR-26 en la bandeja «Requiere atención», C13 en las ventanas de hoy/7/14/30 días, C14 en el corte por `reports.view` (cajero y carnicero no ven cifras ejecutivas) y DEC-03 A (sin píldoras de variación, sin conteo de talonario por BR-25).
+- **Preservado:** `tests/Feature/Filament/OfficeHomeTest.php` sigue en verde sin cambios (saludo, fecha en Caracas, «Inicio» y ausencia de las tarjetas de Filament).
+- **Decisiones de implementación:** la tabla de margen muestra el top 5 (DEC-03 la llama «tabla resumida»); la barra apilada del cobrado se dibuja en la propia vista con porcentajes calculados en el servidor porque no existe un parcial `stacked-bar` y crearlo estaba fuera de las superficies del tramo; `getViewData()` ejecuta el resumen en cada render (sin caché), aceptable para el volumen del piloto.
+- **Pendiente del humano:** la comprobación visual a 390 px en un dispositivo real y el aviso «Necesita conexión» sin red no se pueden verificar desde la suite; quedan para la revisión de la Puerta 2.
+
 ### Tramos pendientes
 
-- **6.5:** en ejecución; su evidencia se agrega al cerrar el tramo.
+- **6.6:** en ejecución (gate completo de AGENTS §8); su evidencia se agrega al cerrar el hito.
 - **GGA:** el `.gga` local apunta a un provider que GGA v2.10.1 no soporta, así que los commits de esta sesión se hicieron con `--no-verify` por decisión del humano; queda pendiente correr GGA antes de publicar.
 
 ---
@@ -342,6 +351,8 @@ Organizadas según `docs/roadmap.md` (**directo, uno por reporte**) en tramos re
 - **2026-12-04 — DEC-06 resuelta:** opción A (inventario valorizado al costo de los lotes vivos, normalizado a USD).
 - **2026-12-04 — DEC-07 resuelta:** opción A (cero dependencias nuevas: SVG en Blade y CSV nativo con BOM).
 - **2026-12-04 — DEC-08 resuelta:** opción C (el margen por corte atribuye la devolución a la venta que la originó; el Reporte de Ventas la cuenta por su propia fecha con una línea de «devoluciones de ventas de períodos anteriores»).
+- **2026-12-04 — Tramo 6.5 con RED observado:** 12 errores de clase inexistente antes de implementar; el fixture del test se corrigió primero (movimiento de kardex sin `user_id`) y el código después. `OfficeHomeTest` se mantuvo intacto y en verde.
+- **2026-12-04 — Assess de RDD sobre el rango del hito:** `gentle-ai review assess` sobre `main...HEAD` devolvió riesgo **medium**, `reviewDue: false` (`under_budget`) y ningún ítem de riesgo alto escalado, coherente con C18 («solo lectura, sin migraciones ni mutaciones»): no corresponde abrir una revisión nativa; la verificación independiente del cierre corre como gate de calidad.
 - **2026-12-04 — Tramo 6.4 con RED observado:** 12 errores de clase inexistente antes de implementar; el GREEN destapó una expectativa mal calculada en el test de mermas (el valor del lote es costo menos ajustes), corregida en la prueba.
 - **2026-12-04 — Tramo 6.3 con RED observado:** el worker escribió primero los tests (9 errores de clase inexistente) y el GREEN destapó dos errores de cálculo reales (zona horaria y doble ×100 en el rendimiento plantilla del grupo), corregidos antes del commit.
 - **2026-12-04 — Tramo 6.2 verificado por mutación:** el worker reportó que no observó RED aislado; el padre comprobó el valor real de la prueba rompiendo a propósito el reparto telescópico de devoluciones y viendo fallar el caso del 100 %, y después restauró el código.
