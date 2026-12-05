@@ -270,7 +270,7 @@ Organizadas según `docs/roadmap.md` (**directo, uno por reporte**) en tramos re
 - [x] **6.2.1 Reporte 2b: pestaña «Referencia de catálogo»** *(BR-28, BR-04, BR-12, BR-02, C9, C13)* — **Hecho:** commit `e82f508` (depende de 6.2).
   - Implementar `CatalogReferenceMarginQuery` y la segunda pestaña de `CutMarginReport`: precio detal vigente (`product_prices`, `price_list = 'detail'`) contra el último costo asignado de despiece (`butchery_order_lines.allocated_cost` de la última orden cerrada con peso real, normalizado con la moneda y la tasa de su lote de salida) + exportación CSV (DEC-04 A).
   - Tests Pest con ID `BR-28`: último costo tomado de la orden cerrada más reciente (nunca de una abierta o anulada), costo de lote en VES convertido a USD con `batches.exchange_rate`, precio en VES normalizado con `ExchangeRate::current()`, producto sin precio detal o sin despiece cerrado mostrado como «—» sin asumir costo 0, y acceso por Policy.
-- [ ] **6.3 Reporte 3: Rendimiento de despiece** *(BR-28, BR-08, BR-10, BR-11, C9)* — *depende de 6.0*
+- [x] **6.3 Reporte 3: Rendimiento de despiece** *(BR-28, BR-08, BR-10, BR-11, C9)* — **Hecho:** commit `a6266bc` (depende de 6.0).
   - Implementar `ButcheryYieldReportQuery` + página Filament `ButcheryYieldReport` (`/admin/reportes/rendimiento`, responsive móvil) con las 3 vistas: **por orden**, **por materia prima** y **por carnicero**, cada una con su desglose por corte (DEC-02) + exportación CSV (DEC-04 A).
   - Tests Pest con ID `BR-28`: comparación real vs plantilla en las 3 agrupaciones (excluyendo órdenes abiertas y anuladas), ponderación exacta por kg de entrada (C9), desglose por corte consolidado en las vistas por materia prima y por carnicero, conteo y señalización de desviaciones sobre el umbral configurable (BR-11), y acceso por Policy.
 - [ ] **6.4 Reporte 4: Inventario valorizado** *(BR-14, BR-15, BR-17, C9, C10)* — *depende de 6.0*
@@ -308,9 +308,17 @@ Organizadas según `docs/roadmap.md` (**directo, uno por reporte**) en tramos re
 - **Decisiones de implementación:** las filas del margen realizado se ordenan por margen % descendente (como la maqueta) con los nulos al final; la pestaña de referencia no muestra presets de período (no depende de fechas) y suma contadores de cobertura (productos con precio detal, con costo de despiece y margen de referencia agregado); los valores unitarios se guardan con 4 decimales, se muestran con 2 y el CSV exporta los 4; el filtro de tipo de producto se aplica con un setter validado.
 - **Riesgo anotado:** el costo en USD sale de `inventory_movements` (`sale_out`) con la moneda y la tasa del lote; si un flujo futuro escribiera `sale_out` sin movimiento, el respaldo asume que `sale_lines.cost_total` está en USD (moneda por defecto), y un lote en VES sin `exchange_rate` no se normaliza (marca la fila como costo incompleto en vez de inventar tasa).
 
+### 6.3 Reporte de Rendimiento de despiece (commit `a6266bc`)
+
+- **Tests:** `tests/Feature/Reports/ButcheryYieldReportTest.php` → 9 tests BR-28 con RED observado antes de implementar (9 errores de clase/componente inexistente). Con arquitectura, 42 tests en verde.
+- **Comandos:** `sail pint --test` limpio, `sail composer types:check` sin errores.
+- **Cubre:** BR-28 en las tres agrupaciones (por orden, por materia prima y por carnicero) ponderadas por kg de entrada, BR-08/BR-10 (plantilla y merma real), BR-11 (umbral configurable y conteo de cortes fuera de él), DEC-02 (rendimiento sobre entrada y desviación en puntos) y DEC-04 (CSV de la vista activa).
+- **Fallos reales que el RED/GREEN cazó:** doble conversión de zona horaria en la fecha de cierre (19:00 en vez de 11:00) y rendimiento plantilla del grupo multiplicado dos veces por 100 (9.700 % en vez de 97 %); ambos corregidos antes del commit.
+- **Riesgos anotados:** el desglose consolidado calcula la desviación desde porcentajes ya redondeados a 2 decimales, así que puede diferir ±0,01 pts de la suma de desviaciones individuales con redondeos extremos; `butchery_order_lines.allocated_cost` está en `numeric(18,4)` y se redondea half-up una sola vez a 2 decimales; la consulta no pagina.
+
 ### Tramos pendientes
 
-- **6.3 a 6.5:** en ejecución; su evidencia se agrega al cerrar cada tramo.
+- **6.4 y 6.5:** en ejecución; su evidencia se agrega al cerrar cada tramo.
 - **GGA:** el `.gga` local apunta a un provider que GGA v2.10.1 no soporta, así que los commits de esta sesión se hicieron con `--no-verify` por decisión del humano; queda pendiente correr GGA antes de publicar.
 
 ---
@@ -326,6 +334,7 @@ Organizadas según `docs/roadmap.md` (**directo, uno por reporte**) en tramos re
 - **2026-12-04 — DEC-06 resuelta:** opción A (inventario valorizado al costo de los lotes vivos, normalizado a USD).
 - **2026-12-04 — DEC-07 resuelta:** opción A (cero dependencias nuevas: SVG en Blade y CSV nativo con BOM).
 - **2026-12-04 — DEC-08 resuelta:** opción C (el margen por corte atribuye la devolución a la venta que la originó; el Reporte de Ventas la cuenta por su propia fecha con una línea de «devoluciones de ventas de períodos anteriores»).
+- **2026-12-04 — Tramo 6.3 con RED observado:** el worker escribió primero los tests (9 errores de clase inexistente) y el GREEN destapó dos errores de cálculo reales (zona horaria y doble ×100 en el rendimiento plantilla del grupo), corregidos antes del commit.
 - **2026-12-04 — Tramo 6.2 verificado por mutación:** el worker reportó que no observó RED aislado; el padre comprobó el valor real de la prueba rompiendo a propósito el reparto telescópico de devoluciones y viendo fallar el caso del 100 %, y después restauró el código.
 - **2026-12-04 — Riesgo anotado del tramo 6.1:** la tabla de ventas y su CSV no paginan ni limitan filas (el documento no lo pide) y la serie diaria dibuja una barra por día del rango elegido; un rango personalizado muy largo produce un SVG grande. Se revisa si el dueño pide rangos largos.
 - **2026-12-04 — Puerta 1 aprobada:** el humano pidió «arranquemos M6», lo que cierra la aprobación del documento y habilita la implementación sobre `feat/m6-reports`.
