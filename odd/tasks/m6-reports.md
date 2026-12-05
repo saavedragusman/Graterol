@@ -264,10 +264,10 @@ Organizadas según `docs/roadmap.md` (**directo, uno por reporte**) en tramos re
 - [x] **6.1 Reporte 1: Ventas** *(BR-01, BR-02, BR-19, BR-21, BR-24, C9, C13)* — **Hecho:** commit `8f0af3d` (depende de 6.0).
   - Implementar `SalesReportQuery` + página Filament `SalesReport` (`/admin/reportes/ventas`, responsive móvil) + exportación CSV (DEC-04 A).
   - Tests Pest: ventas confirmadas vs anuladas excluidas, devoluciones contadas por su propio `returned_at` y separadas en «del período» y «de períodos anteriores», con `Ventas netas = brutas − devoluciones de ventas del período` (DEC-05, DEC-08) y sin mover un mes ya cerrado, cobrado neto por método con pagos mixtos y vuelto en otra moneda (cuadrando con `CashSessionExpectedCalculator`), serie diaria en zona `America/Caracas`, alícuotas/IVA/IGTF, acceso autorizado/denegado y render Livewire.
-- [ ] **6.2 Reporte 2: Margen por corte** *(BR-28, BR-12, BR-13, C9, C13)* — *depende de 6.0*
+- [x] **6.2 Reporte 2: Margen por corte** *(BR-28, BR-12, BR-13, C9, C13)* — **Hecho:** commit `e82f508` (depende de 6.0).
   - Implementar `CutMarginReportQuery` + página Filament `CutMarginReport` (`/admin/reportes/margen-por-corte`, responsive móvil) con la pestaña «Margen realizado» + exportación CSV (DEC-04 A).
   - Tests Pest con ID `BR-28`: margen por corte usando el caso dorado de BR-13 (costo asignado BR-12 vs precio de venta neto de IVA), devoluciones parciales atribuidas a la venta que las originó aunque se registren en un mes posterior y con ingreso devuelto neto de IVA (DEC-01, DEC-08), lote en VES convertido a USD sin mezclar monedas, marca de costo incompleto en venta offline sin lote, filtro por tipo de producto y acceso por Policy.
-- [ ] **6.2.1 Reporte 2b: pestaña «Referencia de catálogo»** *(BR-28, BR-04, BR-12, BR-02, C9, C13)* — *depende de 6.2*
+- [x] **6.2.1 Reporte 2b: pestaña «Referencia de catálogo»** *(BR-28, BR-04, BR-12, BR-02, C9, C13)* — **Hecho:** commit `e82f508` (depende de 6.2).
   - Implementar `CatalogReferenceMarginQuery` y la segunda pestaña de `CutMarginReport`: precio detal vigente (`product_prices`, `price_list = 'detail'`) contra el último costo asignado de despiece (`butchery_order_lines.allocated_cost` de la última orden cerrada con peso real, normalizado con la moneda y la tasa de su lote de salida) + exportación CSV (DEC-04 A).
   - Tests Pest con ID `BR-28`: último costo tomado de la orden cerrada más reciente (nunca de una abierta o anulada), costo de lote en VES convertido a USD con `batches.exchange_rate`, precio en VES normalizado con `ExchangeRate::current()`, producto sin precio detal o sin despiece cerrado mostrado como «—» sin asumir costo 0, y acceso por Policy.
 - [ ] **6.3 Reporte 3: Rendimiento de despiece** *(BR-28, BR-08, BR-10, BR-11, C9)* — *depende de 6.0*
@@ -299,9 +299,18 @@ Organizadas según `docs/roadmap.md` (**directo, uno por reporte**) en tramos re
 - **Cubre:** BR-19/BR-21/BR-24 (anuladas fuera de totales y solo como contador, brutas/netas, alícuotas/IVA/IGTF desde `tax_breakdown`), DEC-05 (cobrado neto por método cuadrando campo a campo con `CashSessionExpectedCalculator`), DEC-08 (devoluciones por su propio `returned_at`, separadas en del período y de períodos anteriores, sin mover un mes cerrado), C13 (serie diaria por día local, borde de 23:59), C14 (administrador ve, cajero y carnicero 403) y DEC-04 (CSV con BOM y coma decimal).
 - **Decisiones de implementación:** kg y piezas son los brutos de las ventas confirmadas (ni las BR ni el documento piden netear devoluciones en unidades, y el neteo de DEC-05/DEC-08 es monetario); «Cobrado por método» lista solo los métodos con movimiento en el período (la fórmula del neto es idéntica a la del cierre); el gráfico tiene selector USD / Bs / kg y sus porcentajes se calculan en el servidor con half-up a entero, con un mínimo de 1 % para que una venta mínima no desaparezca; el CSV exporta la tabla de ventas confirmadas del período, no los KPIs.
 
+### 6.2 y 6.2.1 Reporte de Margen por corte (commit `e82f508`)
+
+- **Tests:** `tests/Feature/Reports/CutMarginReportTest.php` → 10 tests BR-28 en verde con el conjunto de reportes (27 en total).
+- **Comandos:** `sail pint --test` limpio, `sail composer types:check` sin errores.
+- **Cubre:** BR-28 con el caso dorado de BR-13 (filete 4,800 kg: ingreso $ 31,20, costo $ 24,57, margen $ 6,63 = 21,25 %), BR-12 (costo asignado), DEC-01 (margen realizado + pestaña de referencia de catálogo), DEC-08 (devolución de una venta de noviembre registrada en diciembre atribuida a su venta, sin que diciembre gane nada), C9/C13 (lote en VES convertido con la tasa de su lote, sin mezclar monedas), BR-17 (costo incompleto en venta offline sin lote), BR-04/BR-02 (precio detal en VES normalizado a la tasa vigente), C14 y DEC-04.
+- **Verificación independiente por mutación:** el worker no observó un RED aislado (escribió tests e implementación en el mismo hilo), así que reemplacé el reparto telescópico de devoluciones por uno no telescópico y confirmé que el test de devolución del 100 % falla (`'0.300'` en vez de `'0.000'`); restaurado el código, 27/27 en verde. La regla queda realmente clavada por la prueba.
+- **Decisiones de implementación:** las filas del margen realizado se ordenan por margen % descendente (como la maqueta) con los nulos al final; la pestaña de referencia no muestra presets de período (no depende de fechas) y suma contadores de cobertura (productos con precio detal, con costo de despiece y margen de referencia agregado); los valores unitarios se guardan con 4 decimales, se muestran con 2 y el CSV exporta los 4; el filtro de tipo de producto se aplica con un setter validado.
+- **Riesgo anotado:** el costo en USD sale de `inventory_movements` (`sale_out`) con la moneda y la tasa del lote; si un flujo futuro escribiera `sale_out` sin movimiento, el respaldo asume que `sale_lines.cost_total` está en USD (moneda por defecto), y un lote en VES sin `exchange_rate` no se normaliza (marca la fila como costo incompleto en vez de inventar tasa).
+
 ### Tramos pendientes
 
-- **6.2 a 6.5:** en ejecución; su evidencia se agrega al cerrar cada tramo.
+- **6.3 a 6.5:** en ejecución; su evidencia se agrega al cerrar cada tramo.
 - **GGA:** el `.gga` local apunta a un provider que GGA v2.10.1 no soporta, así que los commits de esta sesión se hicieron con `--no-verify` por decisión del humano; queda pendiente correr GGA antes de publicar.
 
 ---
@@ -317,6 +326,7 @@ Organizadas según `docs/roadmap.md` (**directo, uno por reporte**) en tramos re
 - **2026-12-04 — DEC-06 resuelta:** opción A (inventario valorizado al costo de los lotes vivos, normalizado a USD).
 - **2026-12-04 — DEC-07 resuelta:** opción A (cero dependencias nuevas: SVG en Blade y CSV nativo con BOM).
 - **2026-12-04 — DEC-08 resuelta:** opción C (el margen por corte atribuye la devolución a la venta que la originó; el Reporte de Ventas la cuenta por su propia fecha con una línea de «devoluciones de ventas de períodos anteriores»).
+- **2026-12-04 — Tramo 6.2 verificado por mutación:** el worker reportó que no observó RED aislado; el padre comprobó el valor real de la prueba rompiendo a propósito el reparto telescópico de devoluciones y viendo fallar el caso del 100 %, y después restauró el código.
 - **2026-12-04 — Riesgo anotado del tramo 6.1:** la tabla de ventas y su CSV no paginan ni limitan filas (el documento no lo pide) y la serie diaria dibuja una barra por día del rango elegido; un rango personalizado muy largo produce un SVG grande. Se revisa si el dueño pide rangos largos.
 - **2026-12-04 — Puerta 1 aprobada:** el humano pidió «arranquemos M6», lo que cierra la aprobación del documento y habilita la implementación sobre `feat/m6-reports`.
 - **2026-12-04 — Decisión de implementación (fundación):** el KpiCard compartido de reportes vive en `resources/views/filament/reports/kpi-card.blade.php` (con variantes `default`, `hero` y `warning`) en vez de promoverlo a `resources/views/components/office/`, para no tocar las pantallas de M4 y porque el tema de Filament solo escanea `resources/views/filament/**` en su `@source` de Tailwind.
