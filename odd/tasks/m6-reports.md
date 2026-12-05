@@ -261,7 +261,7 @@ Organizadas según `docs/roadmap.md` (**directo, uno por reporte**) en tramos re
 - [x] **6.0 Fundación de `Reports` y autorización** *(C3, C4, C14, BR-03)* — **Hecho:** commit `0c78e0c`.
   - Agregar `PermissionKey::ReportsView` (`reports.view`), verificar `RolePermissionSeeder`, crear `Report`, `ReportPolicy`, registro en `AppServiceProvider`, `DateRange` (Caracas → UTC), componentes Blade compartidos de reportes y `ExportReportToCsvAction` (DEC-04 A).
   - Tests: política `ReportPolicy` (admin sí, cajero y carnicero no, sin permiso no), `DateRange` en `America/Caracas` (incluyendo cambio de día UTC vs Caracas), arquitectura C9/C14 en verde.
-- [ ] **6.1 Reporte 1: Ventas** *(BR-01, BR-02, BR-19, BR-21, BR-24, C9, C13)* — *depende de 6.0*
+- [x] **6.1 Reporte 1: Ventas** *(BR-01, BR-02, BR-19, BR-21, BR-24, C9, C13)* — **Hecho:** commit `8f0af3d` (depende de 6.0).
   - Implementar `SalesReportQuery` + página Filament `SalesReport` (`/admin/reportes/ventas`, responsive móvil) + exportación CSV (DEC-04 A).
   - Tests Pest: ventas confirmadas vs anuladas excluidas, devoluciones contadas por su propio `returned_at` y separadas en «del período» y «de períodos anteriores», con `Ventas netas = brutas − devoluciones de ventas del período` (DEC-05, DEC-08) y sin mover un mes ya cerrado, cobrado neto por método con pagos mixtos y vuelto en otra moneda (cuadrando con `CashSessionExpectedCalculator`), serie diaria en zona `America/Caracas`, alícuotas/IVA/IGTF, acceso autorizado/denegado y render Livewire.
 - [ ] **6.2 Reporte 2: Margen por corte** *(BR-28, BR-12, BR-13, C9, C13)* — *depende de 6.0*
@@ -292,9 +292,16 @@ Organizadas según `docs/roadmap.md` (**directo, uno por reporte**) en tramos re
 - **Comandos:** `sail pint --test` limpio, `sail composer types:check` (Larastan nivel 6) sin errores.
 - **Cubre:** C13 (rango Caracas → UTC con borde de cambio de día), C14 (`reports.view` solo por Policy, admin sí y cajero/carnicero no), DEC-04 (CSV con BOM, `;` y coma decimal).
 
+### 6.1 Reporte de Ventas (commit `8f0af3d`)
+
+- **Tests:** `tests/Feature/Reports/SalesReportTest.php` → 7 tests en verde con el conjunto de reportes (17 en total).
+- **Comandos:** `sail pint --test` limpio, `sail composer types:check` sin errores.
+- **Cubre:** BR-19/BR-21/BR-24 (anuladas fuera de totales y solo como contador, brutas/netas, alícuotas/IVA/IGTF desde `tax_breakdown`), DEC-05 (cobrado neto por método cuadrando campo a campo con `CashSessionExpectedCalculator`), DEC-08 (devoluciones por su propio `returned_at`, separadas en del período y de períodos anteriores, sin mover un mes cerrado), C13 (serie diaria por día local, borde de 23:59), C14 (administrador ve, cajero y carnicero 403) y DEC-04 (CSV con BOM y coma decimal).
+- **Decisiones de implementación:** kg y piezas son los brutos de las ventas confirmadas (ni las BR ni el documento piden netear devoluciones en unidades, y el neteo de DEC-05/DEC-08 es monetario); «Cobrado por método» lista solo los métodos con movimiento en el período (la fórmula del neto es idéntica a la del cierre); el gráfico tiene selector USD / Bs / kg y sus porcentajes se calculan en el servidor con half-up a entero, con un mínimo de 1 % para que una venta mínima no desaparezca; el CSV exporta la tabla de ventas confirmadas del período, no los KPIs.
+
 ### Tramos pendientes
 
-- **6.1 a 6.5:** en ejecución; su evidencia se agrega al cerrar cada tramo.
+- **6.2 a 6.5:** en ejecución; su evidencia se agrega al cerrar cada tramo.
 - **GGA:** el `.gga` local apunta a un provider que GGA v2.10.1 no soporta, así que los commits de esta sesión se hicieron con `--no-verify` por decisión del humano; queda pendiente correr GGA antes de publicar.
 
 ---
@@ -310,6 +317,7 @@ Organizadas según `docs/roadmap.md` (**directo, uno por reporte**) en tramos re
 - **2026-12-04 — DEC-06 resuelta:** opción A (inventario valorizado al costo de los lotes vivos, normalizado a USD).
 - **2026-12-04 — DEC-07 resuelta:** opción A (cero dependencias nuevas: SVG en Blade y CSV nativo con BOM).
 - **2026-12-04 — DEC-08 resuelta:** opción C (el margen por corte atribuye la devolución a la venta que la originó; el Reporte de Ventas la cuenta por su propia fecha con una línea de «devoluciones de ventas de períodos anteriores»).
+- **2026-12-04 — Riesgo anotado del tramo 6.1:** la tabla de ventas y su CSV no paginan ni limitan filas (el documento no lo pide) y la serie diaria dibuja una barra por día del rango elegido; un rango personalizado muy largo produce un SVG grande. Se revisa si el dueño pide rangos largos.
 - **2026-12-04 — Puerta 1 aprobada:** el humano pidió «arranquemos M6», lo que cierra la aprobación del documento y habilita la implementación sobre `feat/m6-reports`.
 - **2026-12-04 — Decisión de implementación (fundación):** el KpiCard compartido de reportes vive en `resources/views/filament/reports/kpi-card.blade.php` (con variantes `default`, `hero` y `warning`) en vez de promoverlo a `resources/views/components/office/`, para no tocar las pantallas de M4 y porque el tema de Filament solo escanea `resources/views/filament/**` en su `@source` de Tailwind.
 - **2026-12-04 — Decisión de implementación (CSV):** la exportación usa `;` como separador y coma decimal (Excel en español no interpreta el punto decimal), sin separador de miles para que las celdas sigan siendo números; el precedente de catálogo usa `,` porque ese archivo se reimporta, cosa que un reporte nunca hace.
