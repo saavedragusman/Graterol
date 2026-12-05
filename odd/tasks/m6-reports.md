@@ -273,7 +273,7 @@ Organizadas según `docs/roadmap.md` (**directo, uno por reporte**) en tramos re
 - [x] **6.3 Reporte 3: Rendimiento de despiece** *(BR-28, BR-08, BR-10, BR-11, C9)* — **Hecho:** commit `a6266bc` (depende de 6.0).
   - Implementar `ButcheryYieldReportQuery` + página Filament `ButcheryYieldReport` (`/admin/reportes/rendimiento`, responsive móvil) con las 3 vistas: **por orden**, **por materia prima** y **por carnicero**, cada una con su desglose por corte (DEC-02) + exportación CSV (DEC-04 A).
   - Tests Pest con ID `BR-28`: comparación real vs plantilla en las 3 agrupaciones (excluyendo órdenes abiertas y anuladas), ponderación exacta por kg de entrada (C9), desglose por corte consolidado en las vistas por materia prima y por carnicero, conteo y señalización de desviaciones sobre el umbral configurable (BR-11), y acceso por Policy.
-- [ ] **6.4 Reporte 4: Inventario valorizado** *(BR-14, BR-15, BR-17, C9, C10)* — *depende de 6.0*
+- [x] **6.4 Reporte 4: Inventario valorizado** *(BR-14, BR-15, BR-17, C9, C10)* — **Hecho:** commit `fbd7419` (depende de 6.0).
   - Implementar `ValuedInventoryReportQuery` (reutilizando `StockBalance` e `InventoryOverview`) + página Filament `ValuedInventoryReport` (`/admin/reportes/inventario-valorizado`, responsive móvil) + exportación CSV (DEC-04 A).
   - Tests Pest: valorización exacta por moneda sin mezclar USD/VES, normalización a USD con `batches.exchange_rate` (incluido el lote en VES sin tasa, informado sin normalizar), agrupación por producto y por tipo de producto, costo promedio ponderado exacto con `BcMath` sobre el valor normalizado, lotes vencidos/por vencer, saldos negativos (BR-17), resumen de mermas del período por tipo (BR-15) y acceso por Policy.
 - [ ] **6.5 Dashboard ejecutivo (`/admin`) y validación responsive móvil** *(BR-06, BR-11, BR-21, BR-28, C14)* — *depende de 6.1, 6.2, 6.3, 6.4*
@@ -316,9 +316,17 @@ Organizadas según `docs/roadmap.md` (**directo, uno por reporte**) en tramos re
 - **Fallos reales que el RED/GREEN cazó:** doble conversión de zona horaria en la fecha de cierre (19:00 en vez de 11:00) y rendimiento plantilla del grupo multiplicado dos veces por 100 (9.700 % en vez de 97 %); ambos corregidos antes del commit.
 - **Riesgos anotados:** el desglose consolidado calcula la desviación desde porcentajes ya redondeados a 2 decimales, así que puede diferir ±0,01 pts de la suma de desviaciones individuales con redondeos extremos; `butchery_order_lines.allocated_cost` está en `numeric(18,4)` y se redondea half-up una sola vez a 2 decimales; la consulta no pagina.
 
+### 6.4 Reporte de Inventario valorizado (commit `fbd7419`)
+
+- **Tests:** `tests/Feature/Reports/ValuedInventoryReportTest.php` → 12 tests con RED observado antes de implementar (12 errores de clase/componente inexistente). Con arquitectura, 54 tests en verde.
+- **Comandos:** `sail pint --test` limpio, `sail composer types:check` sin errores.
+- **Cubre:** DEC-06 (valor de lote en su moneda normalizado a USD con la tasa de compra), BR-14 (saldos del kardex vía `StockBalance`), BR-15 (mermas del período por tipo), BR-17 (saldos negativos informados aparte, fuera del valor), agrupación por producto y por tipo de producto, costo promedio ponderado exacto y C14.
+- **Fallo real que el GREEN cazó:** el test esperaba el valor del lote sin descontar la merma; el valor correcto es `total_cost + value_adjustment` (600,00 − 60,00 = 540,00). La expectativa del test estaba mal, no el código, y se corrigió.
+- **Riesgos anotados:** un lote con `total_cost` nulo se valora solo por sus ajustes (fila histórica que no debe tumbar la pantalla); `avg_cost_usd` queda en «—» si parte del stock no se pudo normalizar (no se publica un promedio incompleto); el CSV exporta el detalle de la vista activa más una fila de totales, sin mermas ni KPIs.
+
 ### Tramos pendientes
 
-- **6.4 y 6.5:** en ejecución; su evidencia se agrega al cerrar cada tramo.
+- **6.5:** en ejecución; su evidencia se agrega al cerrar el tramo.
 - **GGA:** el `.gga` local apunta a un provider que GGA v2.10.1 no soporta, así que los commits de esta sesión se hicieron con `--no-verify` por decisión del humano; queda pendiente correr GGA antes de publicar.
 
 ---
@@ -334,6 +342,7 @@ Organizadas según `docs/roadmap.md` (**directo, uno por reporte**) en tramos re
 - **2026-12-04 — DEC-06 resuelta:** opción A (inventario valorizado al costo de los lotes vivos, normalizado a USD).
 - **2026-12-04 — DEC-07 resuelta:** opción A (cero dependencias nuevas: SVG en Blade y CSV nativo con BOM).
 - **2026-12-04 — DEC-08 resuelta:** opción C (el margen por corte atribuye la devolución a la venta que la originó; el Reporte de Ventas la cuenta por su propia fecha con una línea de «devoluciones de ventas de períodos anteriores»).
+- **2026-12-04 — Tramo 6.4 con RED observado:** 12 errores de clase inexistente antes de implementar; el GREEN destapó una expectativa mal calculada en el test de mermas (el valor del lote es costo menos ajustes), corregida en la prueba.
 - **2026-12-04 — Tramo 6.3 con RED observado:** el worker escribió primero los tests (9 errores de clase inexistente) y el GREEN destapó dos errores de cálculo reales (zona horaria y doble ×100 en el rendimiento plantilla del grupo), corregidos antes del commit.
 - **2026-12-04 — Tramo 6.2 verificado por mutación:** el worker reportó que no observó RED aislado; el padre comprobó el valor real de la prueba rompiendo a propósito el reparto telescópico de devoluciones y viendo fallar el caso del 100 %, y después restauró el código.
 - **2026-12-04 — Riesgo anotado del tramo 6.1:** la tabla de ventas y su CSV no paginan ni limitan filas (el documento no lo pide) y la serie diaria dibuja una barra por día del rango elegido; un rango personalizado muy largo produce un SVG grande. Se revisa si el dueño pide rangos largos.
