@@ -38,6 +38,7 @@ enum PermissionKey: string
     case RolesManage = 'roles.manage';
     case UsersManage = 'users.manage';
     case RatesManage = 'rates.manage';
+    case ReportsView = 'reports.view';
 
     /** Nombre en español para la pantalla de roles; todo caso nuevo debe tener el suyo. */
     public function label(): string
@@ -71,6 +72,7 @@ enum PermissionKey: string
             self::RolesManage => 'Gestionar roles y permisos',
             self::UsersManage => 'Gestionar usuarios',
             self::RatesManage => 'Registrar tasa BCV',
+            self::ReportsView => 'Ver reportes',
         };
     }
 
@@ -101,6 +103,7 @@ enum PermissionKey: string
             self::ReceivablesView,
             self::ReceivablesCollect,
             self::CustomersManage => 'Ventas',
+            self::ReportsView => 'Reportes',
             self::SettingsManage,
             self::AuditView,
             self::RolesManage,

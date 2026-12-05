@@ -20,6 +20,8 @@ use App\Domain\Purchasing\Models\Purchase;
 use App\Domain\Purchasing\Models\Supplier;
 use App\Domain\Purchasing\Policies\PurchasePolicy;
 use App\Domain\Purchasing\Policies\SupplierPolicy;
+use App\Domain\Reports\Policies\ReportPolicy;
+use App\Domain\Reports\Report;
 use App\Domain\Sales\Models\CashSession;
 use App\Domain\Sales\Models\Customer;
 use App\Domain\Sales\Models\CustomerPayment;
@@ -90,5 +92,7 @@ class AppServiceProvider extends ServiceProvider
         Gate::policy(FiscalDocument::class, FiscalDocumentPolicy::class);
         Gate::policy(Role::class, RolePolicy::class);
         Gate::policy(User::class, UserPolicy::class);
+        // C14: reportes gerenciales de oficina (M6), solo con reports.view.
+        Gate::policy(Report::class, ReportPolicy::class);
     }
 }
