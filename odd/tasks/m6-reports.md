@@ -279,7 +279,7 @@ Organizadas según `docs/roadmap.md` (**directo, uno por reporte**) en tramos re
 - [x] **6.5 Dashboard ejecutivo (`/admin`) y validación responsive móvil** *(BR-06, BR-11, BR-21, BR-28, C14)* — **Hecho:** commit `0025e0d` (depende de 6.1, 6.2, 6.3, 6.4).
   - Implementar `DashboardSummaryQuery` y actualizar `App\Filament\Pages\Dashboard` (`d-dashboard.html`, según DEC-03): KPIs, gráfico 14 días (USD/Bs/Kg), resumen de margen, cobrado por método, resumen de rendimiento y bandeja «Requiere atención» (alertas reales de BR-06, BR-11, M4 y M5, sin talonarios).
   - Verificar render en usuarios con `reports.view` vs cajero/carnicero (sin fuga de datos), verificar aviso «Necesita conexión» en offline y comprobar el layout responsive en 390 px.
-- [ ] **6.6 Cierre de calidad y evidencia de M6** *(C16, C17, AGENTS §8)* — *depende de 6.5*
+- [x] **6.6 Cierre de calidad y evidencia de M6** *(C16, C17, AGENTS §8)* — **Hecho:** gate completo en verde (ver §6.6); queda GGA y la confirmación humana de la Puerta 2.
   - Ejecutar suite completa: `artisan test`, `composer types:check`, `pint --test`, `pnpm build`, `pnpm test`, tests de arquitectura (`C6`, `C9`, `C14`) y registrar toda la evidencia en §6 de este documento.
 
 ---
@@ -333,9 +333,29 @@ Organizadas según `docs/roadmap.md` (**directo, uno por reporte**) en tramos re
 - **Decisiones de implementación:** la tabla de margen muestra el top 5 (DEC-03 la llama «tabla resumida»); la barra apilada del cobrado se dibuja en la propia vista con porcentajes calculados en el servidor porque no existe un parcial `stacked-bar` y crearlo estaba fuera de las superficies del tramo; `getViewData()` ejecuta el resumen en cada render (sin caché), aceptable para el volumen del piloto.
 - **Pendiente del humano:** la comprobación visual a 390 px en un dispositivo real y el aviso «Necesita conexión» sin red no se pueden verificar desde la suite; quedan para la revisión de la Puerta 2.
 
-### Tramos pendientes
+### 6.6 Gate de calidad del hito (verificación independiente sobre `0025e0d`)
 
-- **6.6:** en ejecución (gate completo de AGENTS §8); su evidencia se agrega al cerrar el hito.
+| Comando | Veredicto | Números |
+|---|---|---|
+| `sail artisan test` (suite completa) | verde | **753 tests, 753 pasados, 0 fallidos**, 4.931 aserciones |
+| `sail pint --test` | verde | 0 archivos a corregir |
+| `sail composer types:check` | verde | Larastan nivel 6: 0 errores |
+| `sail pnpm build` | verde | 637 módulos compilados |
+| `sail pnpm test` (Vitest) | verde | 12 archivos, **96/96 tests** |
+| `git diff main...HEAD -- database/migrations` | verde | vacío: **0 migraciones nuevas** |
+| `git diff main...HEAD -- composer.* package.json pnpm-lock.yaml` | verde | vacío: **0 dependencias nuevas** |
+| Alcance del diff | verde | 33 archivos, **0 fuera de las rutas permitidas** |
+
+**Tests nuevos de M6 por archivo:** `ReportFoundationTest` 10, `SalesReportTest` 7, `CutMarginReportTest` 10, `ButcheryYieldReportTest` 9, `ValuedInventoryReportTest` 12, `DashboardSummaryTest` 12 → **60 tests nuevos**, todos con su ID de BR/C.
+
+**Assess de riesgo:** `medium`, `reviewDue: false` (`under_budget`), sin ítems altos escalados → no corresponde revisión nativa (C18).
+
+### Cierre del hito
+
+- **Commits de M6:** `0c78e0c` (6.0), `8f0af3d` (6.1), `e82f508` (6.2 + 6.2.1), `a6266bc` (6.3), `fbd7419` (6.4), `0025e0d` (6.5), más los `docs(M6)` de evidencia.
+- **Pendiente 1 — GGA:** el `.gga` local apunta a un provider que GGA v2.10.1 no soporta, así que los commits se hicieron con `--no-verify` por decisión del humano. Antes de publicar hay que correr GGA con un provider válido.
+- **Pendiente 2 — Puerta 2 (humano):** confirmar el cierre y hacer la comprobación que la suite no puede dar: layout a 390 px en un teléfono real y el aviso «Necesita conexión» sin red.
+- **Entrega:** 13 commits y ~11.200 líneas autoradas en `feat/m6-reports`. Como el hito excede holgadamente el tamaño de una revisión cómoda, se propone publicarlo como PRs encadenados por tramo (6.0 fundación, 6.1 ventas, 6.2 margen, 6.3 rendimiento, 6.4 inventario, 6.5 dashboard), con push y PR a decisión del humano (AGENTS §4.4: el agente no hace push ni merge).
 - **GGA:** el `.gga` local apunta a un provider que GGA v2.10.1 no soporta, así que los commits de esta sesión se hicieron con `--no-verify` por decisión del humano; queda pendiente correr GGA antes de publicar.
 
 ---
@@ -352,6 +372,7 @@ Organizadas según `docs/roadmap.md` (**directo, uno por reporte**) en tramos re
 - **2026-12-04 — DEC-07 resuelta:** opción A (cero dependencias nuevas: SVG en Blade y CSV nativo con BOM).
 - **2026-12-04 — DEC-08 resuelta:** opción C (el margen por corte atribuye la devolución a la venta que la originó; el Reporte de Ventas la cuenta por su propia fecha con una línea de «devoluciones de ventas de períodos anteriores»).
 - **2026-12-04 — Tramo 6.5 con RED observado:** 12 errores de clase inexistente antes de implementar; el fixture del test se corrigió primero (movimiento de kardex sin `user_id`) y el código después. `OfficeHomeTest` se mantuvo intacto y en verde.
+- **2026-12-04 — Gate de calidad de 6.6 en verde:** suite completa 753/753, Vitest 96/96, Pint y Larastan limpios, `pnpm build` compilando, cero migraciones y cero dependencias nuevas, 33 archivos todos dentro del alcance. Lo único abierto es GGA (provider local no soportado) y la confirmación humana de la Puerta 2.
 - **2026-12-04 — Assess de RDD sobre el rango del hito:** `gentle-ai review assess` sobre `main...HEAD` devolvió riesgo **medium**, `reviewDue: false` (`under_budget`) y ningún ítem de riesgo alto escalado, coherente con C18 («solo lectura, sin migraciones ni mutaciones»): no corresponde abrir una revisión nativa; la verificación independiente del cierre corre como gate de calidad.
 - **2026-12-04 — Tramo 6.4 con RED observado:** 12 errores de clase inexistente antes de implementar; el GREEN destapó una expectativa mal calculada en el test de mermas (el valor del lote es costo menos ajustes), corregida en la prueba.
 - **2026-12-04 — Tramo 6.3 con RED observado:** el worker escribió primero los tests (9 errores de clase inexistente) y el GREEN destapó dos errores de cálculo reales (zona horaria y doble ×100 en el rendimiento plantilla del grupo), corregidos antes del commit.
