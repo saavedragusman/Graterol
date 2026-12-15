@@ -35,6 +35,8 @@ class AdminPanelProvider extends PanelProvider
             ->id('admin')
             ->path('admin')
             ->login()
+            ->databaseNotifications()
+            ->databaseNotificationsPolling('30s')
             // S2: tema de la oficina según docs/design.md §2.5 (compilado por Vite).
             ->viteTheme('resources/css/filament/admin/theme.css')
             // Proporciones de escritorio alineadas con los prototipos (sidebar 240 px, contenedor 1680 px).
@@ -61,10 +63,15 @@ class AdminPanelProvider extends PanelProvider
                     ? view('filament.exchange-rate-banner', SidebarRate::forDisplay())
                     : '',
             )
-            // Avisos Web Push para recepciones pendientes (solo usuarios con purchases.receive).
+            // Avisos Web Push para recepciones pendientes (solo usuarios con purchasing.receive).
             ->renderHook(
                 PanelsRenderHook::USER_MENU_BEFORE,
                 fn () => view('filament.push-toggle'),
+            )
+            // Control de timbre sonoro para notificaciones de base de datos (para todo usuario autenticado).
+            ->renderHook(
+                PanelsRenderHook::USER_MENU_BEFORE,
+                fn () => auth()->check() ? view('filament.notification-sound-toggle') : '',
             )
             // C6/S5: la marca de settings sobrescribe --brand y --accent también en el panel, igual que en la PWA.
             ->renderHook(

@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Butchery\OrderController as ButcheryOrderController;
+use App\Http\Controllers\Notifications\NotificationController;
 use App\Http\Controllers\Purchasing\ReceiptController;
 use App\Http\Controllers\Push\PushSubscriptionController;
 use App\Http\Controllers\PwaManifestController;
@@ -20,6 +21,12 @@ Route::get('/pwa-icon/{variant}.png', [PwaManifestController::class, 'icon'])->n
 Route::middleware('auth')->prefix('push')->name('push.')->group(function () {
     Route::post('/subscriptions', [PushSubscriptionController::class, 'store'])->name('subscriptions.store');
     Route::delete('/subscriptions', [PushSubscriptionController::class, 'destroy'])->name('subscriptions.destroy');
+});
+
+Route::middleware('auth')->prefix('notifications')->name('notifications.')->group(function () {
+    Route::get('/', [NotificationController::class, 'index'])->name('index');
+    Route::post('/read-all', [NotificationController::class, 'markAllRead'])->name('read-all');
+    Route::post('/{notification}/read', [NotificationController::class, 'markRead'])->name('read');
 });
 
 // M2/DEC-01: recepción con pesaje, PWA (Inertia). Comparte la sesión
