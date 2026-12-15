@@ -363,6 +363,34 @@ const canUseCreditForCurrentSale = computed<boolean>(() => {
     );
 });
 
+const creditBlockedOffline = computed<boolean>(() => {
+    return (
+        !isOnline.value &&
+        canSellCredit.value &&
+        Boolean(selectedCustomer.value?.credit_authorized) &&
+        (selectedCustomer.value?.id ?? 0) > 0
+    );
+});
+
+// Equivalente en Bs con aritmética exacta BigInt (C9, BR-02).
+function creditUsdToBs(amountUsd: string): string | null {
+    const rateRaw = snapshot.value.exchange_rate?.rate;
+    if (!rateRaw) {
+        return null;
+    }
+
+    const rate2 = parseScaled(rateRaw, 2);
+    if (rate2 <= 0n) {
+        return null;
+    }
+
+    const usd2 = parseScaled(amountUsd, 2);
+    const product4 = usd2 * rate2;
+    const rounded2 = (product4 + 50n) / 100n;
+
+    return formatMoney(formatScaled(rounded2, 2), 'VES');
+}
+
 const creditBalanceUsd = computed<string>(() => {
     return customerReceivables.value?.credit_balance_usd ?? selectedCustomer.value?.credit_balance_usd ?? '0.00';
 });
@@ -465,6 +493,12 @@ async function loadCustomerReceivables(customerId: number): Promise<void> {
 watch(canUseCreditForCurrentSale, (allowed) => {
     if (!allowed && paymentCondition.value === 'credit') {
         paymentCondition.value = 'cash';
+        if (!isOnline.value) {
+            setFeedback(
+                'warning',
+                'Se perdió la conexión: la condición de pago cambió a Contado porque las ventas a crédito requieren conexión.',
+            );
+        }
     }
 });
 
@@ -2228,15 +2262,21 @@ onUnmounted(() => {
                             data-testid="credit-summary-card"
                             class="mt-3 space-y-2 rounded-[16px] bg-canvas p-3.5 text-xs tabular-nums"
                         >
-                            <div class="grid grid-cols-3 gap-2">
+                            <div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
                                 <div>
                                     <p class="text-ink-muted">Saldo actual</p>
                                     <p class="font-bold text-ink">{{ formatMoney(creditBalanceUsd, 'USD') }}</p>
+                                    <p v-if="creditUsdToBs(creditBalanceUsd)" class="text-[11px] text-ink-muted">
+                                        {{ creditUsdToBs(creditBalanceUsd) }}
+                                    </p>
                                 </div>
                                 <div>
                                     <p class="text-ink-muted">Límite</p>
                                     <p class="font-bold text-ink">
                                         {{ creditLimitUsd !== null ? formatMoney(creditLimitUsd, 'USD') : 'Sin límite' }}
+                                    </p>
+                                    <p v-if="creditLimitUsd !== null && creditUsdToBs(creditLimitUsd)" class="text-[11px] text-ink-muted">
+                                        {{ creditUsdToBs(creditLimitUsd) }}
                                     </p>
                                 </div>
                                 <div>
@@ -2244,19 +2284,30 @@ onUnmounted(() => {
                                     <p class="font-bold text-ink">
                                         {{ creditAvailableUsd !== null ? formatMoney(creditAvailableUsd, 'USD') : 'Sin límite' }}
                                     </p>
+                                    <p v-if="creditAvailableUsd !== null && creditUsdToBs(creditAvailableUsd)" class="text-[11px] text-ink-muted">
+                                        {{ creditUsdToBs(creditAvailableUsd) }}
+                                    </p>
                                 </div>
                             </div>
 
-                            <div class="flex items-center justify-between border-t border-line-soft pt-2">
+                            <div class="flex flex-wrap items-center justify-between gap-2 border-t border-line-soft pt-2">
                                 <span class="font-semibold text-ink-muted">Financiado en esta venta:</span>
-                                <span class="font-display text-base font-bold text-brand-strong">
-                                    {{ formatMoney(provisionalSale.creditAmountUsd, 'USD') }}
-                                </span>
+                                <div class="text-right">
+                                    <span class="font-display text-base font-bold text-brand-strong">
+                                        {{ formatMoney(provisionalSale.creditAmountUsd, 'USD') }}
+                                    </span>
+                                    <p v-if="creditUsdToBs(provisionalSale.creditAmountUsd)" class="text-[11px] text-ink-muted">
+                                        {{ creditUsdToBs(provisionalSale.creditAmountUsd) }}
+                                    </p>
+                                </div>
                             </div>
 
                             <div v-if="creditOverdueCount > 0" class="pt-1">
                                 <StatusBadge tone="warning">
                                     Saldo vencido: {{ formatMoney(creditOverdueUsd, 'USD') }}
+                                    <template v-if="creditUsdToBs(creditOverdueUsd)">
+                                        ({{ creditUsdToBs(creditOverdueUsd) }})
+                                    </template>
                                 </StatusBadge>
                             </div>
 
@@ -2268,6 +2319,15 @@ onUnmounted(() => {
                                 El pago inicial ya cubre el total de la venta; cambia la condición a Contado.
                             </AppNotice>
                         </div>
+                    </div>
+
+                    <div
+                        v-else-if="creditBlockedOffline"
+                        class="mt-4 border-t border-line-soft pt-4"
+                    >
+                        <AppNotice tone="warning" data-testid="credit-offline-notice">
+                            Crédito no disponible sin conexión. Conéctate para vender a crédito; mientras tanto solo puedes cobrar de contado.
+                        </AppNotice>
                     </div>
                 </div>
 
@@ -2681,8 +2741,16 @@ onUnmounted(() => {
                 </AppNotice>
 
                 <div class="rounded-[24px] border border-line bg-surface p-5">
-                    <div v-if="loadingCashSummary" class="py-8 text-center text-sm text-ink-muted">
-                        Calculando montos esperados por método de pago…
+                    <div
+                        v-if="loadingCashSummary"
+                        data-testid="cash-summary-skeleton"
+                        class="space-y-4"
+                        role="status"
+                        aria-live="polite"
+                    >
+                        <span class="sr-only">Calculando montos esperados por método de pago…</span>
+                        <div class="h-[132px] animate-pulse rounded-[18px] bg-canvas" />
+                        <div class="h-[132px] animate-pulse rounded-[18px] bg-canvas" />
                     </div>
 
                     <div v-else class="space-y-4">
@@ -2867,18 +2935,23 @@ onUnmounted(() => {
                     spellcheck="false"
                 />
 
-                <ul v-if="filteredCustomers.length > 0" class="max-h-40 divide-y divide-line-soft overflow-y-auto rounded-[16px] border border-line-soft">
-                    <li v-for="c in filteredCustomers" :key="c.id">
-                        <button
-                            type="button"
-                            class="flex min-h-12 w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-sm hover:bg-canvas"
-                            @click="selectCustomerFromList(c)"
-                        >
-                            <span class="font-semibold text-ink">{{ c.name }}</span>
-                            <span class="text-xs text-ink-muted tabular-nums">{{ c.document_id }}</span>
-                        </button>
-                    </li>
-                </ul>
+                <div class="h-40 overflow-y-auto rounded-[16px] border border-line-soft bg-surface">
+                    <ul v-if="filteredCustomers.length > 0" class="divide-y divide-line-soft">
+                        <li v-for="c in filteredCustomers" :key="c.id">
+                            <button
+                                type="button"
+                                class="flex min-h-12 w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-sm hover:bg-canvas"
+                                @click="selectCustomerFromList(c)"
+                            >
+                                <span class="truncate font-semibold text-ink">{{ c.name }}</span>
+                                <span class="shrink-0 text-xs text-ink-muted tabular-nums">{{ c.document_id }}</span>
+                            </button>
+                        </li>
+                    </ul>
+                    <p v-else class="flex h-full items-center justify-center px-4 text-center text-xs text-ink-muted">
+                        Sin clientes coincidentes. Puedes registrar uno nuevo abajo.
+                    </p>
+                </div>
 
                 <div class="border-t border-line-soft pt-4">
                     <p class="mb-2 text-xs font-bold tracking-wider text-ink-muted uppercase">Registrar cliente nuevo</p>

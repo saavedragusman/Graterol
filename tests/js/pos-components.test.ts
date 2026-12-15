@@ -369,7 +369,7 @@ describe('SyncStatus [BR-26]', () => {
 
         expect(wrapper.attributes('aria-live')).toBe('polite');
         const content = wrapper.get('[data-sync-banner-content]');
-        expect(content.classes()).toEqual(expect.arrayContaining(['bg-warning-soft', 'text-warning']));
+        expect(content.classes()).toEqual(expect.arrayContaining(['fixed', 'inset-x-0', 'top-0', 'z-40', 'bg-warning-soft', 'text-warning']));
         expect(content.text()).toBe('Sin conexión · 3 ventas en cola');
     });
 

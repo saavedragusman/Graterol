@@ -325,6 +325,7 @@ describe('PosWorkspace ventas a crédito online [BR-29][BR-32][BR-22]', () => {
         await flushPromises();
 
         expect(wrapper.find('[data-testid="credit-summary-card"]').text()).toContain('supera el límite');
+        expect(wrapper.find('[data-testid="credit-summary-card"]').text()).toContain('Bs 2.000,00');
         const confirmBtn = wrapper.find('[data-testid="confirm-sale-submit"]');
         expect(confirmBtn.text()).toContain('Pedir autorización');
 
@@ -333,10 +334,12 @@ describe('PosWorkspace ventas a crédito online [BR-29][BR-32][BR-22]', () => {
         await flushPromises();
         expect(wrapper.find('[data-testid="credit-override-sheet"]').exists()).toBe(true);
 
-        // Si cae la conexión, Crédito desaparece automáticamente (BR-29).
+        // Si cae la conexión, Crédito desaparece automáticamente (BR-29) y muestra aviso explícito.
         window.dispatchEvent(new Event('offline'));
         await flushPromises();
         expect(wrapper.find('[data-testid="payment-condition-toggle"]').exists()).toBe(false);
+        expect(wrapper.find('[data-testid="credit-offline-notice"]').text()).toContain('Crédito no disponible sin conexión');
+        expect(wrapper.text()).toContain('cambió a Contado');
     });
 
     it('permite vender a crédito sin modal cuando el cliente tiene límite opcional (null)', async () => {
