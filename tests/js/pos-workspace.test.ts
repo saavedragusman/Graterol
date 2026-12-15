@@ -665,4 +665,35 @@ describe('PosWorkspace (BR-18, BR-19, BR-22, BR-25, BR-26)', () => {
         expect(fetchMock).not.toHaveBeenCalled();
         vi.useRealTimers();
     });
+
+    it('aplica content-visibility: auto solo en tarjetas fuera del pliegue inicial (index >= 8) [C6]', async () => {
+        const base = makeSnapshot();
+        const extraProducts = Array.from({ length: 10 }, (_, idx) => ({
+            ...base.products[0],
+            id: 100 + idx,
+            name: `Corte ${idx + 1}`,
+            plu_code: `001${String(idx).padStart(2, '0')}`,
+        }));
+
+        const wrapper = mount(PosWorkspace, {
+            props: {
+                bootstrap: { ...base, products: extraProducts },
+                auth: { user: { id: 2, name: 'Ana Cajera', permissions: ['pos.sell'] } },
+            },
+        });
+        await flushPromises();
+
+        const tiles = wrapper.findAll('button').filter((b) => b.text().includes('Corte '));
+        expect(tiles).toHaveLength(10);
+        expect(tiles[0].classes()).not.toContain('[content-visibility:auto]');
+        expect(tiles[7].classes()).not.toContain('[content-visibility:auto]');
+        expect(tiles[8].classes()).toEqual(
+            expect.arrayContaining(['[content-visibility:auto]', '[contain-intrinsic-size:auto_148px]']),
+        );
+        expect(tiles[9].classes()).toEqual(
+            expect.arrayContaining(['[content-visibility:auto]', '[contain-intrinsic-size:auto_148px]']),
+        );
+
+        wrapper.unmount();
+    });
 });

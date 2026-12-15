@@ -1,3 +1,4 @@
+import { toRaw } from 'vue';
 import type { OfflineQueueItem, PosBootstrapSnapshot } from './posTypes';
 
 /**
@@ -11,9 +12,38 @@ const STORE_SNAPSHOT = 'snapshot';
 const STORE_QUEUE = 'pending_queue';
 const SNAPSHOT_KEY = 'current';
 
-/** Convierte proxies reactivos de Vue a objetos planos clonables para IndexedDB y estado inicial. */
+/** Desenvuelve recursivamente proxies reactivos de Vue antes de structuredClone (evita DataCloneError). */
+function deepToRaw<T>(value: T): T {
+    const raw = toRaw(value);
+
+    if (raw === null || typeof raw !== 'object') {
+        return raw;
+    }
+
+    if (Array.isArray(raw)) {
+        return raw.map((entry) => deepToRaw(entry)) as unknown as T;
+    }
+
+    if (raw instanceof Date || raw instanceof RegExp) {
+        return raw;
+    }
+
+    const plain: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(raw as Record<string, unknown>)) {
+        plain[key] = deepToRaw(entry);
+    }
+
+    return plain as T;
+}
+
+/** Convierte proxies reactivos de Vue a objetos planos clonables mediante structuredClone(toRaw(...)). */
 export function clonePlain<T>(value: T): T {
-    return JSON.parse(JSON.stringify(value)) as T;
+    const unwrapped = deepToRaw(value);
+    if (typeof structuredClone === 'function') {
+        return structuredClone(unwrapped);
+    }
+
+    return JSON.parse(JSON.stringify(unwrapped)) as T;
 }
 
 export interface OfflineStorageDriver {

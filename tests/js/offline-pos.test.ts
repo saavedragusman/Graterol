@@ -1,5 +1,6 @@
+import { reactive } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createOfflineDb } from '@/lib/offlineDb';
+import { clonePlain, createOfflineDb } from '@/lib/offlineDb';
 import { calculateProvisionalSale } from '@/lib/posCalculator';
 import type { PendingOfflineSalePayload, PosSaleDto } from '@/lib/posTypes';
 import { generateScaleBarcode, parseScaleBarcode } from '@/lib/scaleBarcode';
@@ -454,5 +455,17 @@ describe('syncQueue + offlineDb (BR-26)', () => {
         createdDbs[1].onclose?.();
         await driver.listQueue();
         expect(openCalls).toBe(3);
+    });
+
+    it('clonePlain clona objetos reactivos anidados con structuredClone(toRaw) sin DataCloneError [C6]', () => {
+        const reactiveState = reactive({
+            nested: { items: [{ id: 1, qty: '2.500' }] },
+            tags: ['a', 'b'],
+        });
+
+        const cloned = clonePlain(reactiveState);
+        expect(cloned).toEqual({ nested: { items: [{ id: 1, qty: '2.500' }] }, tags: ['a', 'b'] });
+        expect(cloned).not.toBe(reactiveState);
+        expect(cloned.nested.items[0]).not.toBe(reactiveState.nested.items[0]);
     });
 });

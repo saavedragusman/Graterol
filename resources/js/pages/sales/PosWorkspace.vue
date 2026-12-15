@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import AppButton from '@/components/AppButton.vue';
 import AppIcon from '@/components/AppIcon.vue';
 import AppInput from '@/components/AppInput.vue';
@@ -85,7 +85,25 @@ interface DraftPayment {
 type ActiveView = 'sell' | 'checkout' | 'receipt' | 'history' | 'cash';
 type CategoryFilter = 'all' | 'natural_meat' | 'charcuteria' | 'other';
 
-const snapshot = ref<PosBootstrapSnapshot>(clonePlain(props.bootstrap));
+const initialSnapshot = clonePlain(props.bootstrap);
+const snapshot = ref<PosBootstrapSnapshot>(initialSnapshot);
+// Colecciones que crecen durante la jornada (C6): shallowRef evita envolver cientos de ítems en Proxies profundos.
+const sessionSales = shallowRef<PosSaleDto[]>(initialSnapshot.session_sales);
+const customersList = shallowRef<PosCustomer[]>(initialSnapshot.customers);
+
+function applySnapshotState(next: PosBootstrapSnapshot): void {
+    snapshot.value = next;
+    sessionSales.value = next.session_sales;
+    customersList.value = next.customers;
+}
+
+function buildPersistableSnapshot(): PosBootstrapSnapshot {
+    return {
+        ...snapshot.value,
+        session_sales: sessionSales.value,
+        customers: customersList.value,
+    };
+}
 const activeView = ref<ActiveView>('sell');
 const isOnline = ref<boolean>(typeof navigator !== 'undefined' ? navigator.onLine : true);
 const syncState = ref<SyncState>(isOnline.value ? 'online' : 'offline');
@@ -223,7 +241,32 @@ function resolvePrice(product: PosProduct, list: PriceListCode) {
     return product.prices[list] ?? product.prices.detail;
 }
 
+const productById = computed<Map<number, PosProduct>>(
+    () => new Map(snapshot.value.products.map((product) => [product.id, product])),
+);
+
+const paymentMethodById = computed<Map<number, PosPaymentMethod>>(
+    () => new Map(snapshot.value.payment_methods.map((method) => [method.id, method])),
+);
+
+const catalogPriceByProduct = computed<Map<number, string>>(() => {
+    const map = new Map<number, string>();
+    const list = priceList.value;
+    for (const product of snapshot.value.products) {
+        const price = resolvePrice(product, list);
+        map.set(product.id, formatMoney(price?.amount ?? '0.00', price?.currency ?? 'USD'));
+    }
+
+    return map;
+});
+
 function formatCatalogPrice(product: PosProduct, list: PriceListCode): string {
+    if (list === priceList.value) {
+        const cached = catalogPriceByProduct.value.get(product.id);
+        if (cached !== undefined) {
+            return cached;
+        }
+    }
     const price = resolvePrice(product, list);
     return formatMoney(price?.amount ?? '0.00', price?.currency ?? 'USD');
 }
@@ -245,20 +288,34 @@ const filteredProducts = computed(() => {
     });
 });
 
-function cartQuantityForProduct(productId: number): number {
-    const totalScaled = cart.value
-        .filter((line) => line.productId === productId)
-        .reduce((acc, line) => acc + parseScaled(line.quantity, 3), 0n);
+// Precalculado en O(carrito) una sola vez para evitar O(productos × carrito) por cada ProductTile (C6).
+const cartQuantityByProduct = computed<Map<number, string>>(() => {
+    const totals = new Map<number, bigint>();
+    for (const line of cart.value) {
+        totals.set(line.productId, (totals.get(line.productId) ?? 0n) + parseScaled(line.quantity, 3));
+    }
 
-    return Number(formatScaled(totalScaled, 3));
+    const formatted = new Map<number, string>();
+    for (const [productId, scaled] of totals) {
+        formatted.set(productId, formatScaled(scaled, 3));
+    }
+
+    return formatted;
+});
+
+function cartQuantityForProduct(productId: number): number {
+    const raw = cartQuantityByProduct.value.get(productId);
+    return raw ? Number(raw) : 0;
 }
 
 type QuoteParams = Parameters<typeof calculateProvisionalSale>[0];
 
 const quoteParams = computed<QuoteParams>(() => {
+    const productsMap = productById.value;
+    const methodsMap = paymentMethodById.value;
     const lineInputs = cart.value
         .map((line) => {
-            const product = snapshot.value.products.find((p) => p.id === line.productId);
+            const product = productsMap.get(line.productId);
             if (!product) {
                 return null;
             }
@@ -282,7 +339,7 @@ const quoteParams = computed<QuoteParams>(() => {
 
     const paymentInputs = draftPayments.value
         .map((p) => {
-            const method = snapshot.value.payment_methods.find((m) => m.id === p.paymentMethodId);
+            const method = methodsMap.get(p.paymentMethodId);
             if (!method) {
                 return null;
             }
@@ -310,10 +367,14 @@ const quoteParams = computed<QuoteParams>(() => {
 /** Cotización de confirmación: bloquea con la tasa ausente y con las entradas que el servidor rechaza (C5). */
 const previewResult = computed(() => calculateProvisionalSale(quoteParams.value));
 
-/** Cotización de pantalla (R4-002): una cantidad o un pago en cero se avisa sin cerrar el formulario. */
-const displayPreview = computed(() =>
-    calculateProvisionalSale({ ...quoteParams.value, validateInputs: false }),
-);
+/** Cotización de pantalla (R4-002): reutiliza previewResult para evitar calcular dos veces en el caso válido (C6). */
+const displayPreview = computed(() => {
+    if (previewResult.value.status === 'quoted' || previewResult.value.reason === 'missing_exchange_rate') {
+        return previewResult.value;
+    }
+
+    return calculateProvisionalSale({ ...quoteParams.value, validateInputs: false });
+});
 
 /** R4-002: solo la falta de tasa BCV reemplaza la sección; una cantidad o un pago en cero se avisan. */
 const rateMissing = computed<boolean>(() =>
@@ -582,21 +643,38 @@ const isAfterManualBookletDeadline = computed(() => {
     return todayCaracas > '2027-04-18';
 });
 
+const usedInvoiceNumberSet = computed<Set<string>>(() => {
+    const set = new Set<string>(snapshot.value.used_invoice_numbers);
+    for (const item of pendingQueue.value) {
+        const inv = (item.payload.invoice_number ?? '').trim();
+        if (inv !== '') {
+            set.add(inv);
+        }
+    }
+
+    return set;
+});
+
+const usedControlNumberSet = computed<Set<string>>(() => {
+    const set = new Set<string>(snapshot.value.used_control_numbers ?? []);
+    for (const item of pendingQueue.value) {
+        const ctrl = (item.payload.control_number ?? '').trim();
+        if (ctrl !== '') {
+            set.add(ctrl);
+        }
+    }
+
+    return set;
+});
+
 const isInvoiceNumberDuplicate = computed(() => {
     const inv = invoiceNumberInput.value.trim();
     const ctrl = controlNumberInput.value.trim();
 
-    const dupInv = inv !== '' && (
-        snapshot.value.used_invoice_numbers.includes(inv) ||
-        pendingQueue.value.some((item) => (item.payload.invoice_number ?? '').trim() === inv)
+    return (
+        (inv !== '' && usedInvoiceNumberSet.value.has(inv)) ||
+        (ctrl !== '' && usedControlNumberSet.value.has(ctrl))
     );
-
-    const dupCtrl = ctrl !== '' && (
-        (snapshot.value.used_control_numbers ?? []).includes(ctrl) ||
-        pendingQueue.value.some((item) => (item.payload.control_number ?? '').trim() === ctrl)
-    );
-
-    return dupInv || dupCtrl;
 });
 
 const coveredPercent = computed(() => {
@@ -615,10 +693,10 @@ const coveredPercent = computed(() => {
 const filteredCustomers = computed(() => {
     const q = customerSearch.value.trim().toLowerCase();
     if (!q) {
-        return snapshot.value.customers.slice(0, 25);
+        return customersList.value.slice(0, 25);
     }
 
-    const local = snapshot.value.customers.filter(
+    const local = customersList.value.filter(
         (c) => c.name.toLowerCase().includes(q) || c.document_id.toLowerCase().includes(q),
     );
     const seen = new Set(local.map((c) => c.id));
@@ -713,7 +791,7 @@ function openProductSheet(product: PosProduct): void {
 }
 
 function openCartLineForEdit(cartItem: CartLine): void {
-    const product = snapshot.value.products.find((p) => p.id === cartItem.productId);
+    const product = productById.value.get(cartItem.productId);
     if (!product) {
         return;
     }
@@ -968,11 +1046,11 @@ async function submitQuickCustomer(): Promise<void> {
             return;
         }
 
-        snapshot.value.customers.unshift(body.customer);
+        customersList.value = [body.customer, ...customersList.value];
         selectedCustomer.value = body.customer;
         newCustomerForm.value = { type: 'final_consumer', document_id: '', name: '', phone: '', address: '' };
         customerSheetOpen.value = false;
-        await offlineDb.saveSnapshot(snapshot.value);
+        await offlineDb.saveSnapshot(buildPersistableSnapshot());
     } catch {
         customerError.value = 'Error de red al guardar el cliente.';
     } finally {
@@ -1147,8 +1225,8 @@ async function confirmSale(creditOverride: CreditOverridePayload | null = null):
 
         overrideSheetOpen.value = false;
         currentReceipt.value = body.sale;
-        snapshot.value.session_sales.unshift(body.sale);
-        if (invNum && !snapshot.value.used_invoice_numbers.includes(invNum)) {
+        sessionSales.value = [body.sale, ...sessionSales.value];
+        if (invNum && !usedInvoiceNumberSet.value.has(invNum)) {
             snapshot.value.used_invoice_numbers.unshift(invNum);
         }
 
@@ -1327,17 +1405,17 @@ async function attachDeferredInvoice(): Promise<void> {
             fiscal_document: body.fiscal_document,
         };
         const updatedSaleId = currentReceipt.value.id;
-        snapshot.value.session_sales = snapshot.value.session_sales.map((sale) =>
+        sessionSales.value = sessionSales.value.map((sale) =>
             sale.id === updatedSaleId ? { ...sale, fiscal_document: body.fiscal_document } : sale,
         );
-        if (!snapshot.value.used_invoice_numbers.includes(inv)) {
+        if (!usedInvoiceNumberSet.value.has(inv)) {
             snapshot.value.used_invoice_numbers.push(inv);
         }
         snapshot.value.used_control_numbers ??= [];
-        if (!snapshot.value.used_control_numbers.includes(ctrl)) {
+        if (!usedControlNumberSet.value.has(ctrl)) {
             snapshot.value.used_control_numbers.push(ctrl);
         }
-        await offlineDb.saveSnapshot(snapshot.value);
+        await offlineDb.saveSnapshot(buildPersistableSnapshot());
         attachInvoiceOpen.value = false;
         attachInvoiceNumber.value = '';
         attachControlNumber.value = '';
@@ -1522,7 +1600,7 @@ async function refreshBootstrapFromServer(): Promise<void> {
             return;
         }
         const fresh = (await res.json()) as PosBootstrapSnapshot;
-        snapshot.value = fresh;
+        applySnapshotState(fresh);
         cashExpectedRows.value = fresh.cash_session?.expected ?? [];
         await offlineDb.saveSnapshot(fresh);
     } catch {
@@ -1591,8 +1669,8 @@ async function discardPendingError(clientUuid: string): Promise<void> {
 }
 
 function selectCustomerFromList(customer: PosCustomer): void {
-    if (!snapshot.value.customers.some((existing) => existing.id === customer.id)) {
-        snapshot.value.customers.unshift(customer);
+    if (!customersList.value.some((existing) => existing.id === customer.id)) {
+        customersList.value = [customer, ...customersList.value];
     }
     selectedCustomer.value = customer;
     customerSheetOpen.value = false;
@@ -1698,10 +1776,10 @@ onMounted(async () => {
         (!isOnline.value || cached.snapshot_at > snapshot.value.snapshot_at);
 
     if (shouldRestoreCached && cached) {
-        snapshot.value = cached;
+        applySnapshotState(cached);
         cashExpectedRows.value = cached.cash_session?.expected ?? [];
     } else if (isOnline.value || cached === null) {
-        await offlineDb.saveSnapshot(snapshot.value);
+        await offlineDb.saveSnapshot(buildPersistableSnapshot());
     }
 
     pendingQueue.value = await syncManager.getPending();
@@ -2062,10 +2140,11 @@ onUnmounted(() => {
                         class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4"
                     >
                         <ProductTile
-                            v-for="product in filteredProducts"
+                            v-for="(product, index) in filteredProducts"
                             :key="product.id"
+                            :class="index >= 8 ? '[content-visibility:auto] [contain-intrinsic-size:auto_148px]' : undefined"
                             :name="product.name"
-                            :price-usd="formatCatalogPrice(product, priceList)"
+                            :price-usd="catalogPriceByProduct.get(product.id) ?? formatCatalogPrice(product, priceList)"
                             :unit="product.unit"
                             :stock="product.stock"
                             :is-exempt="product.is_tax_exempt"
@@ -2073,7 +2152,7 @@ onUnmounted(() => {
                             :plu-code="product.plu_code"
                             :image-url="product.image_url"
                             :in-cart-quantity="cartQuantityForProduct(product.id)"
-                            :selected="cartQuantityForProduct(product.id) > 0"
+                            :selected="cartQuantityByProduct.has(product.id)"
                             @select="openProductSheet(product)"
                         />
                     </div>
@@ -2466,7 +2545,7 @@ onUnmounted(() => {
                         >
                             <div class="min-w-0 flex-1">
                                 <p class="truncate font-semibold text-ink">
-                                    {{ snapshot.payment_methods.find((m) => m.id === p.paymentMethodId)?.name }}
+                                    {{ paymentMethodById.get(p.paymentMethodId)?.name }}
                                 </p>
                                 <p v-if="p.reference" class="truncate text-xs text-ink-muted">Ref. {{ p.reference }}</p>
                             </div>
@@ -2726,9 +2805,9 @@ onUnmounted(() => {
 
                 <!-- Ventas confirmadas en servidor -->
                 <div class="rounded-[24px] border border-line bg-surface p-4 sm:p-5">
-                    <ul v-if="snapshot.session_sales.length > 0" class="divide-y divide-line-soft">
+                    <ul v-if="sessionSales.length > 0" class="divide-y divide-line-soft">
                         <li
-                            v-for="sale in snapshot.session_sales"
+                            v-for="sale in sessionSales"
                             :key="sale.client_uuid"
                             class="flex flex-wrap items-center justify-between gap-3 py-3"
                         >
