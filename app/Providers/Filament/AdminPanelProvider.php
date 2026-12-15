@@ -54,6 +54,18 @@ class AdminPanelProvider extends PanelProvider
                 PanelsRenderHook::SIDEBAR_FOOTER,
                 fn () => view('filament.sidebar-rate', SidebarRate::forDisplay()),
             )
+            // BR-02/C14: aviso superior visible (también en móvil) cuando falta la tasa BCV vigente.
+            ->renderHook(
+                PanelsRenderHook::CONTENT_START,
+                fn () => auth()->check()
+                    ? view('filament.exchange-rate-banner', SidebarRate::forDisplay())
+                    : '',
+            )
+            // Avisos Web Push para recepciones pendientes (solo usuarios con purchases.receive).
+            ->renderHook(
+                PanelsRenderHook::USER_MENU_BEFORE,
+                fn () => view('filament.push-toggle'),
+            )
             // C6/S5: la marca de settings sobrescribe --brand y --accent también en el panel, igual que en la PWA.
             ->renderHook(
                 PanelsRenderHook::HEAD_END,
@@ -98,6 +110,14 @@ class AdminPanelProvider extends PanelProvider
                     ->icon('heroicon-o-truck')
                     ->group('Compras')
                     ->sort(2)
+                    ->badge(
+                        static function (): ?string {
+                            $count = Purchase::where('status', 'draft')->count();
+
+                            return $count > 0 ? (string) $count : null;
+                        },
+                        color: 'warning',
+                    )
                     ->visible(fn (): bool => Gate::allows('receiveAny', Purchase::class)),
                 NavigationItem::make('Despiece (piso)')
                     ->url('/butchery/orders')

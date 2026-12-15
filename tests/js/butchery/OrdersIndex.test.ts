@@ -41,7 +41,7 @@ describe('OrdersIndex', () => {
 
         expect(wrapper.findAll('h2').every((heading) => heading.classes().includes('font-display'))).toBe(true);
         expect(wrapper.get('ul').classes()).toContain('overflow-hidden');
-        expect(wrapper.text()).toContain('20,000 kg');
+        expect(wrapper.text()).toContain('20,00 kg');
         expect(wrapper.text()).toContain('Carlos');
     });
 
@@ -74,5 +74,42 @@ describe('OrdersIndex', () => {
         });
 
         expect(wrapper.get('[role="status"]').text()).toBe('Orden de despiece cerrada.');
+    });
+
+    it('muestra compra, factura, proveedor, recepción y vencimiento en lotes disponibles', () => {
+        const wrapper = mount(OrdersIndex, {
+            props: {
+                openOrders: [],
+                availableBatches: [
+                    {
+                        id: 10,
+                        code: 'L-0009',
+                        product_name: 'Pollo entero',
+                        available_weight_kg: '950.000',
+                        purchase_id: 6,
+                        purchase_invoice_number: 'F-0042',
+                        supplier_name: 'Avícola de prueba',
+                        received_at: '2026-11-27T12:00:00Z',
+                        expires_at: '2026-11-28',
+                    },
+                    {
+                        id: 11,
+                        code: 'L-0002',
+                        product_name: 'Pollo entero',
+                        available_weight_kg: '50.000',
+                        purchase_id: 3,
+                        purchase_invoice_number: null,
+                        supplier_name: 'Proveedor sin factura',
+                        received_at: '2026-11-17T12:00:00Z',
+                        expires_at: null,
+                    },
+                ],
+            },
+        });
+
+        const text = wrapper.text();
+        expect(text).toContain('Compra #6 · Fact. F-0042 · Avícola de prueba · Recibido 27/11');
+        expect(text).toContain('Vence 28/11');
+        expect(text).toContain('Compra #3 · Proveedor sin factura · Recibido 17/11');
     });
 });

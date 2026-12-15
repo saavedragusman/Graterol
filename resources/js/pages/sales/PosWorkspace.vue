@@ -16,6 +16,7 @@ import StickyActionBar from '@/components/StickyActionBar.vue';
 import SyncStatus, { type SyncState } from '@/components/SyncStatus.vue';
 import TaxBadge from '@/components/TaxBadge.vue';
 import WeightDisplay from '@/components/WeightDisplay.vue';
+import { evaluateExchangeRateFreshness } from '@/lib/exchangeRateFreshness';
 import { formatKg, formatMoney, formatShortDate, formatTime, normalizeDecimal } from '@/lib/format';
 import { clonePlain, offlineDb } from '@/lib/offlineDb';
 import {
@@ -99,6 +100,8 @@ const cart = ref<CartLine[]>([]);
 const selectedCustomer = ref<PosCustomer | null>(null);
 const customerSheetOpen = ref(false);
 const customerSearch = ref('');
+const remoteCustomers = ref<PosCustomer[]>([]);
+let customerSearchTimer: ReturnType<typeof setTimeout> | null = null;
 const newCustomerForm = ref<{
     type: CustomerTypeCode;
     document_id: string;
@@ -178,29 +181,35 @@ const deferredInstallPrompt = ref<BeforeInstallPromptEvent | null>(null);
 const cashierName = computed(() => props.auth?.user?.name ?? 'Cajero');
 
 const effectiveRate = computed(() => snapshot.value.exchange_rate?.rate ?? '0.00');
-const isRateStaleOffline = computed(() => {
-    if (isOnline.value || !snapshot.value.exchange_rate?.date) {
-        return false;
-    }
-    const todayCaracas = new Intl.DateTimeFormat('en-CA', {
-        timeZone: 'America/Caracas',
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-    }).format(new Date());
+const canManageRates = computed(() => Boolean(snapshot.value.permissions?.can_manage_rates));
 
-    return snapshot.value.exchange_rate.date !== todayCaracas;
-});
+const rateFreshness = computed(() => evaluateExchangeRateFreshness(snapshot.value.exchange_rate));
+const isRateStale = computed(() => rateFreshness.value.status === 'stale');
+const isRateMissing = computed(() => rateFreshness.value.status === 'missing');
 
 const rateChipLabel = computed(() => {
     if (!snapshot.value.exchange_rate) {
         return 'Sin tasa BCV';
     }
     const formatted = formatMoney(snapshot.value.exchange_rate.rate);
-    if (isRateStaleOffline.value) {
-        return `Tasa del ${formatShortDate(snapshot.value.exchange_rate.date)} · ${formatted}`;
+    if (isRateStale.value) {
+        return `Tasa BCV del ${formatShortDate(snapshot.value.exchange_rate.date)}: ${formatted}`;
     }
     return `Tasa BCV ${formatted}`;
+});
+
+const staleRateMessage = computed(() => {
+    if (isRateMissing.value) {
+        return canManageRates.value
+            ? 'No hay tasa BCV registrada. Regístrala manualmente para poder cobrar.'
+            : 'No hay tasa BCV registrada. Avisa a administración para registrarla.';
+    }
+
+    const period = rateFreshness.value.isWeekend ? 'del viernes' : 'para hoy';
+
+    return canManageRates.value
+        ? `No hay tasa BCV ${period}. Regístrala manualmente.`
+        : `No hay tasa BCV ${period}. Avisa a administración para actualizarla.`;
 });
 
 function resolvePrice(product: PosProduct, list: PriceListCode) {
@@ -567,9 +576,52 @@ const filteredCustomers = computed(() => {
     if (!q) {
         return snapshot.value.customers.slice(0, 25);
     }
-    return snapshot.value.customers
-        .filter((c) => c.name.toLowerCase().includes(q) || c.document_id.toLowerCase().includes(q))
-        .slice(0, 25);
+
+    const local = snapshot.value.customers.filter(
+        (c) => c.name.toLowerCase().includes(q) || c.document_id.toLowerCase().includes(q),
+    );
+    const seen = new Set(local.map((c) => c.id));
+    const merged = [...local];
+
+    for (const remote of remoteCustomers.value) {
+        if (!seen.has(remote.id)) {
+            seen.add(remote.id);
+            merged.push(remote);
+        }
+    }
+
+    return merged.slice(0, 25);
+});
+
+watch(customerSearch, (raw) => {
+    if (customerSearchTimer !== null) {
+        clearTimeout(customerSearchTimer);
+        customerSearchTimer = null;
+    }
+
+    const q = raw.trim();
+    if (!isOnline.value || q.length < 2) {
+        remoteCustomers.value = [];
+        return;
+    }
+
+    customerSearchTimer = setTimeout(async () => {
+        try {
+            const res = await fetch(`/pos/customers/search?q=${encodeURIComponent(q)}`, {
+                credentials: 'same-origin',
+                headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+            });
+            if (!res.ok) {
+                return;
+            }
+            const body = (await res.json()) as { customers?: PosCustomer[] };
+            if (customerSearch.value.trim() === q) {
+                remoteCustomers.value = body.customers ?? [];
+            }
+        } catch {
+            // Si falla la red, el POS conserva el filtro local sin interrumpir al cajero.
+        }
+    }, 250);
 });
 
 const bottomNavItems = computed<BottomNavItem[]>(() => [
@@ -784,12 +836,25 @@ async function submitQuickCustomer(): Promise<void> {
         return;
     }
 
+    const normalizedDoc = doc.toUpperCase();
+    const isTaxpayer = newCustomerForm.value.type === 'taxpayer';
+    const validDoc = isTaxpayer
+        ? /^[JVEGPC]-?\d{8}-?\d$/.test(normalizedDoc)
+        : /^[VEP]-?\d{5,10}$/.test(normalizedDoc);
+
+    if (!validDoc) {
+        customerError.value = isTaxpayer
+            ? 'RIF inválido. Use el formato J-12345678-9.'
+            : 'Cédula inválida. Use el formato V-12345678.';
+        return;
+    }
+
     if (!isOnline.value) {
         // Sin conexión: adjunta datos locales temporales; el servidor hace firstOrCreate al sincronizar.
         const localCustomer: PosCustomer = {
             id: -Date.now(),
             type: newCustomerForm.value.type,
-            document_id: doc.toUpperCase(),
+            document_id: normalizedDoc,
             name,
             phone: newCustomerForm.value.phone.trim() || null,
             address: newCustomerForm.value.address.trim() || null,
@@ -1173,6 +1238,18 @@ async function attachDeferredInvoice(): Promise<void> {
             ...currentReceipt.value,
             fiscal_document: body.fiscal_document,
         };
+        const updatedSaleId = currentReceipt.value.id;
+        snapshot.value.session_sales = snapshot.value.session_sales.map((sale) =>
+            sale.id === updatedSaleId ? { ...sale, fiscal_document: body.fiscal_document } : sale,
+        );
+        if (!snapshot.value.used_invoice_numbers.includes(inv)) {
+            snapshot.value.used_invoice_numbers.push(inv);
+        }
+        snapshot.value.used_control_numbers ??= [];
+        if (!snapshot.value.used_control_numbers.includes(ctrl)) {
+            snapshot.value.used_control_numbers.push(ctrl);
+        }
+        await offlineDb.saveSnapshot(snapshot.value);
         attachInvoiceOpen.value = false;
         attachInvoiceNumber.value = '';
         attachControlNumber.value = '';
@@ -1399,6 +1476,23 @@ async function runSync(): Promise<void> {
     }
 }
 
+async function discardPendingError(clientUuid: string): Promise<void> {
+    const removed = await syncManager.discardFailedItem(clientUuid);
+    if (!removed) {
+        return;
+    }
+    pendingQueue.value = await syncManager.getPending();
+    setFeedback('warning', 'Venta rechazada descartada de la cola local.');
+}
+
+function selectCustomerFromList(customer: PosCustomer): void {
+    if (!snapshot.value.customers.some((existing) => existing.id === customer.id)) {
+        snapshot.value.customers.unshift(customer);
+    }
+    selectedCustomer.value = customer;
+    customerSheetOpen.value = false;
+}
+
 function handleOnline(): void {
     isOnline.value = true;
     void runSync();
@@ -1565,9 +1659,22 @@ onUnmounted(() => {
 
                 <div class="flex flex-wrap items-center gap-2">
                     <span
+                        data-testid="pos-rate-chip"
                         class="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold tabular-nums"
-                        :class="isRateStaleOffline ? 'bg-warning-soft text-warning' : 'bg-white/15 text-white'"
+                        :class="
+                            isRateMissing
+                                ? 'bg-brand-soft text-brand'
+                                : isRateStale
+                                    ? 'bg-warning-soft text-warning'
+                                    : 'bg-white/15 text-white'
+                        "
                     >
+                        <span
+                            v-if="isRateMissing || isRateStale"
+                            class="h-2 w-2 shrink-0 rounded-full"
+                            :class="isRateMissing ? 'bg-brand' : 'bg-warning'"
+                            aria-hidden="true"
+                        />
                         {{ rateChipLabel }}
                     </span>
 
@@ -1642,6 +1749,33 @@ onUnmounted(() => {
 
         <!-- Contenido principal -->
         <main class="mx-auto max-w-7xl px-4 pb-28 pt-4 sm:px-6 lg:pb-8">
+            <AppNotice
+                v-if="isRateStale || isRateMissing"
+                data-testid="pos-stale-rate-banner"
+                :tone="isRateMissing ? 'error' : 'warning'"
+                class="mb-4"
+            >
+                <span class="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                    <span class="inline-flex items-center gap-1.5 rounded-full bg-surface/80 px-2.5 py-0.5 text-xs font-bold tabular-nums">
+                        <span
+                            class="h-2 w-2 shrink-0 rounded-full"
+                            :class="isRateMissing ? 'bg-brand' : 'bg-warning'"
+                            aria-hidden="true"
+                        />
+                        {{ rateChipLabel }}
+                    </span>
+                    <span>{{ staleRateMessage }}</span>
+                    <a
+                        v-if="canManageRates && isOnline"
+                        href="/admin/exchange-rates"
+                        data-testid="pos-register-rate-link"
+                        class="font-bold underline decoration-2 underline-offset-2"
+                    >
+                        Registrar tasa manual
+                    </a>
+                </span>
+            </AppNotice>
+
             <AppNotice
                 v-if="feedbackNotice"
                 :tone="feedbackNotice.tone"
@@ -2152,10 +2286,6 @@ onUnmounted(() => {
                             />
                         </div>
 
-                        <AppNotice v-if="paymentError" tone="error" class="mt-3">
-                            {{ paymentError }}
-                        </AppNotice>
-
                         <div class="mt-3">
                             <AppButton variant="primary" size="md" block @click="addDraftPayment">
                                 Agregar pago
@@ -2310,6 +2440,9 @@ onUnmounted(() => {
 
                 <!-- Barra fija inferior de confirmación -->
                 <StickyActionBar>
+                    <template v-if="paymentError" #notice>
+                        <AppNotice tone="error">{{ paymentError }}</AppNotice>
+                    </template>
                     <AppButton
                         :variant="exceedsCreditLimit ? 'primary' : 'accent'"
                         size="lg"
@@ -2418,6 +2551,24 @@ onUnmounted(() => {
                                     "
                                 >
                                     Ver
+                                </AppButton>
+                                <AppButton
+                                    v-if="item.status === 'error' && isOnline"
+                                    variant="neutral"
+                                    size="md"
+                                    data-testid="retry-offline-sale"
+                                    @click="runSync()"
+                                >
+                                    Reintentar
+                                </AppButton>
+                                <AppButton
+                                    v-if="item.status === 'error'"
+                                    variant="danger"
+                                    size="md"
+                                    data-testid="discard-offline-sale"
+                                    @click="discardPendingError(item.client_uuid)"
+                                >
+                                    Descartar
                                 </AppButton>
                             </div>
                         </li>
@@ -2675,10 +2826,7 @@ onUnmounted(() => {
                         <button
                             type="button"
                             class="flex w-full items-center justify-between px-3.5 py-2.5 text-left text-sm hover:bg-canvas"
-                            @click="
-                                selectedCustomer = c;
-                                customerSheetOpen = false;
-                            "
+                            @click="selectCustomerFromList(c)"
                         >
                             <span class="font-semibold text-ink">{{ c.name }}</span>
                             <span class="text-xs text-ink-muted tabular-nums">{{ c.document_id }}</span>

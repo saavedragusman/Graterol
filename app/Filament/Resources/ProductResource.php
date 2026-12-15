@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources;
 
+use App\Domain\Catalog\Actions\DeleteProductAction;
+use App\Domain\Catalog\Actions\OptimizeProductImageAction;
+use App\Domain\Catalog\Guards\ProductHistory;
 use App\Domain\Catalog\Models\Product;
 use App\Domain\Catalog\PriceList;
 use App\Domain\Catalog\ProductCategory;
@@ -17,20 +20,26 @@ use App\Filament\Resources\ProductResource\Pages\ListProducts;
 use App\Support\Formatting\EsVeNumberFormatter;
 use App\Support\ValueObjects\Money;
 use BackedEnum;
+use Filament\Actions\DeleteAction;
 use Filament\Actions\EditAction;
+use Filament\Forms\Components\BaseFileUpload;
 use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
+use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
+use Filament\Support\Exceptions\Halt;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\ImageColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
+use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
+use RuntimeException;
 use UnitEnum;
 
 /**
@@ -106,14 +115,23 @@ class ProductResource extends Resource
                 FileUpload::make('image_path')
                     ->label('Imagen de referencia (POS)')
                     ->image()
+                    ->acceptedFileTypes(['image/jpeg', 'image/png', 'image/webp', 'image/gif'])
                     ->disk('public')
                     ->directory(Product::IMAGE_DIRECTORY)
                     ->visibility('public')
-                    ->maxSize(2048)
-                    ->imageResizeMode('cover')
-                    ->imageCropAspectRatio('4:3')
+                    ->maxSize(2560)
+                    ->automaticallyResizeImagesMode('cover')
+                    ->automaticallyResizeImagesToWidth((string) OptimizeProductImageAction::TARGET_SIZE)
+                    ->automaticallyResizeImagesToHeight((string) OptimizeProductImageAction::TARGET_SIZE)
+                    ->saveUploadedFileUsing(
+                        static fn (BaseFileUpload $component, TemporaryUploadedFile $file): string => (new OptimizeProductImageAction)->execute(
+                            $file,
+                            $component->getDiskName(),
+                            $component->getDirectory() ?? Product::IMAGE_DIRECTORY,
+                        ),
+                    )
                     ->columnSpanFull()
-                    ->helperText('Opcional: foto visible en las tarjetas del punto de venta (máx. 2 MB).'),
+                    ->helperText('Opcional: foto del producto (máx. 2,5 MB). Se optimiza automáticamente a 600×600 en WebP.'),
                 Toggle::make('active')->label('Activo')->default(true)->visibleOn('edit'),
             ]),
             Section::make('Precios')
@@ -192,6 +210,24 @@ class ProductResource extends Resource
             ->defaultSort('name')
             ->recordActions([
                 EditAction::make()->visible(fn (Product $record): bool => static::canEdit($record)),
+                // C12: solo se puede eliminar un producto sin historial; si no, se desactiva.
+                DeleteAction::make()
+                    ->visible(fn (Product $record): bool => static::canDelete($record))
+                    ->disabled(fn (Product $record): bool => app(ProductHistory::class)->exists($record))
+                    ->tooltip(fn (Product $record): ?string => app(ProductHistory::class)->exists($record)
+                        ? 'Tiene historial: solo se puede desactivar.'
+                        : null)
+                    ->using(function (Product $record): bool {
+                        try {
+                            app(DeleteProductAction::class)->execute($record);
+                        } catch (RuntimeException $e) {
+                            Notification::make()->title('No se pudo eliminar el producto')->body($e->getMessage())->danger()->send();
+
+                            throw new Halt;
+                        }
+
+                        return true;
+                    }),
             ]);
     }
 

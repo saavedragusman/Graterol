@@ -1,31 +1,10 @@
-{{-- Inicio de la oficina (d-dashboard.html, DEC-03 A): saludo, accesos rápidos y resumen ejecutivo.
+{{-- Inicio de la oficina (d-dashboard.html, DEC-03 A): saludo, resumen ejecutivo y accesos rápidos.
      Solo tokens de docs/design.md §2 y §3: la vista no calcula nada (C5, C9); los importes, kg,
      porcentajes y barras llegan resueltos del servidor. Los bloques con cifras solo existen para
-     quien tiene permiso de reportes (C14). Responsive a 390 px: KPIs en una columna, tablas y
-     bandeja con desplazamiento horizontal. --}}
+     quien tiene permiso de reportes (C14). Responsive a 390 px: KPIs en una columna, accesos
+     rápidos en dos columnas (con la tarjeta del POS destacada en tono de marca), tablas y bandeja
+     con desplazamiento horizontal. --}}
 <x-filament-panels::page>
-    @if ($quickLinks !== [])
-        <section aria-label="Accesos rápidos" class="flex flex-col gap-3">
-            <h2 class="font-display text-base font-bold text-ink dark:text-white">Accesos rápidos</h2>
-            <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                @foreach ($quickLinks as $link)
-                    <a
-                        href="{{ $link['url'] }}"
-                        class="flex min-h-14 items-start gap-3 rounded-[1.25rem] bg-surface p-4 ring-1 ring-line transition-colors hover:bg-canvas dark:bg-gray-900 dark:ring-white/10 dark:hover:bg-white/5"
-                    >
-                        <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-[12px] bg-canvas text-brand dark:bg-white/10 dark:text-red-300">
-                            <x-filament::icon :icon="$link['icon']" class="h-5 w-5" />
-                        </span>
-                        <span class="flex min-w-0 flex-col gap-0.5">
-                            <strong class="text-sm font-semibold text-ink dark:text-white">{{ $link['label'] }}</strong>
-                            <span class="text-xs text-ink-muted dark:text-gray-400">{{ $link['description'] }}</span>
-                        </span>
-                    </a>
-                @endforeach
-            </div>
-        </section>
-    @endif
-
     @if ($executive !== null)
         @php
             $kpis = $this->getKpis($executive);
@@ -61,17 +40,17 @@
                     class="flex flex-col gap-4 rounded-[1.375rem] bg-surface p-5 ring-1 ring-line dark:bg-gray-900 dark:ring-white/10"
                 >
                     <div class="flex flex-wrap items-center justify-between gap-3">
-                        <h2 class="font-display text-base font-bold text-ink dark:text-white">Ventas · últimos 14 días</h2>
-                        <div class="flex flex-wrap gap-1.5" role="group" aria-label="Métrica del gráfico">
+                        <h2 class="font-display text-lg font-bold text-ink dark:text-white">Ventas · últimos 14 días</h2>
+                        <div class="inline-flex items-center gap-1 rounded-xl bg-canvas p-1 dark:bg-gray-800" role="group" aria-label="Métrica del gráfico">
                             @foreach ($this->chartMetricOptions() as $option)
                                 <button
                                     type="button"
                                     wire:click="setChartMetric('{{ $option['value'] }}')"
                                     aria-pressed="{{ $this->chartMetric === $option['value'] ? 'true' : 'false' }}"
                                     @class([
-                                        'inline-flex min-h-10 items-center rounded-full px-3.5 py-2 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand',
-                                        'bg-brand font-semibold text-white' => $this->chartMetric === $option['value'],
-                                        'bg-canvas font-semibold text-ink ring-1 ring-line hover:bg-line-soft/60 dark:bg-gray-900 dark:text-gray-200 dark:ring-white/10' => $this->chartMetric !== $option['value'],
+                                        'inline-flex min-h-9 cursor-pointer items-center rounded-[9px] px-3.5 py-1.5 text-xs transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand sm:text-sm',
+                                        'bg-surface font-bold text-ink shadow-xs dark:bg-gray-900 dark:text-white' => $this->chartMetric === $option['value'],
+                                        'bg-transparent font-semibold text-ink-muted hover:text-ink dark:text-gray-400 dark:hover:text-white' => $this->chartMetric !== $option['value'],
                                     ])
                                 >{{ $option['label'] }}</button>
                             @endforeach
@@ -82,7 +61,7 @@
                         'bars' => $bars,
                         'ariaLabel' => 'Ventas de los últimos 14 días con la métrica elegida',
                         'tone' => 'brand',
-                        'height' => 'h-32',
+                        'height' => 'h-48 sm:h-52',
                     ])
 
                     @if (! $hasSales)
@@ -149,12 +128,18 @@
                                                 {{ \App\Support\ValueObjects\Money::display($row['margin_usd'], 'USD') }}
                                             </td>
                                             <td class="px-5 py-3">
-                                                <div class="flex items-center gap-2">
-                                                    <svg viewBox="0 0 100 8" preserveAspectRatio="none" role="img" aria-label="Margen {{ $row['margin_percent'] === null ? 'sin ingreso' : $this->decimalLabel($row['margin_percent'], 2).' por ciento' }}" class="h-2 w-16 text-brand dark:text-red-300">
-                                                        <rect x="0" y="0" width="100" height="8" rx="4" fill="currentColor" opacity="0.15" />
-                                                        <rect x="0" y="0" width="{{ $row['margin_bar'] }}" height="8" rx="4" fill="currentColor" />
-                                                    </svg>
-                                                    <strong class="text-ink dark:text-white">
+                                                <div class="flex items-center gap-2.5">
+                                                    <div
+                                                        role="img"
+                                                        aria-label="Margen {{ $row['margin_percent'] === null ? 'sin ingreso' : $this->decimalLabel($row['margin_percent'], 2).' por ciento' }}"
+                                                        class="h-2 w-20 overflow-hidden rounded-full bg-line-soft dark:bg-white/10"
+                                                    >
+                                                        <div
+                                                            class="h-full rounded-full bg-brand transition-all duration-300 dark:bg-red-400"
+                                                            style="width: {{ max(0, min(100, (int) $row['margin_bar'])) }}%"
+                                                        ></div>
+                                                    </div>
+                                                    <strong class="w-14 text-end text-ink dark:text-white">
                                                         {{ $row['margin_percent'] === null ? '—' : $this->decimalLabel($row['margin_percent'], 2).' %' }}
                                                     </strong>
                                                 </div>
@@ -214,44 +199,78 @@
                         <p class="text-sm text-ink-muted dark:text-gray-400">Sin cobros registrados hoy.</p>
                     @else
                         @php
-                            $palette = ['text-brand dark:text-red-300', 'text-accent', 'text-brand-strong dark:text-red-200', 'text-chart-neutral dark:text-gray-400'];
-                            $offset = 0;
+                            $bgPalette = ['bg-brand dark:bg-red-400', 'bg-accent', 'bg-brand-strong dark:bg-red-300', 'bg-chart-neutral dark:bg-gray-400'];
                         @endphp
-                        <svg
-                            viewBox="0 0 100 4"
-                            preserveAspectRatio="none"
-                            role="img"
-                            aria-label="Cobrado de hoy por método: {{ collect($shares)->map(fn (array $share): string => $share['name'].' '.$share['percent'].' %')->implode(', ') }}"
-                            class="h-3.5 w-full"
+                        <div
+                            x-data="{ activeShare: null }"
+                            @mouseleave="activeShare = null"
+                            @keydown.escape.window="activeShare = null"
+                            class="flex flex-col gap-3"
                         >
-                            @foreach ($shares as $index => $share)
-                                <rect
-                                    x="{{ $offset }}"
-                                    y="0"
-                                    width="{{ $share['percent'] }}"
-                                    height="4"
-                                    rx="2"
-                                    fill="currentColor"
-                                    @class([$palette[$index % 4]])
-                                />
-                                @php $offset += $share['percent']; @endphp
-                            @endforeach
-                        </svg>
+                            <div
+                                role="img"
+                                aria-label="Cobrado de hoy por método: {{ collect($shares)->map(fn (array $share): string => $share['name'].' '.$share['percent'].' %')->implode(', ') }}"
+                                class="relative flex h-3.5 w-full items-center gap-0.5"
+                            >
+                                @foreach ($shares as $index => $share)
+                                    @if ($share['percent'] > 0)
+                                        <button
+                                            type="button"
+                                            @mouseenter="activeShare = {{ $index }}"
+                                            @focus="activeShare = {{ $index }}"
+                                            @blur="if (activeShare === {{ $index }}) activeShare = null"
+                                            @click="activeShare = activeShare === {{ $index }} ? null : {{ $index }}"
+                                            aria-label="{{ $share['name'] }}: {{ $share['percent'] }} % ({{ $share['amount'] }})"
+                                            style="width: {{ $share['percent'] }}%;"
+                                            @class([
+                                                'relative h-full cursor-pointer rounded-full transition-all duration-200 focus:outline-none',
+                                                $bgPalette[$index % 4],
+                                            ])
+                                            :class="activeShare === {{ $index }} ? 'scale-y-125 brightness-110 z-20' : (activeShare !== null ? 'opacity-55' : '')"
+                                        >
+                                            <div
+                                                x-show="activeShare === {{ $index }}"
+                                                x-cloak
+                                                x-transition:enter="transition ease-out duration-150"
+                                                x-transition:enter-start="opacity-0 translate-y-1 scale-95"
+                                                x-transition:enter-end="opacity-100 translate-y-0 scale-100"
+                                                x-transition:leave="transition ease-in duration-100"
+                                                x-transition:leave-start="opacity-100 translate-y-0 scale-100"
+                                                x-transition:leave-end="opacity-0 translate-y-1 scale-95"
+                                                class="pointer-events-none absolute bottom-full left-1/2 z-30 mb-2 -translate-x-1/2 whitespace-nowrap rounded-xl bg-brand-night px-3 py-2 text-left text-white shadow-lg ring-1 ring-white/10 dark:bg-gray-800"
+                                            >
+                                                <span class="block text-[11px] font-medium text-white/70">{{ $share['name'] }} · {{ $share['percent'] }} %</span>
+                                                <span class="block font-display text-sm font-bold leading-tight tabular-nums text-white">{{ $share['amount'] }}</span>
+                                                <span aria-hidden="true" class="absolute -bottom-1 left-1/2 h-2 w-2 -translate-x-1/2 rotate-45 bg-brand-night dark:bg-gray-800"></span>
+                                            </div>
+                                        </button>
+                                    @endif
+                                @endforeach
+                            </div>
 
-                        <ul class="flex flex-col gap-2 text-sm tabular-nums">
-                            @foreach ($shares as $index => $share)
-                                <li class="flex items-center gap-2">
-                                    <span @class(['h-2.5 w-2.5 shrink-0 rounded-[3px] bg-current', $palette[$index % 4]])></span>
-                                    <span class="flex-1 text-ink dark:text-white">{{ $share['name'] }}</span>
-                                    <strong class="text-end text-ink dark:text-white">
-                                        {{ $share['amount'] }}
-                                        @if ($share['currency'] !== 'USD')
-                                            <span class="block text-xs font-semibold text-ink-muted dark:text-gray-400">{{ $share['equivalent'] }}</span>
-                                        @endif
-                                    </strong>
-                                </li>
-                            @endforeach
-                        </ul>
+                            <ul class="flex flex-col gap-1.5 text-sm tabular-nums">
+                                @foreach ($shares as $index => $share)
+                                    <li
+                                        @mouseenter="activeShare = {{ $index }}"
+                                        @mouseleave="activeShare = null"
+                                        class="flex items-center gap-2 rounded-lg px-1.5 py-1 transition-colors"
+                                        :class="activeShare === {{ $index }} ? 'bg-canvas dark:bg-white/5' : ''"
+                                    >
+                                        <span @class(['h-2.5 w-2.5 shrink-0 rounded-[3px]', $bgPalette[$index % 4]])></span>
+                                        <span class="flex-1 text-ink dark:text-white">
+                                            {{ $share['name'] }}
+                                            <span class="ml-1 text-xs font-medium text-ink-muted dark:text-gray-400">{{ $share['percent'] }} %</span>
+                                        </span>
+                                        <strong class="text-end text-ink dark:text-white">
+                                            {{ $share['amount'] }}
+                                            @if ($share['currency'] !== 'USD')
+                                                <span class="block text-xs font-semibold text-ink-muted dark:text-gray-400">{{ $share['equivalent'] }}</span>
+                                            @endif
+                                        </strong>
+                                    </li>
+                                @endforeach
+                            </ul>
+                        </div>
                     @endif
                 </section>
 
@@ -294,5 +313,52 @@
                 </section>
             </div>
         </div>
+    @endif
+
+    @if ($quickLinks !== [])
+        <section aria-label="Accesos rápidos" class="flex flex-col gap-3">
+            <h2 class="font-display text-base font-bold text-ink dark:text-white">Accesos rápidos</h2>
+            {{-- Dos columnas desde móvil (tarjetas de ~165 px a 390 px) y cuatro en escritorio. --}}
+            <div class="grid grid-cols-2 gap-3 xl:grid-cols-4">
+                @foreach ($quickLinks as $link)
+                    @php($featured = $link['featured'] ?? false)
+                    <a
+                        href="{{ $link['url'] }}"
+                        @class([
+                            'flex min-h-14 flex-col items-start gap-2 rounded-[1.25rem] p-3 ring-1 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand sm:flex-row sm:items-start sm:gap-3 sm:p-4',
+                            'bg-brand text-white ring-brand hover:bg-brand-strong dark:bg-brand dark:ring-brand dark:hover:bg-brand-strong' => $featured,
+                            'bg-surface ring-line hover:bg-canvas dark:bg-gray-900 dark:ring-white/10 dark:hover:bg-white/5' => ! $featured,
+                        ])
+                    >
+                        <span @class([
+                            'flex h-10 w-10 shrink-0 items-center justify-center rounded-[12px]',
+                            'bg-white/15 text-white' => $featured,
+                            'bg-canvas text-brand dark:bg-white/10 dark:text-red-300' => ! $featured,
+                        ])>
+                            <x-filament::icon :icon="$link['icon']" class="h-5 w-5" />
+                        </span>
+                        <span class="flex min-w-0 flex-1 flex-col gap-0.5">
+                            <span class="flex min-w-0 items-center justify-between gap-2">
+                                <strong @class([
+                                    'text-sm font-semibold',
+                                    'text-white' => $featured,
+                                    'text-ink dark:text-white' => ! $featured,
+                                ])>{{ $link['label'] }}</strong>
+                                @if (! empty($link['badge']))
+                                    <span class="inline-flex items-center rounded-full bg-warning-soft px-2 py-0.5 text-xs font-bold tabular-nums text-warning dark:bg-amber-950/60 dark:text-amber-200">
+                                        {{ $link['badge'] }}
+                                    </span>
+                                @endif
+                            </span>
+                            <span @class([
+                                'text-xs',
+                                'text-white/85' => $featured,
+                                'text-ink-muted dark:text-gray-400' => ! $featured,
+                            ])>{{ $link['description'] }}</span>
+                        </span>
+                    </a>
+                @endforeach
+            </div>
+        </section>
     @endif
 </x-filament-panels::page>

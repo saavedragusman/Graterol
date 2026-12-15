@@ -65,10 +65,10 @@ it('selects a lot from the table row and shows its movements newest first [BR-14
     invScreenExpectInOrder($component, ['Kardex · L-0007', 'Costilla de cerdo', 'Costo Bs 4,65 /kg']);
     // Más nuevo primero, con signo, saldo corrido y hora de Caracas.
     invScreenExpectInOrder($component, [
-        'Ajuste por conteo', '22/11/2026 9:00 a. m.', 'Conteo C-0007', '+0,500', 'Saldo 15,900',
-        'Merma por deshidratación', '21/11/2026 11:00 a. m.', '-1,200', 'Saldo 15,400',
-        'Salida por venta', '20/11/2026 10:30 p. m.', '-3,400', 'Saldo 16,600',
-        'Entrada por compra', '01/11/2026 8:00 a. m.', '+20,000', 'Saldo 20,000',
+        'Ajuste por conteo', '22/11/2026 9:00 a. m.', 'Conteo C-0007', '+0,50', 'Saldo 15,90',
+        'Merma por deshidratación', '21/11/2026 11:00 a. m.', '-1,20', 'Saldo 15,40',
+        'Salida por venta', '20/11/2026 10:30 p. m.', '-3,40', 'Saldo 16,60',
+        'Entrada por compra', '01/11/2026 8:00 a. m.', '+20,00', 'Saldo 20,00',
     ]);
     expect(invScreenVisibleText($component))
         ->toContain('Los movimientos no se editan ni se borran: un error se corrige con un movimiento inverso.');
@@ -100,8 +100,8 @@ it('shows one row per movement with the icon and tone of its type [C10]', functi
     expect(array_column($kardex['rows'], 'label'))->toBe(['Ajuste por conteo', 'Merma por deshidratación', 'Salida por venta', 'Entrada por compra'])
         ->and(array_column($kardex['rows'], 'icon'))->toBe(['heroicon-o-scale', 'heroicon-o-fire', 'heroicon-o-shopping-cart', 'heroicon-o-arrow-down-tray'])
         ->and(array_column($kardex['rows'], 'tone'))->toBe(['accent', 'warning', 'neutral', 'success'])
-        ->and(array_column($kardex['rows'], 'quantity'))->toBe(['+0,500', '-1,200', '-3,400', '+20,000'])
-        ->and(array_column($kardex['rows'], 'running_balance'))->toBe(['15,900', '15,400', '16,600', '20,000']);
+        ->and(array_column($kardex['rows'], 'quantity'))->toBe(['+0,50', '-1,20', '-3,40', '+20,00'])
+        ->and(array_column($kardex['rows'], 'running_balance'))->toBe(['15,90', '15,40', '16,60', '20,00']);
 });
 
 it('names the butchery origin of the lot and the reference of its movements [BR-14]', function () {
@@ -131,7 +131,7 @@ it('keeps the kardex of a lot that already left the table [BR-14]', function () 
     $lots = invScreenScenario();
 
     $component = Livewire::test(Inventory::class)->set('selectedBatchId', $lots['f']->id);
-    invScreenExpectInOrder($component, ['Kardex · L-0006', 'Saldo', '0,000 kg']);
+    invScreenExpectInOrder($component, ['Kardex · L-0006', 'Saldo', '0,00 kg']);
 });
 
 it('denies selecting a lot without inventory.view and ignores a tampered id [C14]', function () {

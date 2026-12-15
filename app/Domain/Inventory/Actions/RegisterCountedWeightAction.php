@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Domain\Inventory\Actions;
 
+use App\Domain\Catalog\Unit;
 use App\Domain\Inventory\Models\Batch;
 use App\Domain\Inventory\Models\InventoryCount;
 use App\Domain\Inventory\Models\InventoryCountLine;
@@ -49,7 +50,11 @@ class RegisterCountedWeightAction
                 throw new RuntimeException("El conteo {$count->code} ya no es un borrador: no se puede pesar.");
             }
 
-            $batch = Batch::query()->whereKey($line->batch_id)->lockForUpdate()->firstOrFail();
+            $batch = Batch::query()->with('product:id,unit')->whereKey($line->batch_id)->lockForUpdate()->firstOrFail();
+
+            if ($batch->product?->unit === Unit::Piece && ! str_ends_with((string) $counted, '.000')) {
+                throw new InvalidArgumentException('Para productos por pieza la cantidad debe ser entera.');
+            }
 
             $system = new Number($this->stock->forBatchLocked($batch->id));
 

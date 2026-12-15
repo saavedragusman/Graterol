@@ -74,14 +74,14 @@ class InventoryCountResource extends Resource
     }
 
     /**
-     * Ids de los lotes con saldo > 0, en orden de id (el de `activeBatches`): estado por
-     * defecto del selector (BR-16: se cuentan todos los lotes con saldo).
+     * Ids de los lotes con saldo ≠ 0 (incluidos negativos por BR-17), en orden de id:
+     * estado por defecto del selector (BR-16: se cuentan todos los lotes con saldo o ajuste pendiente).
      *
      * @return list<int>
      */
     public static function countableBatchIds(): array
     {
-        return app(StockBalance::class)->activeBatches()
+        return app(StockBalance::class)->countableBatches()
             ->pluck('id')
             ->map(fn ($id): int => (int) $id)
             ->values()

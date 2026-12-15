@@ -537,7 +537,11 @@ final class DashboardSummaryQuery
      */
     private function decimalLabel(string $value, int $scale): string
     {
-        return EsVeNumberFormatter::format((string) DecimalScale::round($value, $scale), $scale);
+        $rounded = (string) DecimalScale::round($value, $scale);
+
+        return $scale === 3
+            ? EsVeNumberFormatter::formatKg($rounded)
+            : EsVeNumberFormatter::format($rounded, $scale);
     }
 
     /**

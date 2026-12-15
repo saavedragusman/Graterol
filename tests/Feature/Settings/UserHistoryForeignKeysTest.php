@@ -26,7 +26,7 @@ it('lists every foreign key to users except role_user [S4]', function () {
 
     $found = [];
     foreach ($rows as $row) {
-        if ($row->table_name === 'role_user') {
+        if (in_array($row->table_name, ['role_user', 'push_subscriptions'], true)) {
             continue;
         }
         $found[] = $row->table_name.'.'.$row->column_name;

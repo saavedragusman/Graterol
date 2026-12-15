@@ -28,6 +28,18 @@ export interface SyncBatchSummary {
 
 export type SyncTransport = (sales: PendingOfflineSalePayload[]) => Promise<SyncItemResult[]>;
 
+export const MAX_SYNC_BATCH_SIZE = 50;
+
+export class SyncHttpError extends Error {
+    public readonly status: number;
+
+    constructor(status: number, message: string) {
+        super(message);
+        this.name = 'SyncHttpError';
+        this.status = status;
+    }
+}
+
 export function generateClientUuid(): string {
     if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
         return crypto.randomUUID();
@@ -67,7 +79,16 @@ export async function defaultSyncTransport(sales: PendingOfflineSalePayload[]): 
     });
 
     if (!response.ok) {
-        throw new Error(`Error al sincronizar (${response.status}).`);
+        let message = `Error al sincronizar (${response.status}).`;
+        try {
+            const errorBody = (await response.json()) as { message?: string };
+            if (typeof errorBody.message === 'string' && errorBody.message.trim() !== '') {
+                message = errorBody.message;
+            }
+        } catch {
+            // Respuesta no JSON; conserva mensaje genérico con estado HTTP.
+        }
+        throw new SyncHttpError(response.status, message);
     }
 
     const body = (await response.json()) as { results?: SyncItemResult[] };
@@ -124,52 +145,68 @@ export function createSyncManager(
 
         syncing = true;
         try {
-            const results = await transport(queue.map((item) => item.payload));
-            const byUuid = new Map(results.map((r) => [r.client_uuid, r]));
-
+            const allResults: SyncItemResult[] = [];
             let synced = 0;
             let duplicates = 0;
             let failed = 0;
             let discrepancies = 0;
 
-            for (const item of queue) {
-                const outcome = byUuid.get(item.client_uuid);
-                if (!outcome) {
-                    failed += 1;
-                    await db.updateQueueItem({
-                        ...item,
-                        status: 'error',
-                        attempts: item.attempts + 1,
-                        last_error: 'Sin respuesta del servidor para esta venta.',
-                    });
-                    continue;
-                }
+            for (let offset = 0; offset < queue.length; offset += MAX_SYNC_BATCH_SIZE) {
+                const chunk = queue.slice(offset, offset + MAX_SYNC_BATCH_SIZE);
+                const chunkResults = await sendChunkWithIsolation(chunk, transport);
+                allResults.push(...chunkResults);
 
-                if (outcome.status === 'synced' || outcome.status === 'duplicate') {
-                    await db.removeQueueItem(item.client_uuid);
-                    if (outcome.status === 'synced') {
-                        synced += 1;
+                const byUuid = new Map(chunkResults.map((r) => [r.client_uuid, r]));
+
+                for (const item of chunk) {
+                    const outcome = byUuid.get(item.client_uuid);
+                    if (!outcome) {
+                        failed += 1;
+                        await db.updateQueueItem({
+                            ...item,
+                            status: 'error',
+                            attempts: item.attempts + 1,
+                            last_error: 'Sin respuesta del servidor para esta venta.',
+                        });
+                        continue;
+                    }
+
+                    if (outcome.status === 'synced' || outcome.status === 'duplicate') {
+                        await db.removeQueueItem(item.client_uuid);
+                        if (outcome.status === 'synced') {
+                            synced += 1;
+                        } else {
+                            duplicates += 1;
+                        }
+                        if (outcome.has_sync_discrepancy) {
+                            discrepancies += 1;
+                        }
                     } else {
-                        duplicates += 1;
+                        failed += 1;
+                        await db.updateQueueItem({
+                            ...item,
+                            status: 'error',
+                            attempts: item.attempts + 1,
+                            last_error: outcome.error ?? 'Error desconocido al sincronizar.',
+                        });
                     }
-                    if (outcome.has_sync_discrepancy) {
-                        discrepancies += 1;
-                    }
-                } else {
-                    failed += 1;
-                    await db.updateQueueItem({
-                        ...item,
-                        status: 'error',
-                        attempts: item.attempts + 1,
-                        last_error: outcome.error ?? 'Error desconocido al sincronizar.',
-                    });
                 }
             }
 
-            return { synced, duplicates, failed, discrepancies, results };
+            return { synced, duplicates, failed, discrepancies, results: allResults };
         } finally {
             syncing = false;
         }
+    }
+
+    async function discardFailedItem(clientUuid: string): Promise<boolean> {
+        const items = await db.listQueue();
+        const target = items.find((item) => item.client_uuid === clientUuid);
+        if (!target || target.status !== 'error') {
+            return false;
+        }
+        await db.removeQueueItem(clientUuid);
+        return true;
     }
 
     return {
@@ -177,5 +214,50 @@ export function createSyncManager(
         getPending,
         hasInvoiceNumberInQueue,
         syncAll,
+        discardFailedItem,
     };
+}
+
+async function sendChunkWithIsolation(
+    chunk: OfflineQueueItem[],
+    transport: SyncTransport,
+): Promise<SyncItemResult[]> {
+    try {
+        return await transport(chunk.map((item) => item.payload));
+    } catch (error) {
+        if (!(error instanceof SyncHttpError) || error.status !== 422) {
+            throw error;
+        }
+
+        if (chunk.length === 1) {
+            return [
+                {
+                    client_uuid: chunk[0].client_uuid,
+                    status: 'error',
+                    error: error.message,
+                },
+            ];
+        }
+
+        // Un solo ítem inválido rechazó el lote completo con 422: aislamos uno por uno
+        // para que las ventas válidas sincronicen y solo las rechazadas queden en error.
+        const isolated: SyncItemResult[] = [];
+        for (const item of chunk) {
+            try {
+                const res = await transport([item.payload]);
+                isolated.push(...res);
+            } catch (singleError) {
+                if (singleError instanceof SyncHttpError && singleError.status === 422) {
+                    isolated.push({
+                        client_uuid: item.client_uuid,
+                        status: 'error',
+                        error: singleError.message,
+                    });
+                } else {
+                    throw singleError;
+                }
+            }
+        }
+        return isolated;
+    }
 }

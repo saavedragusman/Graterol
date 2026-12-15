@@ -249,6 +249,39 @@ it('syncs offline sales idempotently, recalculates server totals and records pri
         ->and($sale->sync_discrepancy_details['exchange_rate']['server'])->toBe('210.00');
 });
 
+it('preserves customer phone and address when syncing an offline sale [BR-26]', function () {
+    $cashier = User::factory()->create();
+    $cashier->roles()->attach(Role::where('name', 'cajero')->first());
+    [$exempt, , , , $session] = setupPosFixture($cashier);
+
+    $cashVes = PaymentMethod::where('code', 'cash_ves')->firstOrFail();
+    $uuid = (string) Str::uuid();
+
+    $this->actingAs($cashier)
+        ->postJson(route('pos.sales.sync'), [
+            'sales' => [[
+                'client_uuid' => $uuid,
+                'cash_session_id' => $session->id,
+                'customer' => [
+                    'type' => 'final_consumer',
+                    'document_id' => 'V-19555666',
+                    'name' => 'María Contacto',
+                    'phone' => '0414-5551234',
+                    'address' => 'Av. Bolívar, Valera',
+                ],
+                'lines' => [['product_id' => $exempt->id, 'quantity' => '1.000']],
+                'payments' => [['payment_method_id' => $cashVes->id, 'amount' => '800.00']],
+                'sold_at' => now()->subMinutes(5)->toIso8601String(),
+            ]],
+        ])
+        ->assertOk()
+        ->assertJsonPath('results.0.status', 'synced');
+
+    $sale = Sale::with('customer')->where('client_uuid', $uuid)->firstOrFail();
+    expect($sale->customer->phone)->toBe('0414-5551234')
+        ->and($sale->customer->address)->toBe('Av. Bolívar, Valera');
+});
+
 it('voids a sale restoring kardex and voiding fiscal document with audit log [BR-03][C10][C12][C15]', function () {
     $admin = User::factory()->create();
     $admin->roles()->attach(Role::where('is_system', true)->first());

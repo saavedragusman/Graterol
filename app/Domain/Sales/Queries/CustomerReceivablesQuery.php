@@ -58,6 +58,27 @@ class CustomerReceivablesQuery
     }
 
     /**
+     * BR-31 / C9 / DEC-11: monto máximo reintegrable en USD para una venta a crédito:
+     * total facturado menos devoluciones previas y abonos confirmados (recortado a >= 0).
+     * Evita volver a sumar el pago inicial cuando una devolución parcial previa ya lo
+     * consumió parcial o totalmente.
+     */
+    public function refundableForSale(Sale $sale): Money
+    {
+        if ($sale->payment_condition !== PaymentCondition::Credit || $sale->status !== SaleStatus::Confirmed) {
+            return Money::zero();
+        }
+
+        $saleTotalUsd = Money::fromString((string) $sale->total_usd);
+        $returnedUsd = $this->sumReturnsForSales([$sale->id])[$sale->id] ?? Money::zero();
+        $paidUsd = $this->sumAllocationsForSales([$sale->id])[$sale->id] ?? Money::zero();
+
+        $refundable = $saleTotalUsd->sub($returnedUsd)->sub($paidUsd);
+
+        return $refundable->isNegative() ? Money::zero() : $refundable;
+    }
+
+    /**
      * Ventas a crédito con saldo pendiente > 0 ordenadas FIFO (sold_at ASC, id ASC).
      *
      * @return Collection<int, array{
@@ -335,6 +356,7 @@ class CustomerReceivablesQuery
 
             $timeline[] = [
                 'type' => 'sale',
+                'sale_id' => $sale->id,
                 'reference' => $sale->code,
                 'description' => 'Venta a crédito'.($sale->total_usd !== $sale->credit_amount_usd ? ' (saldo financiado)' : ''),
                 'occurred_at' => $sale->sold_at,
@@ -342,12 +364,14 @@ class CustomerReceivablesQuery
                 'id' => $sale->id,
                 'debit' => Money::fromString((string) $sale->credit_amount_usd),
                 'credit' => Money::zero(),
+                'allocations' => [],
                 'meta' => $dueLabel,
             ];
 
             foreach ($sale->returns as $return) {
                 $timeline[] = [
                     'type' => 'return',
+                    'sale_id' => $sale->id,
                     'reference' => $sale->code,
                     'description' => 'Devolución sobre venta a crédito',
                     'occurred_at' => $return->returned_at,
@@ -355,6 +379,7 @@ class CustomerReceivablesQuery
                     'id' => $return->id,
                     'debit' => Money::zero(),
                     'credit' => Money::fromString((string) $return->total_usd),
+                    'allocations' => [],
                     'meta' => $return->reason,
                 ];
             }
@@ -371,8 +396,17 @@ class CustomerReceivablesQuery
                 ? 'Bs '.Money::fromString((string) $payment->amount)->toDisplayString()." · tasa {$rateText}"
                 : "Tasa {$rateText}";
 
+            $paymentAllocations = [];
+            foreach ($payment->allocations as $allocation) {
+                $paymentAllocations[] = [
+                    'sale_id' => (int) $allocation->sale_id,
+                    'amount' => Money::fromString((string) $allocation->amount_usd),
+                ];
+            }
+
             $timeline[] = [
                 'type' => 'payment',
+                'sale_id' => null,
                 'reference' => $payment->code,
                 'description' => "Abono ({$methodName})",
                 'occurred_at' => $payment->paid_at,
@@ -380,6 +414,7 @@ class CustomerReceivablesQuery
                 'id' => $payment->id,
                 'debit' => Money::zero(),
                 'credit' => Money::fromString((string) $payment->amount_usd),
+                'allocations' => $paymentAllocations,
                 'meta' => $meta,
             ];
         }
@@ -398,20 +433,51 @@ class CustomerReceivablesQuery
             return $a['id'] <=> $b['id'];
         });
 
+        $saleIds = $creditSales->pluck('id')->all();
+        $paidBySale = $this->sumAllocationsForSales($saleIds);
+
+        /** @var array<int, Money> $returnDebtCapBySale */
+        $returnDebtCapBySale = [];
+        foreach ($creditSales as $sale) {
+            $creditUsd = Money::fromString((string) $sale->credit_amount_usd);
+            $paidUsd = $paidBySale[$sale->id] ?? Money::zero();
+            $cap = $creditUsd->sub($paidUsd);
+            $returnDebtCapBySale[$sale->id] = $cap->isNegative() ? Money::zero() : $cap;
+        }
+
         $running = Money::zero();
         $entries = [];
 
         foreach ($timeline as $item) {
-            $running = $running->add($item['debit'])->sub($item['credit']);
+            $effectiveCredit = $item['credit'];
+            $entryMeta = $item['meta'];
+
+            if ($item['type'] === 'return') {
+                // BR-35 / DEC-11: las devoluciones de una venta a crédito solo pueden rebajar hasta
+                // credit_amount_usd − abonos confirmados; cualquier excedente es reintegro del pago
+                // inicial (fuera de CxC), garantizando que el saldo corrido cierre igual a balance_usd.
+                $remainingCap = $returnDebtCapBySale[$item['sale_id']] ?? Money::zero();
+                if ($effectiveCredit->compareTo($remainingCap) > 0) {
+                    $cashRefund = $effectiveCredit->sub($remainingCap);
+                    $effectiveCredit = $remainingCap;
+                    $refundNote = 'Reintegro pago inicial: $ '.$cashRefund->toDisplayString();
+                    $entryMeta = $entryMeta !== null && $entryMeta !== ''
+                        ? "{$entryMeta} · {$refundNote}"
+                        : $refundNote;
+                }
+                $returnDebtCapBySale[$item['sale_id']] = $remainingCap->sub($effectiveCredit);
+            }
+
+            $running = $running->add($item['debit'])->sub($effectiveCredit);
             $entries[] = [
                 'type' => $item['type'],
                 'reference' => $item['reference'],
                 'description' => $item['description'],
                 'occurred_at' => $item['occurred_at'],
                 'debit_usd' => $item['debit']->toInternalString(),
-                'credit_usd' => $item['credit']->toInternalString(),
+                'credit_usd' => $effectiveCredit->toInternalString(),
                 'running_balance_usd' => $running->toInternalString(),
-                'meta' => $item['meta'],
+                'meta' => $entryMeta,
             ];
         }
 

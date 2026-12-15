@@ -8,6 +8,7 @@ use App\Domain\Purchasing\Actions\Concerns\ValidatesPurchasableProducts;
 use App\Domain\Purchasing\Models\Purchase;
 use App\Domain\Settings\CompanySettings;
 use App\Domain\Settings\Models\ExchangeRate;
+use App\Jobs\SendPendingReceiptPushJob;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
@@ -47,6 +48,14 @@ class CreatePurchaseAction
         $this->assertPurchasableProducts($lines);
 
         return DB::transaction(function () use ($supplierId, $invoiceNumber, $invoiceDate, $lines, $freightAmount, $otherCostsAmount, $otherCostsNote, $currency, $createdBy, $rate) {
+            $duplicate = Purchase::where('supplier_id', $supplierId)
+                ->where('supplier_invoice_number', $invoiceNumber)
+                ->exists();
+
+            if ($duplicate) {
+                throw new RuntimeException('Ya existe una compra con ese número de factura para este proveedor.');
+            }
+
             $purchase = Purchase::create([
                 'supplier_id' => $supplierId,
                 'supplier_invoice_number' => $invoiceNumber,
@@ -68,6 +77,8 @@ class CreatePurchaseAction
                     'line_amount' => $line['line_amount'],
                 ]);
             }
+
+            SendPendingReceiptPushJob::dispatch($purchase->id)->afterCommit();
 
             return $purchase->load('lines');
         });

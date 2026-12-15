@@ -47,7 +47,7 @@ use Illuminate\Support\Facades\Gate;
  * @phpstan-type Kpi array{label: string, lines: list<string>, tone: string}
  * @phpstan-type ChartBar array{label: string, percent: int, display: string, muted: bool}
  * @phpstan-type PaymentShare array{name: string, percent: int, amount: string, equivalent: string, currency: string}
- * @phpstan-type QuickLink array{label: string, description: string, url: string, icon: string}
+ * @phpstan-type QuickLink array{label: string, description: string, url: string, icon: string, badge?: string|null, featured?: bool}
  */
 class Dashboard extends BaseDashboard
 {
@@ -295,13 +295,26 @@ class Dashboard extends BaseDashboard
 
     /**
      * Accesos rápidos a lo que cada usuario puede abrir según su Policy (C14): las páginas y
-     * recursos existentes, nunca rutas inventadas.
+     * recursos existentes, nunca rutas inventadas. El POS va primero y destacado, porque es la
+     * acción que la caja usa todo el día.
      *
      * @return list<QuickLink>
      */
     public function quickLinks(): array
     {
         $links = [];
+
+        // El POS abre la lista: es la acción más frecuente de la caja y va destacada en tono de
+        // marca (docs/design.md §2.1). Solo la ve quien puede vender (C14).
+        if (Gate::allows('create', Sale::class)) {
+            $links[] = [
+                'label' => 'Abrir POS',
+                'description' => 'Cobrar ventas y manejar la caja',
+                'url' => '/pos',
+                'icon' => 'heroicon-o-calculator',
+                'featured' => true,
+            ];
+        }
 
         if ($this->showExecutiveBlocks()) {
             $links[] = [
@@ -336,6 +349,19 @@ class Dashboard extends BaseDashboard
                 'description' => 'Ventas y sesiones de caja',
                 'url' => SaleResource::getUrl(),
                 'icon' => 'heroicon-o-receipt-percent',
+            ];
+        }
+
+        if (Gate::allows('receiveAny', Purchase::class)) {
+            $pending = Purchase::where('status', 'draft')->count();
+            $links[] = [
+                'label' => 'Recepciones pendientes',
+                'description' => $pending === 0
+                    ? 'No hay compras pendientes de pesar'
+                    : ($pending === 1 ? '1 compra lista para pesar' : "{$pending} compras listas para pesar"),
+                'url' => '/purchasing/receipts',
+                'icon' => 'heroicon-o-truck',
+                'badge' => $pending > 0 ? (string) $pending : null,
             ];
         }
 
@@ -429,7 +455,11 @@ class Dashboard extends BaseDashboard
      */
     public function decimalLabel(string $value, int $scale): string
     {
-        return EsVeNumberFormatter::format((string) DecimalScale::round($value, $scale), $scale);
+        $rounded = (string) DecimalScale::round($value, $scale);
+
+        return $scale === 3
+            ? EsVeNumberFormatter::formatKg($rounded)
+            : EsVeNumberFormatter::format($rounded, $scale);
     }
 
     /**

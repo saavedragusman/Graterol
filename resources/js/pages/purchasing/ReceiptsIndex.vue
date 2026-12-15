@@ -4,6 +4,7 @@ import { usePage } from '@inertiajs/vue3';
 import AppHeader from '../../components/AppHeader.vue';
 import AppNotice from '../../components/AppNotice.vue';
 import ListRow from '../../components/ListRow.vue';
+import PushNotificationsButton from '../../components/PushNotificationsButton.vue';
 
 interface Supplier {
     name: string;
@@ -26,13 +27,16 @@ const flashStatus = computed(() => page.props.flash?.status ?? null);
     <div class="flex min-h-screen flex-col bg-canvas text-ink">
         <AppHeader variant="floor" title="Recepciones pendientes" subtitle="Compras listas para pesar y recibir.">
             <template #trailing>
-                <a
-                    href="/admin"
-                    data-testid="dashboard-link"
-                    class="inline-flex min-h-[36px] shrink-0 items-center rounded-full bg-surface/15 px-3 py-1 text-xs font-semibold text-surface hover:bg-surface/25"
-                >
-                    Dashboard
-                </a>
+                <div class="flex items-center gap-2">
+                    <PushNotificationsButton />
+                    <a
+                        href="/admin"
+                        data-testid="dashboard-link"
+                        class="inline-flex min-h-[36px] shrink-0 items-center rounded-full bg-surface/15 px-3 py-1 text-xs font-semibold text-surface hover:bg-surface/25"
+                    >
+                        Dashboard
+                    </a>
+                </div>
             </template>
         </AppHeader>
 

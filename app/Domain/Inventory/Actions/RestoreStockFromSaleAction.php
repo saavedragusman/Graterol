@@ -127,16 +127,21 @@ class RestoreStockFromSaleAction
                 $absExitCost = Money::fromString((string) ($exitCost->compare(new Number('0')) < 0 ? new Number('0') - $exitCost : $exitCost));
 
                 $priorQty = $alreadyRestoredQtyByBatch[$batchId] ?? new Number('0');
+                $priorCost = $alreadyRestoredCostByBatch[$batchId] ?? Money::zero();
                 $restorableQty = $absExitQty - $priorQty;
 
                 if ($restorableQty->compare(new Number('0')) <= 0) {
                     $alreadyRestoredQtyByBatch[$batchId] = $priorQty - $absExitQty;
+                    $remainingPriorCost = $priorCost->sub($absExitCost);
+                    $alreadyRestoredCostByBatch[$batchId] = $remainingPriorCost->isNegative()
+                        ? Money::zero()
+                        : $remainingPriorCost;
 
                     continue;
                 }
 
-                $priorCost = $alreadyRestoredCostByBatch[$batchId] ?? Money::zero();
                 $alreadyRestoredQtyByBatch[$batchId] = new Number('0');
+                $alreadyRestoredCostByBatch[$batchId] = Money::zero();
 
                 $restoreQty = $remaining < $restorableQty ? $remaining : $restorableQty;
                 $restoreCost = $restoreQty->compare($restorableQty) === 0

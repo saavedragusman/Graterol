@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { formatKg, formatPercent, formatPoints, normalizeDecimal } from '@/lib/format';
 
 describe('formatKg', () => {
-    it('muestra siempre 3 decimales con coma', () => {
-        expect(formatKg('20.000')).toBe('20,000');
-        expect(formatKg(0.6)).toBe('0,600');
-        expect(formatKg('18.45')).toBe('18,450');
+    it('muestra 2 decimales si el tercero es 0 y 3 si es distinto de 0', () => {
+        expect(formatKg('20.000')).toBe('20,00');
+        expect(formatKg(0.6)).toBe('0,60');
+        expect(formatKg('18.45')).toBe('18,45');
+        expect(formatKg('3.756')).toBe('3,756');
+        expect(formatKg('1284.505')).toBe('1.284,505');
     });
 });
 
@@ -25,9 +27,11 @@ describe('formatPoints', () => {
 });
 
 describe('normalizeDecimal', () => {
-    it('cambia la coma por punto', () => {
+    it('cambia la coma por punto y elimina separadores de miles es-VE', () => {
         expect(normalizeDecimal('4,5')).toBe('4.5');
         expect(normalizeDecimal('4.5')).toBe('4.5');
+        expect(normalizeDecimal('1.000,50')).toBe('1000.50');
+        expect(normalizeDecimal('12.345,675')).toBe('12345.675');
     });
 });
 

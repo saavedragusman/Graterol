@@ -53,6 +53,7 @@ interface Order {
     expected_shrinkage_percent: string;
     batch: Batch;
     butcher: Butcher;
+    void_reason?: string | null;
     lines: OrderLine[];
 }
 
@@ -66,6 +67,7 @@ const weightInput = reactive<Record<number, string>>(
     Object.fromEntries(props.order.lines.map((line) => [line.id, ''])),
 );
 const registering = reactive<Record<number, boolean>>({});
+const editingLine = reactive<Record<number, boolean>>({});
 const lastAttemptedLine = ref<number | null>(null);
 const closing = ref(false);
 
@@ -94,6 +96,15 @@ const progressLabel = computed(
 const statusLabel = computed(() => (props.order.status === 'open' ? 'En proceso' : props.order.status === 'closed' ? 'Cerrada' : 'Anulada'));
 const statusTone = computed(() => (props.order.status === 'open' ? 'accent' : props.order.status === 'closed' ? 'success' : 'neutral'));
 
+function startEdit(line: OrderLine): void {
+    weightInput[line.id] = line.actual_weight_kg !== null ? formatKg(line.actual_weight_kg).replace(/\./g, '') : '';
+    editingLine[line.id] = true;
+}
+
+function cancelEdit(lineId: number): void {
+    editingLine[lineId] = false;
+}
+
 function registerWeight(lineId: number): void {
     const weight = weightInput[lineId];
     if (weight === '' || registering[lineId]) {
@@ -106,7 +117,14 @@ function registerWeight(lineId: number): void {
     router.patch(
         `/butchery/orders/${props.order.id}/lines/${lineId}`,
         { actual_weight_kg: normalizeDecimal(weight) },
-        { onFinish: () => { registering[lineId] = false; } },
+        {
+            onSuccess: () => {
+                editingLine[lineId] = false;
+            },
+            onFinish: () => {
+                registering[lineId] = false;
+            },
+        },
     );
 }
 
@@ -188,13 +206,24 @@ function lineError(lineId: number): string | undefined {
                             </span>
                         </span>
                         <span v-if="line.actual_weight_kg !== null" class="flex flex-col items-end gap-0.5">
-                            <strong class="text-[17px]">{{ formatKg(line.actual_weight_kg) }}</strong>
+                            <div class="flex items-center gap-2">
+                                <strong class="text-[17px]">{{ formatKg(line.actual_weight_kg) }}</strong>
+                                <button
+                                    v-if="isOpen && !editingLine[line.id]"
+                                    type="button"
+                                    data-testid="edit-line-weight"
+                                    class="text-xs font-semibold text-brand hover:underline"
+                                    @click="startEdit(line)"
+                                >
+                                    Editar
+                                </button>
+                            </div>
                             <DeviationIndicator :deviation="line.deviation_percent" :threshold="deviationThresholdPercent" />
                         </span>
                     </div>
 
                     <form
-                        v-if="line.actual_weight_kg === null && isOpen"
+                        v-if="(line.actual_weight_kg === null || editingLine[line.id]) && isOpen"
                         class="flex items-start gap-3 pb-1"
                         @submit.prevent="registerWeight(line.id)"
                     >
@@ -204,19 +233,28 @@ function lineError(lineId: number): string | undefined {
                             label="Kg reales"
                             numeric
                             inputmode="decimal"
-                            placeholder="0,000"
+                            placeholder="0,00"
                             :aria-label="`Peso real de ${line.cut_product.name} en kg`"
                             :error="lineError(line.id)"
                         />
-                        <AppButton
-                            type="submit"
-                            variant="primary"
-                            :disabled="weightInput[line.id] === '' || registering[line.id]"
-                            class="mt-[26px]"
-                            @click="registerWeight(line.id)"
-                        >
-                            {{ registering[line.id] ? 'Guardando…' : 'Registrar' }}
-                        </AppButton>
+                        <div class="mt-[26px] flex items-center gap-2">
+                            <AppButton
+                                type="submit"
+                                variant="primary"
+                                :disabled="weightInput[line.id] === '' || registering[line.id]"
+                                @click="registerWeight(line.id)"
+                            >
+                                {{ registering[line.id] ? 'Guardando…' : editingLine[line.id] ? 'Guardar' : 'Registrar' }}
+                            </AppButton>
+                            <button
+                                v-if="editingLine[line.id]"
+                                type="button"
+                                class="text-xs font-semibold text-ink-muted hover:text-ink"
+                                @click="cancelEdit(line.id)"
+                            >
+                                Cancelar
+                            </button>
+                        </div>
                     </form>
                 </div>
             </section>
@@ -227,6 +265,9 @@ function lineError(lineId: number): string | undefined {
                 </span>
                 <p v-if="order.status === 'closed'" class="text-[14px] leading-snug">
                     Orden cerrada. El costo se repartió por valor de mercado de cada corte; la merma no lleva costo.
+                </p>
+                <p v-else-if="order.status === 'voided'" class="text-[14px] leading-snug">
+                    Orden anulada.{{ order.void_reason ? ` Motivo: ${order.void_reason}` : '' }}
                 </p>
                 <p v-else class="text-[14px] leading-snug">
                     Al cerrar, el costo de {{ inputCost.usd ?? inputCost.bs }} se reparte por valor de mercado de cada corte. La merma no lleva costo.

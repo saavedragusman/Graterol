@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 use App\Domain\Butchery\Actions\CreateButcheryTemplateAction;
 use App\Models\User;
-use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 
 uses(RefreshDatabase::class);
@@ -111,5 +110,5 @@ it('rejects the same cut twice in the same template [BR-08]', function () {
         createdByUserId: $user->id,
     );
 
-    expect($create)->toThrow(QueryException::class);
+    expect($create)->toThrow(InvalidArgumentException::class, 'No se puede repetir el mismo corte');
 });

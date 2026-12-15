@@ -14,9 +14,9 @@ use Illuminate\Support\Facades\DB;
  */
 class SetProductPricesAction
 {
-    public function execute(Product $product, mixed $detail, mixed $wholesale, ?string $currency = null): void
+    public function execute(Product $product, mixed $detail, mixed $wholesale, ?string $currency = null, ?int $userId = null): void
     {
-        DB::transaction(function () use ($product, $detail, $wholesale, $currency): void {
+        DB::transaction(function () use ($product, $detail, $wholesale, $currency, $userId): void {
             $setPrice = new SetProductPriceAction;
 
             foreach ([PriceList::Detail->value => $detail, PriceList::Wholesale->value => $wholesale] as $list => $amount) {
@@ -26,6 +26,7 @@ class SetProductPricesAction
                         PriceList::from($list),
                         bcadd((string) $amount, '0', 4),
                         $currency,
+                        $userId,
                     );
                 }
             }

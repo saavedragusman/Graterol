@@ -118,7 +118,7 @@ function confirm(): void {
                             label="Kg recibidos"
                             numeric
                             inputmode="decimal"
-                            placeholder="0,000"
+                            placeholder="0,00"
                             :error="errors[`lines.${index}.received_weight_kg`]"
                         />
                         <AppInput

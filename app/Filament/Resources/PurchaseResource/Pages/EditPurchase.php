@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\PurchaseResource\Pages;
 
+use App\Domain\Purchasing\Actions\DeleteDraftPurchaseAction;
 use App\Domain\Purchasing\Actions\UpdateDraftPurchaseAction;
 use App\Domain\Purchasing\Models\Purchase;
 use App\Filament\Resources\PurchaseResource;
 use App\Filament\Resources\PurchaseResource\Pages\Concerns\MapsPurchaseLines;
+use Filament\Actions\DeleteAction;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\EditRecord;
 use Filament\Support\Exceptions\Halt;
@@ -19,6 +21,25 @@ class EditPurchase extends EditRecord
     use MapsPurchaseLines;
 
     protected static string $resource = PurchaseResource::class;
+
+    protected function getHeaderActions(): array
+    {
+        return [
+            DeleteAction::make()
+                ->visible(fn (Purchase $record): bool => PurchaseResource::canDelete($record))
+                ->using(function (Purchase $record): bool {
+                    try {
+                        app(DeleteDraftPurchaseAction::class)->execute($record);
+                    } catch (RuntimeException $e) {
+                        Notification::make()->title('No se pudo eliminar la compra')->body($e->getMessage())->danger()->send();
+
+                        throw new Halt;
+                    }
+
+                    return true;
+                }),
+        ];
+    }
 
     /**
      * @param  array<string, mixed>  $data

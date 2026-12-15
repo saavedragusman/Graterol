@@ -79,6 +79,9 @@ class HandleInertiaRequests extends Middleware
             'flash' => [
                 'status' => fn (): ?string => is_string($status = $request->session()->get('status')) ? $status : null,
             ],
+            'webPush' => [
+                'vapidPublicKey' => config('services.webpush.vapid_public_key'),
+            ],
         ];
     }
 }

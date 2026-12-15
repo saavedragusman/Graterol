@@ -42,6 +42,8 @@ use App\Domain\Settings\Policies\RolePolicy;
 use App\Domain\Settings\Policies\UserPolicy;
 use App\Models\User;
 use App\Support\DisplayTimezone;
+use App\Support\WebPush\MinishlinkWebPushSender;
+use App\Support\WebPush\WebPushSender;
 use Filament\Support\Facades\FilamentTimezone;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
@@ -60,6 +62,8 @@ class AppServiceProvider extends ServiceProvider
         $this->app->scoped(CompanySettings::class);
         // C7: adaptador fiscal activo para MVP (BR-25); en M8 se intercambia por el adaptador SENIAT.
         $this->app->bind(FiscalGateway::class, ManualBookletFiscalGateway::class);
+        // C7: envío Web Push desacoplado de la implementación concreta.
+        $this->app->bind(WebPushSender::class, MinishlinkWebPushSender::class);
     }
 
     /**

@@ -6,6 +6,7 @@ namespace App\Filament\Resources;
 
 use App\Domain\Catalog\Models\Product;
 use App\Domain\Catalog\ProductType;
+use App\Domain\Purchasing\Actions\DeleteDraftPurchaseAction;
 use App\Domain\Purchasing\Models\Purchase;
 use App\Domain\Purchasing\Models\PurchaseLine;
 use App\Domain\Purchasing\Models\Supplier;
@@ -17,6 +18,7 @@ use App\Filament\Resources\PurchaseResource\Pages\ViewPurchase;
 use App\Support\Formatting\EsVeNumberFormatter;
 use App\Support\ValueObjects\Money;
 use BackedEnum;
+use Filament\Actions\DeleteAction;
 use Filament\Actions\EditAction;
 use Filament\Actions\ViewAction;
 use Filament\Forms\Components\DatePicker;
@@ -25,13 +27,18 @@ use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Infolists\Components\RepeatableEntry;
 use Filament\Infolists\Components\TextEntry;
+use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Section;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
+use Filament\Support\Exceptions\Halt;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Validation\Rules\Unique;
+use RuntimeException;
 use UnitEnum;
 
 /**
@@ -92,7 +99,19 @@ class PurchaseResource extends Resource
                     // UpdateDraftPurchaseAction no cambia el proveedor.
                     ->disabled(fn (string $operation): bool => $operation === 'edit')
                     ->dehydrated(fn (string $operation): bool => $operation !== 'edit'),
-                TextInput::make('supplier_invoice_number')->label('N.º de factura')->required()->maxLength(100),
+                TextInput::make('supplier_invoice_number')
+                    ->label('N.º de factura')
+                    ->required()
+                    ->maxLength(60)
+                    ->unique(
+                        table: Purchase::class,
+                        column: 'supplier_invoice_number',
+                        ignoreRecord: true,
+                        modifyRuleUsing: fn (Unique $rule, Get $get): Unique => $rule->where('supplier_id', $get('supplier_id')),
+                    )
+                    ->validationMessages([
+                        'unique' => 'Ya existe una compra con ese número de factura para este proveedor.',
+                    ]),
                 DatePicker::make('supplier_invoice_date')->label('Fecha de la factura')->required(),
                 // C13: la compra guarda su moneda y la tasa BCV vigente al crearla.
                 Select::make('currency')
@@ -159,10 +178,10 @@ class PurchaseResource extends Resource
                 RepeatableEntry::make('lines')->label('Líneas')->columns(4)->schema([
                     TextEntry::make('product.name')->label('Producto'),
                     TextEntry::make('invoiced_weight_kg')->label('Kg facturados')
-                        ->formatStateUsing(fn (?string $state): ?string => $state === null ? null : EsVeNumberFormatter::format($state, 3)),
+                        ->formatStateUsing(fn (?string $state): ?string => $state === null ? null : EsVeNumberFormatter::formatKg($state)),
                     // BR-06: peso recibido y su diferencia; se resalta si ≠ 0.
                     TextEntry::make('received_weight_kg')->label('Kg recibidos')->placeholder('Pendiente')
-                        ->formatStateUsing(fn (?string $state): ?string => $state === null ? null : EsVeNumberFormatter::format($state, 3)),
+                        ->formatStateUsing(fn (?string $state): ?string => $state === null ? null : EsVeNumberFormatter::formatKg($state)),
                     TextEntry::make('weight_difference_kg')->label('Diferencia (kg)')
                         ->placeholder('—')
                         ->formatStateUsing(function (?string $state): ?string {
@@ -170,7 +189,7 @@ class PurchaseResource extends Resource
                                 return null;
                             }
 
-                            $formatted = EsVeNumberFormatter::format($state, 3);
+                            $formatted = EsVeNumberFormatter::formatKg($state);
 
                             return bccomp($state, '0', 3) !== 0
                                 ? "(diferencia: {$formatted})"
@@ -239,6 +258,19 @@ class PurchaseResource extends Resource
             ->recordActions([
                 ViewAction::make(),
                 EditAction::make()->visible(fn (Purchase $record): bool => static::canEdit($record)),
+                DeleteAction::make()
+                    ->visible(fn (Purchase $record): bool => static::canDelete($record))
+                    ->using(function (Purchase $record): bool {
+                        try {
+                            app(DeleteDraftPurchaseAction::class)->execute($record);
+                        } catch (RuntimeException $e) {
+                            Notification::make()->title('No se pudo eliminar la compra')->body($e->getMessage())->danger()->send();
+
+                            throw new Halt;
+                        }
+
+                        return true;
+                    }),
             ]);
     }
 

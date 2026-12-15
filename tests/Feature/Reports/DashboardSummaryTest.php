@@ -485,7 +485,7 @@ it('sanea el selector de métrica del gráfico y calcula las barras en el servid
 
     $page->setChartMetric('kg');
     expect($page->chartMetric)->toBe('kg')
-        ->and($page->chartBars($summary)[13]['display'])->toBe('3,000 kg');
+        ->and($page->chartBars($summary)[13]['display'])->toBe('3,00 kg');
 
     // Un valor desconocido no rompe ni cambia la métrica activa.
     $page->setChartMetric('talonario');
@@ -592,7 +592,7 @@ it('avisa de las recepciones con diferencia de peso de los últimos 7 días [BR-
 
     expect($purchases)->toHaveCount(1)
         ->and($purchases[0]['title'])->toContain('00087')
-        ->and($purchases[0]['detail'])->toContain('1,800');
+        ->and($purchases[0]['detail'])->toContain('1,80');
 });
 
 it('avisa de las ventas con ajuste de stock pendiente o discrepancia offline [BR-26]', function () {
@@ -654,7 +654,7 @@ it('muestra los bloques ejecutivos al administrador en Inicio [C14][BR-28]', fun
         ->assertSee('2 tickets')
         ->assertSee('Margen bruto')
         ->assertSee('40,00 %')
-        ->assertSee('3,000 kg')
+        ->assertSee('3,00 kg')
         ->assertSee('Inventario valorizado')
         ->assertSee('$ 912,00')
         ->assertSee('4 lotes activos')
@@ -673,4 +673,82 @@ it('muestra los bloques ejecutivos al administrador en Inicio [C14][BR-28]', fun
         ->assertSee('Inicio')
         ->assertSee('Ventas de hoy')
         ->assertSee('Requiere atención');
+});
+
+it('muestra los accesos rápidos debajo de los KPIs e informes para el administrador [C14]', function () {
+    ['admin' => $admin] = dashboardScenarioWithData();
+
+    $this->actingAs($admin)
+        ->get('/admin')
+        ->assertOk()
+        ->assertSeeInOrder([
+            'Ventas de hoy',
+            'Ventas · últimos 14 días',
+            'Rendimiento por carnicero',
+            'Accesos rápidos',
+        ]);
+});
+
+// ---------------------------------------------------------------------------
+// Accesos rápidos: tarjeta del POS destacada y cuadrícula de dos columnas (C14).
+// ---------------------------------------------------------------------------
+
+it('abre los accesos rápidos con el POS destacado para quien puede vender [C14]', function () {
+    ['admin' => $admin] = dashboardScenarioWithData();
+
+    $this->actingAs($admin);
+
+    $links = Livewire::test(Dashboard::class)->instance()->quickLinks();
+    $labels = collect($links)->pluck('label')->all();
+
+    expect($links[0]['label'])->toBe('Abrir POS')
+        ->and($links[0]['url'])->toBe('/pos')
+        ->and($links[0]['icon'])->toBe('heroicon-o-calculator')
+        ->and($links[0]['description'])->toBe('Cobrar ventas y manejar la caja')
+        ->and($links[0]['featured'] ?? false)->toBeTrue()
+        ->and(array_slice($labels, 0, 2))->toBe(['Abrir POS', 'Reporte de ventas'])
+        ->and($labels)->toContain('Ver ventas');
+
+    $this->actingAs(dashboardUser('cajero'));
+
+    expect(Livewire::test(Dashboard::class)->instance()->quickLinks()[0]['label'] ?? null)->toBe('Abrir POS');
+});
+
+it('dibuja la tarjeta del POS primero y en tono de marca para el cajero [C14]', function () {
+    $this->actingAs(dashboardUser('cajero'));
+
+    Livewire::test(Dashboard::class)
+        ->assertOk()
+        ->assertSee('Accesos rápidos')
+        ->assertSeeInOrder(['Accesos rápidos', 'Abrir POS', 'Cobrar ventas y manejar la caja', 'Ver ventas'], false)
+        ->assertSee('href="/pos"', false)
+        // Tarjeta destacada en tono de marca (docs/design.md §2.1), no una tarjeta normal.
+        ->assertSee('bg-brand text-white ring-brand hover:bg-brand-strong', false)
+        ->assertSee('text-white/85', false);
+});
+
+it('no ofrece el acceso al POS a quien no puede vender [C14]', function () {
+    $this->actingAs(dashboardUser('carnicero'));
+
+    $labels = collect(Livewire::test(Dashboard::class)->instance()->quickLinks())->pluck('label')->all();
+
+    expect($labels)->not->toContain('Abrir POS')
+        ->and($labels)->toContain('Ver despieces');
+
+    Livewire::test(Dashboard::class)
+        ->assertOk()
+        ->assertDontSee('Abrir POS')
+        ->assertDontSee('Cobrar ventas y manejar la caja');
+});
+
+it('acomoda los accesos rápidos en dos columnas desde móvil y cuatro en escritorio [C14]', function () {
+    ['admin' => $admin] = dashboardScenarioWithData();
+
+    $this->actingAs($admin);
+
+    Livewire::test(Dashboard::class)
+        ->assertOk()
+        ->assertSee('grid grid-cols-2 gap-3 xl:grid-cols-4', false)
+        // El resumen ejecutivo conserva su propia retícula (una columna en móvil).
+        ->assertSee('grid gap-3.5 sm:grid-cols-2 xl:grid-cols-4', false);
 });

@@ -211,7 +211,7 @@ class Inventory extends Page implements HasTable
 
     private function shrinkageLabel(Batch $batch, string $balance): string
     {
-        $kg = EsVeNumberFormatter::format((string) (new Number($balance))->round(3), 3);
+        $kg = EsVeNumberFormatter::formatKg((string) (new Number($balance))->round(3));
 
         return "{$batch->code} · ".data_get($batch, 'product.name', 'Sin producto')." · {$kg} kg";
     }
@@ -224,7 +224,7 @@ class Inventory extends Page implements HasTable
 
         $balance = app(StockBalance::class)->forBatch((int) $batchId);
 
-        return 'Saldo del lote: '.EsVeNumberFormatter::format($balance, 3).' kg';
+        return 'Saldo del lote: '.EsVeNumberFormatter::formatKg($balance).' kg';
     }
 
     /** Mensaje bajo el campo de peso: formato (coma o punto), mayor a cero y no mayor al saldo del lote. */
@@ -249,7 +249,7 @@ class Inventory extends Page implements HasTable
         $balance = new Number(app(StockBalance::class)->forBatch((int) $batchId));
 
         return $kg->compare($balance) > 0
-            ? 'El peso supera el saldo del lote ('.EsVeNumberFormatter::format((string) $balance, 3).' kg).'
+            ? 'El peso supera el saldo del lote ('.EsVeNumberFormatter::formatKg((string) $balance).' kg).'
             : null;
     }
 
@@ -317,7 +317,7 @@ class Inventory extends Page implements HasTable
             ],
             [
                 'label' => 'Mermas del mes',
-                'lines' => [EsVeNumberFormatter::format($overview->shrinkageKgThisMonth(), 3).' kg'],
+                'lines' => [EsVeNumberFormatter::formatKg($overview->shrinkageKgThisMonth()).' kg'],
                 'tone' => 'default',
             ],
         ];
@@ -382,9 +382,8 @@ class Inventory extends Page implements HasTable
                     ->label('Stock kg')
                     ->alignEnd()
                     ->sortable(query: fn (Builder $query, string $direction) => $query->orderBy('balances.balance', $direction))
-                    ->formatStateUsing(fn (mixed $state): string => EsVeNumberFormatter::format(
+                    ->formatStateUsing(fn (mixed $state): string => EsVeNumberFormatter::formatKg(
                         (string) (new Number((string) $state))->round(3),
-                        3,
                     )),
                 TextColumn::make('unit_cost')
                     ->label('Costo /kg')

@@ -42,4 +42,10 @@ class PurchasePolicy
     {
         return $user->hasPermission(PermissionKey::PurchasingVoid->value);
     }
+
+    public function delete(User $user, Purchase $purchase): bool
+    {
+        return $purchase->status === 'draft'
+            && $user->hasPermission(PermissionKey::PurchasingCreate->value);
+    }
 }

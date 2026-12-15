@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Domain\Butchery\Actions\CreateButcheryTemplateAction;
 use App\Domain\Catalog\Actions\CreateProductAction;
 use App\Domain\Catalog\Actions\SetProductPriceAction;
 use App\Domain\Catalog\Models\Product;
@@ -13,6 +14,7 @@ use App\Domain\Settings\Actions\RegisterExchangeRateAction;
 use App\Domain\Settings\Actions\UpdateSettingsAction;
 use App\Domain\Settings\CompanySettings;
 use App\Domain\Settings\Models\Role;
+use App\Filament\Resources\ProductResource;
 use App\Filament\Resources\ProductResource\Pages\CreateProduct;
 use App\Filament\Resources\ProductResource\Pages\EditProduct;
 use App\Filament\Resources\ProductResource\Pages\ListProducts;
@@ -21,6 +23,7 @@ use Database\Seeders\RolePermissionSeeder;
 use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
 
 uses(RefreshDatabase::class);
@@ -304,4 +307,108 @@ it('downloads an empty CSV template and exports current products from ListProduc
     Livewire::test(ListProducts::class)
         ->callAction('exportCsv')
         ->assertFileDownloaded('productos-'.now()->format('Y-m-d').'.csv');
+});
+
+it('shows a back action in EditProduct header linking to the product list', function () {
+    prUser('administrador');
+
+    $product = (new CreateProductAction)->execute('Lomito', ProductType::Derived, Unit::Kilogram, ProductCategory::NaturalMeat);
+
+    Livewire::test(EditProduct::class, ['record' => $product->getRouteKey()])
+        ->assertActionExists('back')
+        ->assertActionHasUrl('back', ProductResource::getUrl('index'));
+});
+
+it('optimizes uploaded product images to 600x600 WebP on CreateProduct and EditProduct', function () {
+    Storage::fake('public');
+    prUser('administrador');
+
+    $createImage = UploadedFile::fake()->image('corte.jpg', 1200, 900);
+
+    Livewire::test(CreateProduct::class)
+        ->fillForm([
+            'name' => 'Solomo optimizado',
+            'product_type' => ProductType::Derived->value,
+            'unit' => Unit::Kilogram->value,
+            'product_category' => ProductCategory::NaturalMeat->value,
+            'image_path' => $createImage,
+        ])
+        ->call('create')
+        ->assertHasNoFormErrors();
+
+    $product = Product::where('name', 'Solomo optimizado')->firstOrFail();
+
+    expect($product->image_path)->toStartWith('products/')
+        ->and($product->image_path)->toEndWith('.webp');
+
+    Storage::disk('public')->assertExists($product->image_path);
+
+    $createdInfo = getimagesizefromstring(Storage::disk('public')->get($product->image_path));
+    expect($createdInfo[0])->toBe(600)
+        ->and($createdInfo[1])->toBe(600)
+        ->and($createdInfo[2])->toBe(IMAGETYPE_WEBP);
+
+    $editImage = UploadedFile::fake()->image('corte-nuevo.png', 800, 1400);
+
+    Livewire::test(EditProduct::class, ['record' => $product->getKey()])
+        ->set('data.image_path', [])
+        ->fillForm(['image_path' => $editImage])
+        ->call('save')
+        ->assertHasNoFormErrors();
+
+    $updatedPath = $product->fresh()->image_path;
+
+    expect($updatedPath)->toStartWith('products/')
+        ->and($updatedPath)->toEndWith('.webp')
+        ->and($updatedPath)->not->toBe($product->image_path);
+
+    Storage::disk('public')->assertExists($updatedPath);
+
+    $updatedInfo = getimagesizefromstring(Storage::disk('public')->get($updatedPath));
+    expect($updatedInfo[0])->toBe(600)
+        ->and($updatedInfo[1])->toBe(600)
+        ->and($updatedInfo[2])->toBe(IMAGETYPE_WEBP);
+});
+
+it('deletes a product without history from ListProducts and EditProduct [C12]', function () {
+    $admin = prUser('administrador');
+
+    $fromList = (new CreateProductAction)->execute('Borrar desde lista', ProductType::Derived, Unit::Kilogram, ProductCategory::NaturalMeat);
+
+    Livewire::test(ListProducts::class)
+        ->callTableAction('delete', $fromList)
+        ->assertHasNoTableActionErrors();
+
+    expect(Product::find($fromList->id))->toBeNull();
+
+    $fromEdit = (new CreateProductAction)->execute('Borrar desde edición', ProductType::Derived, Unit::Kilogram, ProductCategory::NaturalMeat);
+
+    Livewire::test(EditProduct::class, ['record' => $fromEdit->getRouteKey()])
+        ->callAction('delete')
+        ->assertHasNoActionErrors();
+
+    expect(Product::find($fromEdit->id))->toBeNull();
+
+    unset($admin);
+});
+
+it('disables delete action on ListProducts and EditProduct when the product has history [C12]', function () {
+    $admin = prUser('administrador');
+
+    $raw = (new CreateProductAction)->execute('Pollo con plantilla', ProductType::RawMaterial, Unit::Kilogram, ProductCategory::NaturalMeat);
+    $cut = (new CreateProductAction)->execute('Filete de pollo', ProductType::Derived, Unit::Kilogram, ProductCategory::NaturalMeat);
+
+    (new CreateButcheryTemplateAction)->execute(
+        $raw->id,
+        'Plantilla pollo',
+        '10.00',
+        [['cut_product_id' => $cut->id, 'expected_yield_percent' => '90.00']],
+        $admin->id,
+    );
+
+    Livewire::test(ListProducts::class)
+        ->assertTableActionDisabled('delete', $raw);
+
+    Livewire::test(EditProduct::class, ['record' => $raw->getRouteKey()])
+        ->assertActionDisabled('delete');
 });

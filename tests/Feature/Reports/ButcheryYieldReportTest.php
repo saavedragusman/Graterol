@@ -683,7 +683,7 @@ it('renderiza las tres vistas y despliega el desglose por corte de una materia p
         ->assertDontSee('Hígado y molleja')
         ->call('toggleExpanded', 'raw_material:'.$scenario['chicken']->id)
         ->assertSee('Hígado y molleja')
-        ->assertSee('14,400')
+        ->assertSee('14,40')
         ->set('tab', 'butcher')
         ->assertSee('Carnicero Dos')
         ->assertSee('94,60')

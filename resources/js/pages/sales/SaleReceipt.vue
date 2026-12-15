@@ -21,7 +21,7 @@ const moneyFmt = new Intl.NumberFormat('es-VE', {
 });
 
 const kgFmt = new Intl.NumberFormat('es-VE', {
-    minimumFractionDigits: 3,
+    minimumFractionDigits: 2,
     maximumFractionDigits: 3,
 });
 

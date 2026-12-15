@@ -289,7 +289,7 @@ class ViewSale extends ViewRecord
 
             $qtyText = $line->unit === Unit::Piece
                 ? EsVeNumberFormatter::format((string) $available, 0).' und'
-                : EsVeNumberFormatter::format((string) $available, 3).' kg';
+                : EsVeNumberFormatter::formatKg((string) $available).' kg';
 
             $options[$line->id] = "{$line->product_name_snapshot} (disponible: {$qtyText})";
         }

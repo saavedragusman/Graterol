@@ -13,6 +13,8 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\Gate;
 use Inertia\Inertia;
 use Inertia\Response;
+use InvalidArgumentException;
+use RuntimeException;
 
 /**
  * M2/DEC-01: recepción con pesaje en la PWA. Solo orquesta (C3): la regla
@@ -63,7 +65,11 @@ class ReceiptController extends Controller
             ];
         }
 
-        (new ReceivePurchaseAction)->execute($purchase, $receivedByLine, $request->user()->id);
+        try {
+            (new ReceivePurchaseAction)->execute($purchase, $receivedByLine, $request->user()->id);
+        } catch (RuntimeException|InvalidArgumentException $e) {
+            return back()->withErrors(['receipt' => $e->getMessage()]);
+        }
 
         return redirect()->route('purchasing.receipts.index')->with('status', 'Recepción confirmada.');
     }

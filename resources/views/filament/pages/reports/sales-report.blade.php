@@ -36,18 +36,18 @@
         class="flex flex-col gap-3 rounded-[1.375rem] bg-surface p-[1.125rem] ring-1 ring-line dark:bg-gray-900 dark:ring-white/10"
     >
         <div class="flex flex-wrap items-center justify-between gap-3">
-            <h2 class="font-display text-base font-bold text-ink dark:text-white">Ventas por día</h2>
+            <h2 class="font-display text-lg font-bold text-ink dark:text-white">Ventas por día</h2>
 
-            <div class="flex flex-wrap items-center gap-2" role="group" aria-label="Métrica del gráfico">
+            <div class="inline-flex items-center gap-1 rounded-xl bg-canvas p-1 dark:bg-gray-800" role="group" aria-label="Métrica del gráfico">
                 @foreach ($this->chartMetricOptions() as $option)
                     <button
                         type="button"
                         wire:click="setChartMetric('{{ $option['value'] }}')"
                         aria-pressed="{{ $this->chartMetric === $option['value'] ? 'true' : 'false' }}"
                         @class([
-                            'inline-flex min-h-10 items-center rounded-full px-3.5 py-2 text-sm transition-colors',
-                            'bg-brand font-semibold text-white' => $this->chartMetric === $option['value'],
-                            'bg-surface font-semibold text-ink ring-1 ring-line hover:bg-line-soft/60 dark:bg-gray-900 dark:text-gray-200 dark:ring-white/10' => $this->chartMetric !== $option['value'],
+                            'inline-flex min-h-9 cursor-pointer items-center rounded-[9px] px-3.5 py-1.5 text-xs transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand sm:text-sm',
+                            'bg-surface font-bold text-ink shadow-xs dark:bg-gray-900 dark:text-white' => $this->chartMetric === $option['value'],
+                            'bg-transparent font-semibold text-ink-muted hover:text-ink dark:text-gray-400 dark:hover:text-white' => $this->chartMetric !== $option['value'],
                         ])
                     >{{ $option['label'] }}</button>
                 @endforeach
@@ -58,6 +58,7 @@
             'bars' => $bars,
             'ariaLabel' => 'Ventas por día del período consultado',
             'tone' => 'brand',
+            'height' => 'h-48 sm:h-52',
         ])
     </section>
 

@@ -10,16 +10,19 @@ use App\Domain\Butchery\Actions\OpenButcheryOrderAction;
 use App\Domain\Butchery\Actions\RegisterButcheryOutputWeightAction;
 use App\Domain\Butchery\Models\ButcheryOrder;
 use App\Domain\Inventory\Models\Batch;
+use App\Domain\Purchasing\Models\PurchaseLine;
 use App\Domain\Settings\CompanySettings;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Butchery\CloseButcheryOrderRequest;
 use App\Http\Requests\Butchery\OpenButcheryOrderRequest;
 use App\Http\Requests\Butchery\RegisterButcheryOutputWeightRequest;
 use App\Support\ValueObjects\Money;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\Gate;
 use Inertia\Inertia;
 use Inertia\Response;
+use InvalidArgumentException;
 use RuntimeException;
 
 /**
@@ -38,13 +41,42 @@ class OrderController extends Controller
             ->orderBy('created_at')
             ->get();
 
-        $availableBatches = (new ListAvailableRawMaterialBatchesAction)->execute()
-            ->map(fn (Batch $batch) => [
+        $batches = (new ListAvailableRawMaterialBatchesAction)->execute();
+
+        $purchaseLineIds = $batches
+            ->where('source_type', 'purchase_line')
+            ->pluck('source_id')
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+
+        $purchaseLines = $purchaseLineIds === []
+            ? collect()
+            : PurchaseLine::query()
+                ->with('purchase.supplier')
+                ->whereIn('id', $purchaseLineIds)
+                ->get()
+                ->keyBy('id');
+
+        $availableBatches = $batches->map(function (Batch $batch) use ($purchaseLines): array {
+            $purchaseLine = $batch->source_type === 'purchase_line'
+                ? $purchaseLines->get($batch->source_id)
+                : null;
+            $purchase = $purchaseLine?->purchase;
+
+            return [
                 'id' => $batch->id,
                 'code' => $batch->code,
                 'product_name' => $batch->product?->name,
                 'available_weight_kg' => (string) $batch->getAttribute('balance'),
-            ]);
+                'purchase_id' => $purchase?->id,
+                'purchase_invoice_number' => $purchase?->supplier_invoice_number,
+                'supplier_name' => $purchase?->supplier?->name,
+                'received_at' => CarbonImmutable::parse($batch->received_at)->toIso8601String(),
+                'expires_at' => $batch->expires_at !== null ? CarbonImmutable::parse($batch->expires_at)->toDateString() : null,
+            ];
+        });
 
         return Inertia::render('butchery/OrdersIndex', [
             'openOrders' => $openOrders,
@@ -60,7 +92,7 @@ class OrderController extends Controller
                 inputWeightKg: (string) $request->validated('input_weight_kg'),
                 butcherId: (int) $request->user()->id,
             );
-        } catch (RuntimeException $e) {
+        } catch (RuntimeException|InvalidArgumentException $e) {
             return back()->withErrors(['batch_id' => $e->getMessage()]);
         }
 
@@ -93,7 +125,7 @@ class OrderController extends Controller
 
         try {
             (new RegisterButcheryOutputWeightAction)->execute($orderLine->id, (string) $request->validated('actual_weight_kg'));
-        } catch (RuntimeException $e) {
+        } catch (RuntimeException|InvalidArgumentException $e) {
             return back()->withErrors(['actual_weight_kg' => $e->getMessage()]);
         }
 
@@ -104,7 +136,7 @@ class OrderController extends Controller
     {
         try {
             (new CloseButcheryOrderAction)->execute($order->id, (int) $request->user()->id);
-        } catch (RuntimeException $e) {
+        } catch (RuntimeException|InvalidArgumentException $e) {
             return back()->withErrors(['close' => $e->getMessage()]);
         }
 

@@ -115,4 +115,103 @@ describe('OrderShow: layout, jerarquía CTA y formularios', () => {
         expect(patch.mock.calls[0][1]).toEqual({ actual_weight_kg: '19.800' });
         expect(wrapper.get('form button[type="submit"]').text()).toBe('Guardando…');
     });
+
+    it('permite editar el peso de una línea ya registrada mientras la orden sigue abierta', async () => {
+        patch.mockClear();
+        pageErrors = {};
+        const wrapper = mount(OrderShow, {
+            props: {
+                order: {
+                    id: 5,
+                    code: 'D-00005',
+                    status: 'open',
+                    input_weight_kg: '50.000',
+                    expected_shrinkage_percent: '5.50',
+                    batch: { code: 'L-0013', total_cost: '100.00', product: { name: 'Res de canal' } },
+                    butcher: { name: 'Carlos' },
+                    lines: [
+                        {
+                            id: 10,
+                            cut_product: { name: 'Pollo de res' },
+                            expected_yield_percent: '1.50',
+                            expected_weight_kg: '0.750',
+                            actual_weight_kg: '49.000',
+                            deviation_percent: null,
+                            allocated_cost: null,
+                        },
+                    ],
+                },
+                inputCost: { usd: '$ 100,00', bs: null, rate: null },
+                deviationThresholdPercent: '2.00',
+            },
+        });
+
+        expect(wrapper.find('form').exists()).toBe(false);
+        await wrapper.get('[data-testid="edit-line-weight"]').trigger('click');
+
+        const input = wrapper.get('input[inputmode="decimal"]');
+        expect((input.element as HTMLInputElement).value).toBe('49,00');
+
+        await input.setValue('0,75');
+        await wrapper.get('form').trigger('submit');
+
+        expect(patch).toHaveBeenCalledTimes(1);
+        expect(patch.mock.calls[0][0]).toBe('/butchery/orders/5/lines/10');
+        expect(patch.mock.calls[0][1]).toEqual({ actual_weight_kg: '0.75' });
+    });
+
+    it('edita correctamente pesos >= 1.000 kg sin contaminar el valor con separador de miles', async () => {
+        patch.mockClear();
+        pageErrors = {};
+        const wrapper = mount(OrderShow, {
+            props: {
+                order: {
+                    ...order,
+                    input_weight_kg: '2000.000',
+                    lines: [
+                        {
+                            id: 11,
+                            cut_product: { name: 'Pecho' },
+                            expected_yield_percent: '60.00',
+                            expected_weight_kg: '1200.000',
+                            actual_weight_kg: '1250.500',
+                            deviation_percent: '2.53',
+                            allocated_cost: null,
+                        },
+                    ],
+                },
+                inputCost: { usd: '$ 4.000,00', bs: null, rate: null },
+                deviationThresholdPercent: '2.00',
+            },
+        });
+
+        await wrapper.get('[data-testid="edit-line-weight"]').trigger('click');
+
+        const input = wrapper.get('input[inputmode="decimal"]');
+        expect((input.element as HTMLInputElement).value).toBe('1250,50');
+
+        await wrapper.get('form').trigger('submit');
+
+        expect(patch).toHaveBeenCalledTimes(1);
+        expect(patch.mock.calls[0][1]).toEqual({ actual_weight_kg: '1250.50' });
+    });
+
+    it('muestra el aviso y motivo correcto cuando la orden fue anulada', () => {
+        pageErrors = {};
+        const wrapper = mount(OrderShow, {
+            props: {
+                order: {
+                    ...order,
+                    status: 'voided',
+                    void_reason: 'Lote equivocado al abrir',
+                },
+                inputCost: { usd: '$ 25,51', bs: null, rate: null },
+                deviationThresholdPercent: '2.00',
+            },
+        });
+
+        expect(wrapper.text()).toContain('Orden anulada.');
+        expect(wrapper.text()).toContain('Lote equivocado al abrir');
+        expect(wrapper.text()).not.toContain('Orden cerrada.');
+    });
 });

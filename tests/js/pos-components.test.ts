@@ -225,7 +225,7 @@ describe('ProductTile [BR-04 / BR-05 / BR-18]', () => {
         expect(wrapper.text()).toContain('Pechuga de pollo');
         expect(wrapper.text()).toContain('$ 5,50');
         expect(wrapper.text()).toContain('/kg');
-        expect(wrapper.text()).toContain('18,200 kg');
+        expect(wrapper.text()).toContain('18,20 kg');
         expect(wrapper.text()).toContain('PLU 00102');
         expect(wrapper.findComponent(TaxBadge).exists()).toBe(true);
         expect(wrapper.classes()).toContain('bg-surface');
@@ -250,7 +250,7 @@ describe('ProductTile [BR-04 / BR-05 / BR-18]', () => {
 
         expect(wrapper.classes()).toEqual(expect.arrayContaining(['ring-2', 'ring-brand']));
         expect(wrapper.attributes('aria-pressed')).toBe('true');
-        expect(wrapper.get('[data-cart-badge]').text()).toBe('0,300 kg');
+        expect(wrapper.get('[data-cart-badge]').text()).toBe('0,30 kg');
     });
 
     it('renderiza imagen de referencia cuando recibe imageUrl', () => {
@@ -267,7 +267,7 @@ describe('ProductTile [BR-04 / BR-05 / BR-18]', () => {
         expect(img.exists()).toBe(true);
         expect(img.attributes('src')).toBe('/storage/products/filete-pollo.jpg');
         expect(img.attributes('alt')).toBe('Filete de pollo');
-        expect(wrapper.get('[data-cart-badge]').text()).toBe('1,500 kg');
+        expect(wrapper.get('[data-cart-badge]').text()).toBe('1,50 kg');
     });
 
     it('formatea unidades enteras para productos por pieza y marca sin stock', () => {

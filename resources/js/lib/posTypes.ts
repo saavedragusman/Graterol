@@ -87,6 +87,7 @@ export interface PosCustomerReceivables {
 export interface PosPermissions {
     can_sell_credit: boolean;
     can_override_credit: boolean;
+    can_manage_rates?: boolean;
 }
 
 export interface PosExpectedRow {

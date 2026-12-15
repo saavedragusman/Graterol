@@ -48,6 +48,17 @@ class UpdateDraftPurchaseAction
 
             $safeAttributes = Arr::only($headerAttributes, self::EDITABLE_HEADER_FIELDS);
 
+            if (isset($safeAttributes['supplier_invoice_number'])) {
+                $duplicate = Purchase::where('supplier_id', $locked->supplier_id)
+                    ->where('supplier_invoice_number', (string) $safeAttributes['supplier_invoice_number'])
+                    ->where('id', '!=', $locked->id)
+                    ->exists();
+
+                if ($duplicate) {
+                    throw new RuntimeException('Ya existe una compra con ese número de factura para este proveedor.');
+                }
+            }
+
             if ($safeAttributes !== []) {
                 $locked->update($safeAttributes);
             }

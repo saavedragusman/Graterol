@@ -518,6 +518,28 @@ it('enforces read-only cash sessions and lets admin close another cashier sessio
             ->exists())->toBeTrue();
 });
 
+it('clamps negative expected cash amount to 0.00 when closing a cash session from office [BR-21]', function () {
+    $admin = srUser('administrador');
+    $cashier = User::factory()->create();
+    $cashier->roles()->attach(Role::where('name', 'cajero')->firstOrFail());
+
+    ['session' => $session] = srCreateConfirmedSale($cashier);
+    $cashVes = PaymentMethod::where('code', 'cash_ves')->firstOrFail();
+
+    // Reducimos el fondo de apertura a 0 para que el vuelto de Bs 80 deje un esperado negativo (-80.00).
+    $session->counts()->where('payment_method_id', $cashVes->id)->update(['opening_amount' => '0.00']);
+
+    Livewire::test(ViewCashSession::class, ['record' => $session->getKey()])
+        ->mountAction('closeSession')
+        ->assertActionDataSet(fn (array $data): bool => ($data['counted_'.$cashVes->id] ?? null) === '0.00')
+        ->callMountedAction()
+        ->assertHasNoActionErrors()
+        ->assertActionHidden('closeSession');
+
+    expect($session->fresh()->status)->toBe(CashSessionStatus::Closed)
+        ->and($session->counts()->where('payment_method_id', $cashVes->id)->firstOrFail()->counted_amount)->toBe('0.00');
+});
+
 // --- ProductResource PLU (BR-18) ---
 
 it('shows the optional plu_code column and form field in ProductResource [BR-18]', function () {

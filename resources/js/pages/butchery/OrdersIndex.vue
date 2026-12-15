@@ -6,8 +6,9 @@ import AppHeader from '../../components/AppHeader.vue';
 import AppInput from '../../components/AppInput.vue';
 import AppNotice from '../../components/AppNotice.vue';
 import ListRow from '../../components/ListRow.vue';
+import PushNotificationsButton from '../../components/PushNotificationsButton.vue';
 import StatusBadge from '../../components/StatusBadge.vue';
-import { formatKg, normalizeDecimal } from '../../lib/format';
+import { formatKg, formatShortDate, normalizeDecimal } from '../../lib/format';
 
 interface Product {
     name: string;
@@ -36,6 +37,11 @@ interface AvailableBatch {
     code: string;
     product_name: string;
     available_weight_kg: string;
+    purchase_id?: number | null;
+    purchase_invoice_number?: string | null;
+    supplier_name?: string | null;
+    received_at?: string | null;
+    expires_at?: string | null;
 }
 
 defineProps<{ openOrders: OpenOrder[]; availableBatches: AvailableBatch[] }>();
@@ -71,19 +77,44 @@ function batchError(batchId: number): string | undefined {
 
     return errors.value.input_weight_kg ?? errors.value.batch_id;
 }
+
+function batchOriginSummary(batch: AvailableBatch): string {
+    const parts: string[] = [];
+
+    if (batch.purchase_id) {
+        parts.push(`Compra #${batch.purchase_id}`);
+    }
+
+    if (batch.purchase_invoice_number) {
+        parts.push(`Fact. ${batch.purchase_invoice_number}`);
+    }
+
+    if (batch.supplier_name) {
+        parts.push(batch.supplier_name);
+    }
+
+    if (batch.received_at) {
+        parts.push(`Recibido ${formatShortDate(batch.received_at)}`);
+    }
+
+    return parts.join(' · ');
+}
 </script>
 
 <template>
     <div class="flex min-h-screen flex-col bg-canvas text-ink">
         <AppHeader variant="floor" title="Despiece" subtitle="Órdenes y lotes disponibles">
             <template #trailing>
-                <a
-                    href="/admin"
-                    data-testid="dashboard-link"
-                    class="inline-flex min-h-[36px] shrink-0 items-center rounded-full bg-surface/15 px-3 py-1 text-xs font-semibold text-surface hover:bg-surface/25"
-                >
-                    Dashboard
-                </a>
+                <div class="flex items-center gap-2">
+                    <PushNotificationsButton />
+                    <a
+                        href="/admin"
+                        data-testid="dashboard-link"
+                        class="inline-flex min-h-[36px] shrink-0 items-center rounded-full bg-surface/15 px-3 py-1 text-xs font-semibold text-surface hover:bg-surface/25"
+                    >
+                        Dashboard
+                    </a>
+                </div>
             </template>
         </AppHeader>
 
@@ -120,6 +151,15 @@ function batchError(batchId: number): string | undefined {
                             :title="batch.product_name"
                             :subtitle="`Lote ${batch.code} · Disponible ${formatKg(batch.available_weight_kg)} kg`"
                         />
+                        <div
+                            v-if="batchOriginSummary(batch) || batch.expires_at"
+                            class="flex flex-wrap items-center gap-x-2 gap-y-1 px-4 pb-1 text-[13px] text-ink-muted"
+                        >
+                            <span v-if="batchOriginSummary(batch)">{{ batchOriginSummary(batch) }}</span>
+                            <StatusBadge v-if="batch.expires_at" tone="warning">
+                                Vence {{ formatShortDate(batch.expires_at) }}
+                            </StatusBadge>
+                        </div>
                         <form class="flex items-start gap-3 px-4 pb-2 pt-1" @submit.prevent="openOrder(batch.id)">
                             <AppInput
                                 v-model="inputWeight[batch.id]"
@@ -127,7 +167,7 @@ function batchError(batchId: number): string | undefined {
                                 label="Kg de entrada"
                                 numeric
                                 inputmode="decimal"
-                                placeholder="0,000"
+                                placeholder="0,00"
                                 :error="batchError(batch.id)"
                             />
                             <AppButton

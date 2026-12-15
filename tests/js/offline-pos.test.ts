@@ -3,7 +3,7 @@ import { createOfflineDb } from '@/lib/offlineDb';
 import { calculateProvisionalSale } from '@/lib/posCalculator';
 import type { PendingOfflineSalePayload, PosSaleDto } from '@/lib/posTypes';
 import { generateScaleBarcode, parseScaleBarcode } from '@/lib/scaleBarcode';
-import { createSyncManager, generateClientUuid } from '@/lib/syncQueue';
+import { createSyncManager, generateClientUuid, MAX_SYNC_BATCH_SIZE, SyncHttpError } from '@/lib/syncQueue';
 
 describe('posCalculator (paridad con SaleCalculator PHP, BR-01 / BR-19 / BR-20 / BR-24)', () => {
     it('calcula totales línea por línea en Bs, exento e IVA por alícuota sin float', () => {
@@ -216,5 +216,69 @@ describe('syncQueue + offlineDb (BR-26)', () => {
         expect(summary.synced).toBe(1);
         expect(summary.discrepancies).toBe(1);
         expect((await manager.getPending()).length).toBe(0);
+    });
+
+    it('trocea lotes grandes, aisla un ítem rechazado con 422 y permite descartarlo sin trabar el cierre [BR-26]', async () => {
+        const db = createOfflineDb(true);
+        const batchSizes: number[] = [];
+        const totalItems = MAX_SYNC_BATCH_SIZE + 2;
+        let badUuid = '';
+
+        const manager = createSyncManager(db, async (sales) => {
+            batchSizes.push(sales.length);
+
+            if (sales.some((s) => s.client_uuid === badUuid)) {
+                throw new SyncHttpError(422, 'Documento de cliente inválido.');
+            }
+
+            return sales.map((s) => ({
+                client_uuid: s.client_uuid,
+                status: 'synced',
+                sale_id: 100,
+                sale_code: 'V-0100',
+            }));
+        });
+
+        for (let i = 0; i < totalItems; i++) {
+            const uuid = generateClientUuid();
+            if (i === totalItems - 1) {
+                badUuid = uuid;
+            }
+            const payload: PendingOfflineSalePayload = {
+                client_uuid: uuid,
+                cash_session_id: 1,
+                customer_id: null,
+                price_list: 'detail',
+                lines: [{ product_id: 1, quantity: '1.000' }],
+                payments: [{ payment_method_id: 1, amount: '800.00' }],
+                change_currency: 'VES',
+                change_payment_method_id: 1,
+                invoice_number: null,
+                control_number: null,
+                sold_at: '2026-11-30T18:00:00Z',
+                provisional: { exchange_rate: '200.00', total_ves: '800.00', total_usd: '4.00' },
+            };
+            await manager.enqueueSale(payload, {
+                code: `LOCAL-${i}`,
+                client_uuid: uuid,
+                status: 'pending_offline',
+            } as unknown as PosSaleDto);
+        }
+
+        const summary = await manager.syncAll();
+
+        expect(batchSizes[0]).toBe(MAX_SYNC_BATCH_SIZE);
+        expect(summary.synced).toBe(totalItems - 1);
+        expect(summary.failed).toBe(1);
+
+        const remaining = await manager.getPending();
+        expect(remaining).toHaveLength(1);
+        expect(remaining[0].client_uuid).toBe(badUuid);
+        expect(remaining[0].status).toBe('error');
+        expect(remaining[0].last_error).toBe('Documento de cliente inválido.');
+
+        // Permite descartar únicamente ítems en estado error.
+        expect(await manager.discardFailedItem(badUuid)).toBe(true);
+        expect(await manager.getPending()).toHaveLength(0);
     });
 });

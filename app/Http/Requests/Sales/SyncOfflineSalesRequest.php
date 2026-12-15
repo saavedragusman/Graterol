@@ -28,6 +28,8 @@ class SyncOfflineSalesRequest extends FormRequest
             'sales.*.customer.type' => ['required_with:sales.*.customer', 'string', 'in:final_consumer,taxpayer'],
             'sales.*.customer.document_id' => ['required_with:sales.*.customer', 'string', 'max:30'],
             'sales.*.customer.name' => ['required_with:sales.*.customer', 'string', 'max:180'],
+            'sales.*.customer.phone' => ['nullable', 'string', 'max:40'],
+            'sales.*.customer.address' => ['nullable', 'string', 'max:255'],
             'sales.*.price_list' => ['nullable', 'string', 'in:detail,wholesale'],
             'sales.*.lines' => ['required', 'array', 'min:1'],
             'sales.*.lines.*.product_id' => ['required', 'integer'],

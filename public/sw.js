@@ -1,5 +1,5 @@
 /* BR-26 (DEC-11 A): Service Worker nativo sin dependencias externas para el POS PWA. */
-const CACHE_NAME = 'erp-pos-shell-v3';
+const CACHE_NAME = 'erp-pos-shell-v4';
 const PRECACHE_URLS = [
     '/manifest.webmanifest',
     '/pwa-icon/192.png',
@@ -143,4 +143,52 @@ self.addEventListener('fetch', (event) => {
                 }),
         );
     }
+});
+
+// Avisos Web Push nativos (recepciones pendientes y alertas operativas).
+self.addEventListener('push', (event) => {
+    let data = {};
+
+    if (event.data) {
+        try {
+            data = event.data.json();
+        } catch {
+            data = { body: event.data.text() };
+        }
+    }
+
+    const title = data.title || 'ERP Graterol';
+    const options = {
+        body: data.body || '',
+        icon: data.icon || '/pwa-icon/192.png',
+        badge: '/pwa-icon/192.png',
+        tag: data.tag || 'erp-notification',
+        data: {
+            url: data.url || '/purchasing/receipts',
+        },
+    };
+
+    event.waitUntil(self.registration.showNotification(title, options));
+});
+
+self.addEventListener('notificationclick', (event) => {
+    event.notification.close();
+
+    const rawUrl = event.notification.data && event.notification.data.url ? event.notification.data.url : '/purchasing/receipts';
+    const targetUrl = new URL(rawUrl, self.location.origin).href;
+
+    event.waitUntil(
+        self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+            for (const client of clients) {
+                if (new URL(client.url).origin === self.location.origin) {
+                    if ('navigate' in client) {
+                        client.navigate(targetUrl);
+                    }
+                    return client.focus();
+                }
+            }
+
+            return self.clients.openWindow(targetUrl);
+        }),
+    );
 });

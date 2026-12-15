@@ -10,10 +10,12 @@ it('BR-01: guarda el peso en kg con 3 decimales', function () {
     expect($weight->toStorageString())->toBe('20.123');
 });
 
-it('BR-01: muestra el peso en formato es-VE con 3 decimales', function () {
-    $weight = Weight::fromString('1284.5');
-
-    expect($weight->toDisplayString())->toBe('1.284,500');
+it('BR-01: muestra el peso en formato es-VE con 2 decimales si el tercero es cero y 3 si no', function () {
+    expect(Weight::fromString('1284.5')->toDisplayString())->toBe('1.284,50')
+        ->and(Weight::fromString('3.750')->toDisplayString())->toBe('3,75')
+        ->and(Weight::fromString('3.756')->toDisplayString())->toBe('3,756')
+        ->and(Weight::fromString('1.000')->toDisplayString())->toBe('1,00')
+        ->and(Weight::fromString('-0.000')->toDisplayString())->toBe('0,00');
 });
 
 it('BR-01: suma y resta pesos preservando 3 decimales', function () {

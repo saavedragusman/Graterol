@@ -77,7 +77,7 @@ class ButcheryOrderResource extends Resource
                 TextColumn::make('butcher.name')->label('Carnicero'),
                 TextColumn::make('input_weight_kg')->label('Kg de entrada')
                     ->alignEnd()
-                    ->formatStateUsing(fn (?string $state): string => $state === null ? '—' : EsVeNumberFormatter::format($state, 3)),
+                    ->formatStateUsing(fn (?string $state): string => $state === null ? '—' : EsVeNumberFormatter::formatKg($state)),
                 TextColumn::make('status')->label('Estado')->badge()
                     ->formatStateUsing(fn (string $state): string => self::STATUS_LABELS[$state] ?? $state)
                     ->color(fn (string $state): string => self::STATUS_COLORS[$state] ?? 'gray'),
@@ -171,9 +171,9 @@ class ButcheryOrderResource extends Resource
 
             $lines[] = [
                 'cutName' => (string) data_get($line, 'cutProduct.name', '—'),
-                'expectedWeight' => EsVeNumberFormatter::format((string) $line->expected_weight_kg, 3),
+                'expectedWeight' => EsVeNumberFormatter::formatKg((string) $line->expected_weight_kg),
                 'expectedYield' => EsVeNumberFormatter::format((string) $line->expected_yield_percent, 2),
-                'actualWeight' => $actual === null ? null : EsVeNumberFormatter::format($actual, 3),
+                'actualWeight' => $actual === null ? null : EsVeNumberFormatter::formatKg($actual),
                 'deviationFormatted' => $deviation === null ? null : EsVeNumberFormatter::format($deviation, 2),
                 'aboveThreshold' => self::exceedsDeviationThreshold($deviation, $threshold),
                 'allocatedCostMain' => $allocated['main'],
@@ -190,8 +190,8 @@ class ButcheryOrderResource extends Resource
         $expectedShrinkageInt = max(0, min(100, (int) (string) (new Number((string) $order->expected_shrinkage_percent))->round(0)));
         $shrinkageBarPercent = min($expectedShrinkageInt, max(0, 100 - $registeredBarPercent));
 
-        $registeredKg = EsVeNumberFormatter::format((string) $registeredTotal->round(3), 3);
-        $inputWeightKg = EsVeNumberFormatter::format((string) $order->input_weight_kg, 3);
+        $registeredKg = EsVeNumberFormatter::formatKg((string) $registeredTotal->round(3));
+        $inputWeightKg = EsVeNumberFormatter::formatKg((string) $order->input_weight_kg);
         $expectedShrinkagePercent = EsVeNumberFormatter::format((string) $order->expected_shrinkage_percent, 2);
 
         return [
@@ -203,7 +203,7 @@ class ButcheryOrderResource extends Resource
             'butcherName' => (string) data_get($order, 'butcher.name', '—'),
             'inputWeightKg' => $inputWeightKg,
             'expectedShrinkagePercent' => $expectedShrinkagePercent,
-            'actualShrinkageKg' => $order->actual_shrinkage_kg === null ? null : EsVeNumberFormatter::format((string) $order->actual_shrinkage_kg, 3),
+            'actualShrinkageKg' => $order->actual_shrinkage_kg === null ? null : EsVeNumberFormatter::formatKg((string) $order->actual_shrinkage_kg),
             'voidReason' => $order->void_reason === null ? null : (string) $order->void_reason,
             'inputCostMain' => $inputCostMain,
             'inputCostSecondary' => $inputCostSecondary,

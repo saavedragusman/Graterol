@@ -13,7 +13,7 @@ use InvalidArgumentException;
 /**
  * BR-16/DEC-07 A: abre una sesión de conteo físico en `draft` con una línea por lote elegido.
  *
- * - Sin lotes indicados, cuenta todos los lotes con saldo > 0 (`StockBalance::activeBatches`).
+ * - Sin lotes indicados, cuenta todos los lotes con saldo ≠ 0 (`StockBalance::countableBatches`, incluidos los negativos por BR-17).
  * - Rechaza una selección vacía y lotes inexistentes; un lote repetido genera una sola línea.
  * - El código `C-0007` es el siguiente número consecutivo, calculado bajo un candado asesor de
  *   PostgreSQL de la transacción: dos sesiones abiertas a la vez nunca comparten código y no
@@ -35,7 +35,7 @@ class OpenInventoryCountAction
         $ids = array_values(array_unique(array_map('intval', $batchIds)));
 
         if ($ids === []) {
-            $ids = $this->stock->activeBatches()->pluck('id')->map(fn ($id) => (int) $id)->all();
+            $ids = $this->stock->countableBatches()->pluck('id')->map(fn ($id) => (int) $id)->all();
         }
 
         if ($ids === []) {

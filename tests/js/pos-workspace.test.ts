@@ -237,7 +237,7 @@ describe('PosWorkspace (BR-18, BR-19, BR-22, BR-25, BR-26)', () => {
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
         await flushPromises();
 
-        expect(wrapper.text()).toContain('1,500 kg');
+        expect(wrapper.text()).toContain('1,50 kg');
         wrapper.unmount();
     });
 
@@ -368,6 +368,163 @@ describe('PosWorkspace (BR-18, BR-19, BR-22, BR-25, BR-26)', () => {
 
         expect(promptMock).toHaveBeenCalledOnce();
         expect(window.__deferredPwaInstallPrompt).toBeNull();
+
+        wrapper.unmount();
+    });
+
+    it('muestra paymentError dentro de StickyActionBar al fallar el cobro', async () => {
+        Object.defineProperty(window.navigator, 'onLine', { value: true, configurable: true });
+
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async (url: string) => {
+                if (url.includes('/customers')) {
+                    return new Response(
+                        JSON.stringify({
+                            customer: {
+                                id: 55,
+                                type: 'final_consumer',
+                                document_id: 'V-20111222',
+                                name: 'Cliente Error',
+                                phone: null,
+                                address: null,
+                                credit_enabled: false,
+                                credit_limit_usd: null,
+                                credit_term_days: 7,
+                                credit_balance_usd: '0.00',
+                                credit_available_usd: null,
+                                credit_has_overdue: false,
+                            },
+                        }),
+                        { status: 201 },
+                    );
+                }
+                return new Response(JSON.stringify({ message: 'Stock insuficiente en servidor' }), { status: 422 });
+            }),
+        );
+
+        const wrapper = mount(PosWorkspace, {
+            props: {
+                bootstrap: makeSnapshot(),
+                auth: { user: { id: 2, name: 'Ana Cajera', permissions: ['pos.sell', 'pos.close-own'] } },
+            },
+        });
+        await flushPromises();
+
+        // Agrega 1 kg al ticket y pasa a Cobrar.
+        await wrapper.findAll('button').find((b) => b.text().includes('Filete de pollo'))!.trigger('click');
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: '1' }));
+        await flushPromises();
+        await wrapper.findAll('button').find((b) => b.text().includes('Agregar al ticket'))!.trigger('click');
+        await wrapper.findAll('button').find((b) => b.text().trim() === 'Cobrar')!.trigger('click');
+
+        // Agrega pago que cubre el total ($5 = Bs 1.000).
+        await wrapper.findAll('button').find((b) => b.text().includes('Efectivo USD'))!.trigger('click');
+        await wrapper.find('#payment-amount').setValue('5,00');
+        await wrapper.findAll('button').find((b) => b.text().includes('Agregar pago'))!.trigger('click');
+
+        // Selecciona cliente obligatorio y confirma venta (devuelve 422).
+        await wrapper.find('[data-testid="checkout-select-customer"]').trigger('click');
+        await wrapper.find('#new-customer-doc').setValue('V-20111222');
+        await wrapper.find('#new-customer-name').setValue('Cliente Error');
+        await wrapper.findAll('button').find((b) => b.text().includes('Guardar y seleccionar'))!.trigger('click');
+        await flushPromises();
+
+        await wrapper.find('[data-testid="confirm-sale-submit"]').trigger('click');
+        await flushPromises();
+
+        const alerts = wrapper.findAll('[role="alert"]');
+        expect(alerts.some((el) => el.text().includes('Stock insuficiente en servidor'))).toBe(true);
+
+        wrapper.unmount();
+    });
+
+    it('actualiza session_sales, numeración usada e IndexedDB al asociar factura diferida [BR-25]', async () => {
+        Object.defineProperty(window.navigator, 'onLine', { value: true, configurable: true });
+
+        const snap = makeSnapshot();
+        snap.session_sales = [
+            {
+                id: 99,
+                code: 'V-000099',
+                client_uuid: 'uuid-deferred-99',
+                status: 'confirmed',
+                sold_at: '2026-11-30T15:00:00Z',
+                exchange_rate: '200.00',
+                customer: {
+                    id: 1,
+                    type: 'final_consumer',
+                    document_id: 'V-20333444',
+                    name: 'Cliente Diferido',
+                    phone: null,
+                    address: null,
+                },
+                payment_condition: 'cash',
+                credit_due_at: null,
+                credit_paid_usd: null,
+                credit_balance_usd: null,
+                credit_status: null,
+                exempt_subtotal_ves: '1000.00',
+                taxable_subtotal_ves: '0.00',
+                tax_total_ves: '0.00',
+                igtf_base_ves: '0.00',
+                igtf_amount_ves: '0.00',
+                total_ves: '1000.00',
+                total_usd: '5.00',
+                change_amount: '0.00',
+                change_currency: 'VES',
+                lines: [],
+                payments: [],
+                fiscal_document: null,
+            },
+        ] as unknown as PosBootstrap['session_sales'];
+
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async () =>
+                new Response(
+                    JSON.stringify({
+                        fiscal_document: {
+                            invoice_number: '000555',
+                            control_number: '00-000555',
+                            is_contingency: false,
+                            is_duplicate_number: false,
+                        },
+                    }),
+                    { status: 201 },
+                ),
+            ),
+        );
+
+        const wrapper = mount(PosWorkspace, {
+            props: {
+                bootstrap: snap,
+                auth: { user: { id: 2, name: 'Ana Cajera', permissions: ['pos.sell', 'pos.close-own'] } },
+            },
+        });
+        await flushPromises();
+
+        // Abre Historial del turno → Ver recibo → Cargar n.º de talonario.
+        await wrapper.findAll('button').find((b) => b.text().includes('Historial del turno'))!.trigger('click');
+        await flushPromises();
+
+        await wrapper.findAll('button').find((b) => b.text().includes('Ver recibo'))!.trigger('click');
+        await flushPromises();
+
+        await wrapper.findAll('button').find((b) => b.text().includes('Cargar n.º de talonario'))!.trigger('click');
+        await flushPromises();
+
+        await wrapper.find('#attach-invoice-num').setValue('000555');
+        await wrapper.find('#attach-control-num').setValue('00-000555');
+        await wrapper.findAll('button').find((b) => b.text().includes('Guardar registro de talonario'))!.trigger('click');
+        await flushPromises();
+
+        expect(wrapper.text()).toContain('000555');
+
+        const persisted = await offlineDb.loadSnapshot();
+        expect(persisted?.used_invoice_numbers).toContain('000555');
+        expect(persisted?.used_control_numbers).toContain('00-000555');
+        expect(persisted?.session_sales?.[0]?.fiscal_document?.invoice_number).toBe('000555');
 
         wrapper.unmount();
     });
