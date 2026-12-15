@@ -317,4 +317,43 @@ describe('StickyActionBar', () => {
         expect(wrapper.classes()).toContain('z-20');
         expect(wrapper.classes()).toContain('pb-[calc(1.25rem+env(safe-area-inset-bottom))]');
     });
+
+    it('se desfija cuando visualViewport se reduce por teclado virtual y limpia listeners al desmontar [C3]', async () => {
+        const listeners = new Map<string, Set<EventListener>>();
+        const fakeVv = {
+            height: 800,
+            addEventListener: vi.fn((type: string, cb: EventListener, opts?: { signal?: AbortSignal }) => {
+                const set = listeners.get(type) ?? new Set<EventListener>();
+                set.add(cb);
+                listeners.set(type, set);
+                opts?.signal?.addEventListener('abort', () => set.delete(cb));
+            }),
+            removeEventListener: vi.fn(),
+        };
+        const originalInnerHeight = window.innerHeight;
+        Object.defineProperty(window, 'innerHeight', { value: 800, configurable: true });
+        Object.defineProperty(window, 'visualViewport', { value: fakeVv, configurable: true });
+
+        try {
+            const wrapper = mount(StickyActionBar, { slots: { default: () => h('button', 'Confirmar') } });
+            expect(wrapper.attributes('data-keyboard-unpinned')).toBe('false');
+            expect(wrapper.classes()).toContain('fixed');
+
+            fakeVv.height = 460;
+            for (const cb of listeners.get('resize') ?? []) {
+                cb(new Event('resize'));
+            }
+            await wrapper.vm.$nextTick();
+
+            expect(wrapper.attributes('data-keyboard-unpinned')).toBe('true');
+            expect(wrapper.classes()).toContain('static');
+            expect(wrapper.classes()).not.toContain('fixed');
+
+            wrapper.unmount();
+            expect(listeners.get('resize')?.size ?? 0).toBe(0);
+        } finally {
+            Object.defineProperty(window, 'innerHeight', { value: originalInnerHeight, configurable: true });
+            Object.defineProperty(window, 'visualViewport', { value: undefined, configurable: true });
+        }
+    });
 });

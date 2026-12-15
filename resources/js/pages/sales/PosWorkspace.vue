@@ -948,6 +948,15 @@ function fillRemainingForSelectedMethod(): void {
     paymentAmountInput.value = Number(remaining) > 0 ? remaining.replace('.', ',') : '';
 }
 
+function onImeSafeEnter(event: KeyboardEvent, action: () => void): void {
+    if (event.isComposing || event.keyCode === 229) {
+        return;
+    }
+
+    event.preventDefault();
+    action();
+}
+
 function addDraftPayment(): void {
     paymentError.value = null;
     const method = selectedMethod.value;
@@ -1939,7 +1948,7 @@ onUnmounted(() => {
         </header>
 
         <!-- Contenido principal -->
-        <main class="mx-auto max-w-7xl px-4 pb-28 pt-4 sm:px-6 lg:pb-8">
+        <main class="mx-auto max-w-7xl scroll-pb-[calc(7.5rem+env(safe-area-inset-bottom))] px-4 pb-28 pt-4 sm:px-6 lg:pb-8">
             <AppNotice
                 v-if="isRateStale || isRateMissing"
                 data-testid="pos-stale-rate-banner"
@@ -2022,7 +2031,9 @@ onUnmounted(() => {
                             :model-value="openingAmounts[method.id] ?? ''"
                             :label="`Fondo inicial · ${method.name} (${method.currency})`"
                             placeholder="0,00"
+                            numeric
                             inputmode="decimal"
+                            enterkeyhint="next"
                             @update:model-value="(val) => (openingAmounts[method.id] = val)"
                         />
                     </div>
@@ -2032,6 +2043,8 @@ onUnmounted(() => {
                         v-model="openingNotes"
                         label="Notas de apertura (opcional)"
                         placeholder="Turno mañana"
+                        enterkeyhint="done"
+                        @keydown.enter="onImeSafeEnter($event, openCashSession)"
                     />
 
                     <AppButton
@@ -2503,7 +2516,10 @@ onUnmounted(() => {
                                 v-model="paymentAmountInput"
                                 :label="`Monto en ${selectedMethod.currency}`"
                                 placeholder="0,00"
+                                numeric
                                 inputmode="decimal"
+                                :enterkeyhint="selectedMethod.requires_reference ? 'next' : 'done'"
+                                @keydown.enter="onImeSafeEnter($event, addDraftPayment)"
                             />
                             <AppInput
                                 v-if="selectedMethod.requires_reference"
@@ -2511,6 +2527,8 @@ onUnmounted(() => {
                                 v-model="paymentReferenceInput"
                                 label="Referencia / últimos dígitos"
                                 placeholder="Ej. 0412"
+                                enterkeyhint="done"
+                                @keydown.enter="onImeSafeEnter($event, addDraftPayment)"
                             />
                         </div>
 
@@ -2907,7 +2925,9 @@ onUnmounted(() => {
                                     :model-value="countedAmounts[row.payment_method_id] ?? ''"
                                     :label="`Contado (${row.currency})`"
                                     placeholder="0,00"
+                                    numeric
                                     inputmode="decimal"
+                                    enterkeyhint="next"
                                     @update:model-value="(val) => (countedAmounts[row.payment_method_id] = val)"
                                 />
 
@@ -2927,6 +2947,7 @@ onUnmounted(() => {
                             v-model="closingNotes"
                             label="Observaciones de cierre (opcional)"
                             placeholder="Ej. Sin novedades"
+                            enterkeyhint="done"
                         />
 
                         <AppNotice v-if="cashCloseError" tone="error">

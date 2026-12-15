@@ -696,4 +696,38 @@ describe('PosWorkspace (BR-18, BR-19, BR-22, BR-25, BR-26)', () => {
 
         wrapper.unmount();
     });
+
+    it('habilita numeric, enterkeyhint y Enter IME-safe en captura de pago [C3]', async () => {
+        const wrapper = mount(PosWorkspace, {
+            props: {
+                bootstrap: makeSnapshot(),
+                auth: { user: { id: 2, name: 'Ana Cajera', permissions: ['pos.sell'] } },
+            },
+        });
+        await flushPromises();
+
+        await wrapper.findAll('button').find((b) => b.text().includes('Filete de pollo'))!.trigger('click');
+        await wrapper.get('[data-key="1"]').trigger('click');
+        await wrapper.findAll('button').find((b) => b.text().includes('Agregar al ticket'))!.trigger('click');
+        await wrapper.findAll('button').find((b) => b.text().trim() === 'Cobrar')!.trigger('click');
+        await flushPromises();
+
+        const amountInput = wrapper.get('#payment-amount');
+        expect(amountInput.classes()).toEqual(expect.arrayContaining(['tabular-nums', 'text-[18px]', 'text-right']));
+        expect(amountInput.attributes('enterkeyhint')).toBe('done');
+
+        await amountInput.setValue('1000,00');
+
+        // Enter durante composición IME no debe agregar pago prematuramente.
+        await amountInput.trigger('keydown', { key: 'Enter', isComposing: true });
+        await flushPromises();
+        expect(wrapper.findAll('button[aria-label="Quitar pago"]')).toHaveLength(0);
+
+        // Enter fuera de composición sí registra el pago.
+        await amountInput.trigger('keydown', { key: 'Enter', isComposing: false });
+        await flushPromises();
+        expect(wrapper.findAll('button[aria-label="Quitar pago"]')).toHaveLength(1);
+
+        wrapper.unmount();
+    });
 });
