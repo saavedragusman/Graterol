@@ -646,7 +646,10 @@ function setFeedback(tone: 'success' | 'warning' | 'error' | 'info', message: st
     feedbackNotice.value = { tone, message };
 }
 
+const editingCartKey = ref<string | null>(null);
+
 function openProductSheet(product: PosProduct): void {
+    editingCartKey.value = null;
     activeProduct.value = product;
     weighMode.value = 'manual';
     keypadInput.value = product.unit === 'piece' ? '1' : '';
@@ -656,7 +659,26 @@ function openProductSheet(product: PosProduct): void {
     weighSheetOpen.value = true;
 }
 
+function openCartLineForEdit(cartItem: CartLine): void {
+    const product = snapshot.value.products.find((p) => p.id === cartItem.productId);
+    if (!product) {
+        return;
+    }
+
+    editingCartKey.value = cartItem.key;
+    activeProduct.value = product;
+    weighMode.value = 'manual';
+    keypadInput.value = product.unit === 'piece'
+        ? String(Math.trunc(Number(cartItem.quantity)))
+        : cartItem.quantity.replace('.', ',').replace(/,?0+$/, '');
+    barcodeInput.value = '';
+    barcodeError.value = null;
+    scannedBarcode.value = cartItem.scaleBarcode;
+    weighSheetOpen.value = true;
+}
+
 function openBarcodeScannerSheet(): void {
+    editingCartKey.value = null;
     activeProduct.value = null;
     weighMode.value = 'barcode';
     keypadInput.value = '';
@@ -725,13 +747,23 @@ function addActiveProductToCart(): void {
     const scaled = parseScaled(normalizedQty, 3);
     const qtyStr = formatScaled(scaled, 3);
 
-    cart.value.push({
-        key: `${activeProduct.value.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        productId: activeProduct.value.id,
-        quantity: qtyStr,
-        scaleBarcode: scannedBarcode.value,
-    });
+    if (editingCartKey.value !== null) {
+        const targetKey = editingCartKey.value;
+        cart.value = cart.value.map((line) =>
+            line.key === targetKey
+                ? { ...line, quantity: qtyStr, scaleBarcode: scannedBarcode.value }
+                : line,
+        );
+    } else {
+        cart.value.push({
+            key: `${activeProduct.value.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            productId: activeProduct.value.id,
+            quantity: qtyStr,
+            scaleBarcode: scannedBarcode.value,
+        });
+    }
 
+    editingCartKey.value = null;
     weighSheetOpen.value = false;
     activeProduct.value = null;
     scannedBarcode.value = null;
@@ -1688,7 +1720,7 @@ onUnmounted(() => {
                     <button
                         v-if="deferredInstallPrompt"
                         type="button"
-                        class="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-accent px-3 py-1 text-xs font-bold text-on-accent"
+                        class="inline-flex min-h-12 items-center gap-1.5 rounded-full bg-accent px-3.5 py-1 text-xs font-bold text-on-accent"
                         @click="triggerInstallPwa"
                     >
                         <AppIcon name="download" :size="15" />
@@ -1699,7 +1731,7 @@ onUnmounted(() => {
                         v-if="isOnline"
                         href="/admin"
                         data-testid="pos-dashboard-link"
-                        class="inline-flex min-h-[36px] items-center rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-white hover:bg-white/25"
+                        class="inline-flex min-h-12 items-center rounded-full bg-white/15 px-3.5 py-1 text-xs font-semibold text-white hover:bg-white/25"
                     >
                         Dashboard
                     </a>
@@ -1715,7 +1747,7 @@ onUnmounted(() => {
                 <div class="mx-auto flex max-w-7xl items-center gap-2 px-6 py-2">
                     <button
                         type="button"
-                        class="min-h-[40px] rounded-[12px] px-4 text-sm font-semibold transition"
+                        class="min-h-12 rounded-[12px] px-4 text-sm font-semibold transition"
                         :class="activeView === 'sell' || activeView === 'checkout' ? 'bg-white text-brand' : 'text-white/90 hover:bg-white/10'"
                         @click="activeView = 'sell'"
                     >
@@ -1723,7 +1755,7 @@ onUnmounted(() => {
                     </button>
                     <button
                         type="button"
-                        class="min-h-[40px] rounded-[12px] px-4 text-sm font-semibold transition"
+                        class="min-h-12 rounded-[12px] px-4 text-sm font-semibold transition"
                         :class="activeView === 'history' ? 'bg-white text-brand' : 'text-white/90 hover:bg-white/10'"
                         @click="activeView = 'history'"
                     >
@@ -1737,7 +1769,7 @@ onUnmounted(() => {
                     </button>
                     <button
                         type="button"
-                        class="min-h-[40px] rounded-[12px] px-4 text-sm font-semibold transition"
+                        class="min-h-12 rounded-[12px] px-4 text-sm font-semibold transition"
                         :class="activeView === 'cash' ? 'bg-white text-brand' : 'text-white/90 hover:bg-white/10'"
                         @click="activeView = 'cash'"
                     >
@@ -1769,7 +1801,7 @@ onUnmounted(() => {
                         v-if="canManageRates && isOnline"
                         href="/admin/exchange-rates"
                         data-testid="pos-register-rate-link"
-                        class="font-bold underline decoration-2 underline-offset-2"
+                        class="inline-flex min-h-12 items-center font-bold underline decoration-2 underline-offset-2"
                     >
                         Registrar tasa manual
                     </a>
@@ -1786,7 +1818,7 @@ onUnmounted(() => {
                     <button
                         type="button"
                         aria-label="Cerrar aviso"
-                        class="text-xs font-semibold underline"
+                        class="inline-flex min-h-12 shrink-0 items-center px-2 text-xs font-semibold underline"
                         @click="feedbackNotice = null"
                     >
                         Cerrar
@@ -1885,6 +1917,10 @@ onUnmounted(() => {
                                 type="search"
                                 aria-label="Buscar producto o código PLU"
                                 placeholder="Buscar corte, producto o PLU…"
+                                autocomplete="off"
+                                autocorrect="off"
+                                autocapitalize="none"
+                                spellcheck="false"
                                 class="h-[52px] w-full rounded-[14px] border-2 border-line bg-surface pl-11 pr-4 text-base text-ink placeholder:text-ink-muted focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/25"
                             />
                             <span class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-muted">
@@ -1915,7 +1951,7 @@ onUnmounted(() => {
                                 ]"
                                 :key="cat.value"
                                 type="button"
-                                class="min-h-[40px] rounded-full border px-3.5 text-sm font-semibold transition"
+                                class="min-h-12 rounded-full border px-4 text-sm font-semibold transition"
                                 :class="
                                     categoryFilter === cat.value
                                         ? 'border-brand bg-brand text-white'
@@ -2003,9 +2039,15 @@ onUnmounted(() => {
                                 <li
                                     v-for="(line, idx) in provisionalSale.lines"
                                     :key="cart[idx]?.key ?? idx"
-                                    class="flex items-start justify-between gap-2 py-2.5"
+                                    class="flex items-center justify-between gap-2 py-2"
                                 >
-                                    <div class="min-w-0 flex-1">
+                                    <button
+                                        type="button"
+                                        data-testid="edit-cart-line"
+                                        :aria-label="`Editar cantidad de ${line.productName}`"
+                                        class="flex min-h-12 min-w-0 flex-1 cursor-pointer flex-col justify-center rounded-[10px] px-1.5 text-left transition-colors hover:bg-canvas focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+                                        @click="openCartLineForEdit(cart[idx])"
+                                    >
                                         <div class="flex items-center gap-1.5">
                                             <p class="truncate text-sm font-semibold text-ink">{{ line.productName }}</p>
                                             <TaxBadge :is-exempt="line.isTaxExempt" :tax-rate="line.taxRate" compact />
@@ -2014,8 +2056,8 @@ onUnmounted(() => {
                                             {{ line.unit === 'piece' ? `${Number(line.quantity)} und` : `${formatKg(line.quantity)} kg` }}
                                             · $ {{ formatMoney(line.unitPriceUsd) }}
                                         </p>
-                                    </div>
-                                    <div class="flex items-center gap-2 text-right tabular-nums">
+                                    </button>
+                                    <div class="flex shrink-0 items-center gap-1.5 text-right tabular-nums">
                                         <div>
                                             <p class="text-sm font-bold text-ink">Bs {{ formatMoney(line.lineSubtotalVes) }}</p>
                                             <p class="text-xs text-ink-muted">$ {{ formatMoney(line.lineSubtotalUsd) }}</p>
@@ -2023,7 +2065,7 @@ onUnmounted(() => {
                                         <button
                                             type="button"
                                             aria-label="Quitar artículo"
-                                            class="inline-flex h-9 w-9 items-center justify-center rounded-[10px] text-ink-muted hover:bg-brand-soft hover:text-brand"
+                                            class="inline-flex h-12 w-12 items-center justify-center rounded-[12px] text-ink-muted hover:bg-brand-soft hover:text-brand"
                                             @click="removeCartLine(cart[idx].key)"
                                         >
                                             <AppIcon name="trash" class="h-4 w-4" />
@@ -2098,7 +2140,7 @@ onUnmounted(() => {
                     <div class="flex items-center justify-between gap-3">
                         <button
                             type="button"
-                            class="inline-flex min-h-[44px] items-center gap-1.5 rounded-[12px] bg-white/15 px-3 text-sm font-semibold text-white hover:bg-white/25"
+                            class="inline-flex min-h-12 items-center gap-1.5 rounded-[12px] bg-white/15 px-4 text-sm font-semibold text-white hover:bg-white/25"
                             @click="activeView = 'sell'"
                         >
                             Volver al ticket
@@ -2257,7 +2299,7 @@ onUnmounted(() => {
                             </p>
                             <button
                                 type="button"
-                                class="text-xs font-bold text-brand underline"
+                                class="inline-flex min-h-12 items-center rounded-[10px] px-2 text-xs font-bold text-brand underline"
                                 @click="fillRemainingForSelectedMethod"
                             >
                                 Completar restante (
@@ -2333,7 +2375,7 @@ onUnmounted(() => {
                                 <button
                                     type="button"
                                     aria-label="Quitar pago"
-                                    class="inline-flex h-9 w-9 items-center justify-center rounded-[10px] text-ink-muted hover:bg-brand-soft hover:text-brand"
+                                    class="inline-flex h-12 w-12 items-center justify-center rounded-[12px] text-ink-muted hover:bg-brand-soft hover:text-brand"
                                     @click="removeDraftPayment(draftPayments[idx].id)"
                                 >
                                     <AppIcon name="x" class="h-4 w-4" />
@@ -2405,7 +2447,7 @@ onUnmounted(() => {
                         <button
                             v-if="!snapshot.settings.require_manual_invoice"
                             type="button"
-                            class="shrink-0 text-xs font-bold text-brand underline"
+                            class="inline-flex min-h-12 shrink-0 items-center rounded-[10px] px-2 text-xs font-bold text-brand underline"
                             @click="toggleManualInvoiceFields"
                         >
                             {{ showManualInvoiceFields ? 'Ocultar' : 'Cargar ahora' }}
@@ -2801,7 +2843,7 @@ onUnmounted(() => {
                     :disabled="!weighPreview.valid"
                     @click="addActiveProductToCart"
                 >
-                    Agregar al ticket
+                    {{ editingCartKey ? 'Actualizar en ticket' : 'Agregar al ticket' }}
                     <span v-if="weighPreview.usd"> · {{ weighPreview.usd }}</span>
                 </AppButton>
             </template>
@@ -2819,13 +2861,17 @@ onUnmounted(() => {
                     v-model="customerSearch"
                     label="Buscar cliente registrado"
                     placeholder="Nombre, cédula o RIF…"
+                    autocomplete="off"
+                    autocorrect="off"
+                    autocapitalize="none"
+                    spellcheck="false"
                 />
 
                 <ul v-if="filteredCustomers.length > 0" class="max-h-40 divide-y divide-line-soft overflow-y-auto rounded-[16px] border border-line-soft">
                     <li v-for="c in filteredCustomers" :key="c.id">
                         <button
                             type="button"
-                            class="flex w-full items-center justify-between px-3.5 py-2.5 text-left text-sm hover:bg-canvas"
+                            class="flex min-h-12 w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-sm hover:bg-canvas"
                             @click="selectCustomerFromList(c)"
                         >
                             <span class="font-semibold text-ink">{{ c.name }}</span>
@@ -2852,6 +2898,9 @@ onUnmounted(() => {
                             v-model="newCustomerForm.document_id"
                             :label="newCustomerForm.type === 'taxpayer' ? 'RIF' : 'Cédula'"
                             :placeholder="newCustomerForm.type === 'taxpayer' ? 'J-12345678-9' : 'V-12345678'"
+                            autocorrect="off"
+                            autocapitalize="characters"
+                            spellcheck="false"
                         />
                         <AppInput
                             id="new-customer-name"
@@ -2898,12 +2947,18 @@ onUnmounted(() => {
                     v-model="attachInvoiceNumber"
                     label="N.º de factura"
                     placeholder="0001245"
+                    autocorrect="off"
+                    autocapitalize="none"
+                    spellcheck="false"
                 />
                 <AppInput
                     id="attach-control-num"
                     v-model="attachControlNumber"
                     label="N.º de control"
                     placeholder="00-001245"
+                    autocorrect="off"
+                    autocapitalize="none"
+                    spellcheck="false"
                 />
                 <AppNotice v-if="attachInvoiceError" tone="error">
                     {{ attachInvoiceError }}
@@ -2939,6 +2994,10 @@ onUnmounted(() => {
                         label="Correo del supervisor autorizado"
                         placeholder="supervisor@empresa.com"
                         type="email"
+                        autocomplete="username"
+                        autocorrect="off"
+                        autocapitalize="none"
+                        spellcheck="false"
                     />
                     <AppInput
                         id="credit-override-password"
@@ -2946,6 +3005,7 @@ onUnmounted(() => {
                         label="Contraseña del supervisor"
                         placeholder="••••••••"
                         type="password"
+                        autocomplete="current-password"
                     />
                 </template>
                 <AppNotice v-else tone="info">

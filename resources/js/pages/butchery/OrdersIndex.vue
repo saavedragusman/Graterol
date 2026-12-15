@@ -110,7 +110,7 @@ function batchOriginSummary(batch: AvailableBatch): string {
                     <a
                         href="/admin"
                         data-testid="dashboard-link"
-                        class="inline-flex min-h-[36px] shrink-0 items-center rounded-full bg-surface/15 px-3 py-1 text-xs font-semibold text-surface hover:bg-surface/25"
+                        class="inline-flex min-h-12 shrink-0 items-center rounded-full bg-surface/15 px-3.5 py-1 text-xs font-semibold text-surface hover:bg-surface/25"
                     >
                         Dashboard
                     </a>

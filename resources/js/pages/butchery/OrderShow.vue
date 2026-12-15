@@ -212,7 +212,7 @@ function lineError(lineId: number): string | undefined {
                                     v-if="isOpen && !editingLine[line.id]"
                                     type="button"
                                     data-testid="edit-line-weight"
-                                    class="text-xs font-semibold text-brand hover:underline"
+                                    class="inline-flex min-h-12 items-center rounded-[10px] px-3 text-sm font-semibold text-brand hover:bg-brand-soft"
                                     @click="startEdit(line)"
                                 >
                                     Editar
@@ -249,7 +249,7 @@ function lineError(lineId: number): string | undefined {
                             <button
                                 v-if="editingLine[line.id]"
                                 type="button"
-                                class="text-xs font-semibold text-ink-muted hover:text-ink"
+                                class="inline-flex min-h-12 items-center rounded-[10px] px-3 text-sm font-semibold text-ink-muted hover:bg-canvas hover:text-ink"
                                 @click="cancelEdit(line.id)"
                             >
                                 Cancelar

@@ -528,4 +528,44 @@ describe('PosWorkspace (BR-18, BR-19, BR-22, BR-25, BR-26)', () => {
 
         wrapper.unmount();
     });
+
+    it('permite tocar una línea del carrito para editar su peso, mantiene blancos táctiles >= 48px y atributos de teclado', async () => {
+        const wrapper = mount(PosWorkspace, {
+            props: {
+                bootstrap: makeSnapshot(),
+                auth: { user: { id: 2, name: 'Ana Cajera', permissions: ['pos.sell', 'pos.close-own'] } },
+            },
+        });
+        await flushPromises();
+
+        const searchInput = wrapper.get('input[type="search"]');
+        expect(searchInput.attributes('autocorrect')).toBe('off');
+        expect(searchInput.attributes('autocapitalize')).toBe('none');
+        expect(searchInput.attributes('spellcheck')).toBe('false');
+
+        // Agrega 1 kg de Filete de pollo
+        await wrapper.findAll('button').find((b) => b.text().includes('Filete de pollo'))!.trigger('click');
+        await flushPromises();
+        await wrapper.get('[data-key="1"]').trigger('click');
+        await wrapper.findAll('button').find((b) => b.text().includes('Agregar al ticket'))!.trigger('click');
+        await flushPromises();
+
+        expect(wrapper.findAll('[data-testid="edit-cart-line"]')).toHaveLength(1);
+        expect(wrapper.get('button[aria-label="Quitar artículo"]').classes()).toEqual(
+            expect.arrayContaining(['h-12', 'w-12']),
+        );
+
+        // Toca la línea del carrito para cambiar 1 kg -> 2 kg sin duplicar la línea
+        await wrapper.get('[data-testid="edit-cart-line"]').trigger('click');
+        await flushPromises();
+        await wrapper.get('[data-key="backspace"]').trigger('click');
+        await wrapper.get('[data-key="2"]').trigger('click');
+        await wrapper.findAll('button').find((b) => b.text().includes('Actualizar en ticket'))!.trigger('click');
+        await flushPromises();
+
+        expect(wrapper.findAll('[data-testid="edit-cart-line"]')).toHaveLength(1);
+        expect(wrapper.get('[data-testid="edit-cart-line"]').text()).toContain('2,00 kg');
+
+        wrapper.unmount();
+    });
 });

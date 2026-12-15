@@ -103,7 +103,7 @@ async function toggle(): Promise<void> {
         :disabled="state === 'loading' || state === 'denied' || state === 'insecure'"
         :title="state === 'insecure' ? 'Las notificaciones push requieren HTTPS' : undefined"
         :class="[
-            'inline-flex min-h-[36px] shrink-0 items-center rounded-full px-3 py-1 text-xs font-semibold transition-colors',
+            'inline-flex min-h-12 shrink-0 items-center rounded-full px-3.5 py-1 text-xs font-semibold transition-colors',
             state === 'subscribed'
                 ? 'bg-accent text-on-accent'
                 : 'bg-surface/15 text-surface hover:bg-surface/25',
