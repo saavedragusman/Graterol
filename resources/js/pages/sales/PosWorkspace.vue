@@ -1910,7 +1910,7 @@ onUnmounted(() => {
             <nav
                 v-if="snapshot.cash_session"
                 aria-label="Secciones del POS"
-                class="hidden border-t border-white/15 lg:block"
+                class="hidden border-t border-white/15 md:block"
             >
                 <div class="mx-auto flex max-w-7xl items-center gap-2 px-6 py-2">
                     <button
@@ -1948,7 +1948,7 @@ onUnmounted(() => {
         </header>
 
         <!-- Contenido principal -->
-        <main class="mx-auto max-w-7xl scroll-pb-[calc(7.5rem+env(safe-area-inset-bottom))] px-4 pb-28 pt-4 sm:px-6 lg:pb-8">
+        <main class="mx-auto max-w-7xl scroll-pb-[calc(7.5rem+env(safe-area-inset-bottom))] px-4 pb-28 pt-4 sm:px-6 md:pb-8">
             <AppNotice
                 v-if="isRateStale || isRateMissing"
                 data-testid="pos-stale-rate-banner"
@@ -2077,10 +2077,14 @@ onUnmounted(() => {
             <!-- 2. VENTA: CATÁLOGO + PANEL DE TICKET (m-vender.html + d-pos.html) -->
             <section
                 v-else-if="activeView === 'sell'"
-                class="grid grid-cols-1 gap-5 lg:grid-cols-12"
+                data-testid="pos-sell-layout"
+                class="grid grid-cols-1 gap-5 md:grid-cols-12"
             >
-                <!-- Columna catálogo -->
-                <div class="space-y-4 lg:col-span-7 xl:col-span-8">
+                <!-- Columna catálogo (Container Query para adaptar columnas al ancho real disponible, A4) -->
+                <div
+                    data-testid="pos-catalog-column"
+                    class="@container/catalog min-w-0 space-y-4 md:col-span-7 xl:col-span-8"
+                >
                     <!-- Buscador + Escáner EAN-13 -->
                     <div class="flex items-stretch gap-2.5">
                         <div class="relative flex-1">
@@ -2147,10 +2151,11 @@ onUnmounted(() => {
                         </div>
                     </div>
 
-                    <!-- Grilla de productos -->
+                    <!-- Grilla de productos (columnas guiadas por @container/catalog) -->
                     <div
                         v-if="filteredProducts.length > 0"
-                        class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4"
+                        data-testid="pos-product-grid"
+                        class="grid grid-cols-2 gap-3 @[500px]/catalog:grid-cols-3 @[740px]/catalog:grid-cols-4"
                     >
                         <ProductTile
                             v-for="(product, index) in filteredProducts"
@@ -2178,8 +2183,8 @@ onUnmounted(() => {
                     </div>
                 </div>
 
-                <!-- Columna Ticket / Carrito (fija en tablet/escritorio según d-pos.html) -->
-                <aside class="lg:col-span-5 xl:col-span-4">
+                <!-- Columna Ticket / Carrito (visible junto al catálogo desde tablet 768px, A4) -->
+                <aside class="min-w-0 md:col-span-5 xl:col-span-4">
                     <div class="receipt-paper sticky top-4 my-2 flex flex-col px-4 py-5 sm:px-5 sm:py-6">
                         <!-- Cliente (BR-23) -->
                         <div class="flex items-center justify-between gap-2 border-b border-dashed border-line pb-3">
@@ -2969,8 +2974,8 @@ onUnmounted(() => {
             </section>
         </main>
 
-        <!-- Navegación inferior en móvil (< 1024px) -->
-        <div v-if="snapshot.cash_session && activeView !== 'checkout'" class="lg:hidden">
+        <!-- Navegación inferior en móvil (< 768px) -->
+        <div v-if="snapshot.cash_session && activeView !== 'checkout'" class="md:hidden">
             <BottomNav
                 :items="bottomNavItems"
                 :active-key="activeView === 'receipt' ? 'history' : activeView"

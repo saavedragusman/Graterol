@@ -730,4 +730,25 @@ describe('PosWorkspace (BR-18, BR-19, BR-22, BR-25, BR-26)', () => {
 
         wrapper.unmount();
     });
+
+    it('activa layout dividido en tablet desde 768px y usa Container Queries en la grilla de productos [A4]', async () => {
+        const wrapper = mount(PosWorkspace, {
+            props: {
+                bootstrap: makeSnapshot(),
+                auth: { user: { id: 2, name: 'Ana Cajera', permissions: ['pos.sell'] } },
+            },
+        });
+        await flushPromises();
+
+        expect(wrapper.get('[data-testid="pos-sell-layout"]').classes()).toContain('md:grid-cols-12');
+        expect(wrapper.get('[data-testid="pos-catalog-column"]').classes()).toEqual(
+            expect.arrayContaining(['@container/catalog', 'md:col-span-7', 'xl:col-span-8']),
+        );
+        expect(wrapper.get('[data-testid="pos-product-grid"]').classes()).toEqual(
+            expect.arrayContaining(['grid-cols-2', '@[500px]/catalog:grid-cols-3', '@[740px]/catalog:grid-cols-4']),
+        );
+        expect(wrapper.get('aside').classes()).toEqual(expect.arrayContaining(['md:col-span-5', 'xl:col-span-4']));
+
+        wrapper.unmount();
+    });
 });
