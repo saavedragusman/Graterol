@@ -6,6 +6,7 @@ import AppHeader from '../../components/AppHeader.vue';
 import AppInput from '../../components/AppInput.vue';
 import AppNotice from '../../components/AppNotice.vue';
 import ListRow from '../../components/ListRow.vue';
+import NotificationsBell from '../../components/NotificationsBell.vue';
 import PushNotificationsButton from '../../components/PushNotificationsButton.vue';
 import StatusBadge from '../../components/StatusBadge.vue';
 import { formatKg, formatShortDate, normalizeDecimal } from '../../lib/format';
@@ -105,8 +106,9 @@ function batchOriginSummary(batch: AvailableBatch): string {
     <div class="flex min-h-screen flex-col bg-canvas text-ink">
         <AppHeader variant="floor" title="Despiece" subtitle="Órdenes y lotes disponibles">
             <template #trailing>
-                <div class="flex items-center gap-2">
+                <div class="flex flex-wrap items-center gap-2">
                     <PushNotificationsButton />
+                    <NotificationsBell on-dark />
                     <a
                         href="/admin"
                         data-testid="dashboard-link"

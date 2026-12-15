@@ -23,7 +23,7 @@ withDefaults(
         ]"
     >
         <div class="mx-auto flex w-full max-w-xl flex-col gap-3.5 md:max-w-3xl lg:max-w-4xl">
-            <div class="flex items-center gap-2.5">
+            <div class="flex flex-wrap items-center gap-2.5">
                 <Link
                     v-if="backHref"
                     :href="backHref"
@@ -43,7 +43,9 @@ withDefaults(
                         {{ subtitle }}
                     </p>
                 </div>
-                <slot name="trailing" />
+                <div v-if="$slots.trailing" class="flex shrink-0 flex-wrap items-center gap-2">
+                    <slot name="trailing" />
+                </div>
             </div>
             <div v-if="$slots.default" :class="['grid gap-2 tabular-nums', columns === 2 ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-3']">
                 <slot />

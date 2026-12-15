@@ -6,6 +6,7 @@ import AppInput from '@/components/AppInput.vue';
 import AppNotice from '@/components/AppNotice.vue';
 import BottomNav, { type BottomNavItem } from '@/components/BottomNav.vue';
 import BottomSheet from '@/components/BottomSheet.vue';
+import NotificationsBell from '@/components/NotificationsBell.vue';
 import NumericKeypad from '@/components/NumericKeypad.vue';
 import PaymentMethodTile from '@/components/PaymentMethodTile.vue';
 import ProductTile from '@/components/ProductTile.vue';
@@ -1884,6 +1885,8 @@ onUnmounted(() => {
                         :pending-count="pendingQueue.length"
                         on-dark
                     />
+
+                    <NotificationsBell :online="isOnline" on-dark />
 
                     <button
                         v-if="deferredInstallPrompt"

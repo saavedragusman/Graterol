@@ -662,7 +662,7 @@ describe('PosWorkspace (BR-18, BR-19, BR-22, BR-25, BR-26)', () => {
         vi.advanceTimersByTime(500);
         await flushPromises();
 
-        expect(fetchMock).not.toHaveBeenCalled();
+        expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/pos/customers/search'))).toBe(false);
         vi.useRealTimers();
     });
 

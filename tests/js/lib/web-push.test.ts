@@ -19,7 +19,7 @@ describe('webPush helpers y PushNotificationsButton', () => {
     const originalIsSecureContext = window.isSecureContext;
 
     beforeEach(() => {
-        mockPermissions = ['purchases.receive'];
+        mockPermissions = ['purchasing.receive'];
         mockVapidKey = 'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8';
     });
 
@@ -38,7 +38,7 @@ describe('webPush helpers y PushNotificationsButton', () => {
         expect(bytes.length).toBe(65);
     });
 
-    it('oculta el botón si el usuario no tiene permiso purchases.receive', () => {
+    it('oculta el botón si el usuario no tiene permiso purchasing.receive', () => {
         mockPermissions = ['sales.create'];
 
         const wrapper = mount(PushNotificationsButton);

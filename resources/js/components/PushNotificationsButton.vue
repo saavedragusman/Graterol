@@ -15,7 +15,7 @@ const page = usePage<{
     webPush?: { vapidPublicKey?: string | null };
 }>();
 
-const canReceive = computed(() => page.props.auth?.user?.permissions?.includes('purchases.receive') ?? false);
+const canReceive = computed(() => page.props.auth?.user?.permissions?.includes('purchasing.receive') ?? false);
 const vapidPublicKey = computed(() => page.props.webPush?.vapidPublicKey ?? null);
 const isVisible = computed(() => canReceive.value && Boolean(vapidPublicKey.value));
 
