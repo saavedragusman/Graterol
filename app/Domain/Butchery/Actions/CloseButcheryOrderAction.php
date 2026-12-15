@@ -8,6 +8,12 @@ use App\Domain\Butchery\Models\ButcheryOrder;
 use App\Domain\Catalog\Models\Product;
 use App\Domain\Catalog\PriceList;
 use App\Domain\Inventory\Actions\CreateLotFromButcheryOutputAction;
+use App\Domain\Settings\Actions\DispatchOperationalNotificationAction;
+use App\Domain\Settings\CompanySettings;
+use App\Domain\Settings\PermissionKey;
+use App\Models\User;
+use App\Notifications\OperationalAlertNotification;
+use App\Support\Formatting\EsVeNumberFormatter;
 use BcMath\Number;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
@@ -77,12 +83,27 @@ class CloseButcheryOrderAction
 
             $allocated = (new AllocateButcheryCostsAction)->execute($orderInputCost->toInternalString(), $cutsByKey);
 
+            $threshold = new Number(app(CompanySettings::class)->deviationThresholdPercent());
+            $outOfThresholdCount = 0;
+            $worstDeviation = new Number('0');
+
             foreach ($lines as $line) {
                 $weight = new Number((string) $line->actual_weight_kg);
                 $deviation = $weight->div($inputWeight, 10)
                     ->mul(new Number('100'))
                     ->sub(new Number((string) $line->expected_yield_percent))
                     ->round(2);
+
+                $absDeviation = $deviation->compare(new Number('0')) < 0
+                    ? $deviation->mul(new Number('-1'))
+                    : $deviation;
+
+                if ($absDeviation->compare($threshold) > 0) {
+                    $outOfThresholdCount++;
+                    if ($absDeviation->compare($worstDeviation) > 0) {
+                        $worstDeviation = $absDeviation;
+                    }
+                }
 
                 $outputBatchId = null;
 
@@ -112,6 +133,38 @@ class CloseButcheryOrderAction
                 'actual_shrinkage_kg' => (string) $inputWeight->sub($totalOutput),
                 'closed_at' => now(),
             ]);
+
+            if ($outOfThresholdCount > 0) {
+                $closedOrderId = $order->id;
+                $orderCode = $order->code;
+                $thresholdLabel = EsVeNumberFormatter::format((string) $threshold, 2);
+                $worstLabel = EsVeNumberFormatter::format((string) $worstDeviation, 2);
+                $cutsLabel = $outOfThresholdCount === 1 ? '1 corte superó' : "{$outOfThresholdCount} cortes superaron";
+
+                DB::afterCommit(static function () use ($closedOrderId, $orderCode, $cutsLabel, $thresholdLabel, $worstLabel): void {
+                    app(DispatchOperationalNotificationAction::class)->execute(
+                        [
+                            PermissionKey::ButcheryProcess,
+                            PermissionKey::ButcheryManageTemplates,
+                            PermissionKey::ReportsView,
+                        ],
+                        static function (User $user) use ($closedOrderId, $orderCode, $cutsLabel, $thresholdLabel, $worstLabel): OperationalAlertNotification {
+                            $canOpenOrder = $user->hasPermission(PermissionKey::ButcheryProcess->value)
+                                || $user->hasPermission(PermissionKey::ButcheryManageTemplates->value);
+
+                            return new OperationalAlertNotification(
+                                title: "Desvío de merma en {$orderCode}",
+                                body: "{$cutsLabel} el umbral de {$thresholdLabel} pts (máx. {$worstLabel} pts).",
+                                url: $canOpenOrder ? "/admin/butchery-orders/{$closedOrderId}" : '/admin/reportes/rendimiento',
+                                tone: 'warning',
+                                category: 'butchery_deviation',
+                                dedupeKey: "butchery-deviation:{$closedOrderId}",
+                                actionLabel: $canOpenOrder ? 'Ver orden' : 'Ver rendimiento',
+                            );
+                        },
+                    );
+                });
+            }
 
             return $order->fresh(['lines']);
         });

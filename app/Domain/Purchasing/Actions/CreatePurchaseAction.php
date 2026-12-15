@@ -6,9 +6,12 @@ namespace App\Domain\Purchasing\Actions;
 
 use App\Domain\Purchasing\Actions\Concerns\ValidatesPurchasableProducts;
 use App\Domain\Purchasing\Models\Purchase;
+use App\Domain\Settings\Actions\DispatchOperationalNotificationAction;
 use App\Domain\Settings\CompanySettings;
 use App\Domain\Settings\Models\ExchangeRate;
+use App\Domain\Settings\PermissionKey;
 use App\Jobs\SendPendingReceiptPushJob;
+use App\Notifications\OperationalAlertNotification;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
@@ -79,6 +82,27 @@ class CreatePurchaseAction
             }
 
             SendPendingReceiptPushJob::dispatch($purchase->id)->afterCommit();
+
+            $purchaseId = $purchase->id;
+            $invoiceNumber = $purchase->supplier_invoice_number;
+            $linesCount = count($lines);
+            DB::afterCommit(static function () use ($purchaseId, $invoiceNumber, $linesCount): void {
+                $supplierName = Purchase::with('supplier')->find($purchaseId)?->supplier->name ?? 'Proveedor';
+                $linesLabel = $linesCount === 1 ? '1 línea' : "{$linesCount} líneas";
+
+                app(DispatchOperationalNotificationAction::class)->execute(
+                    [PermissionKey::PurchasingReceive],
+                    new OperationalAlertNotification(
+                        title: 'Nueva recepción pendiente',
+                        body: "{$supplierName} · Factura {$invoiceNumber} ({$linesLabel})",
+                        url: "/purchasing/receipts/{$purchaseId}",
+                        tone: 'info',
+                        category: 'pending_receipt',
+                        dedupeKey: "pending-receipt:{$purchaseId}",
+                        actionLabel: 'Ir a recibir',
+                    ),
+                );
+            });
 
             return $purchase->load('lines');
         });

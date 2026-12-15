@@ -6,6 +6,7 @@ namespace App\Domain\Purchasing\Actions;
 
 use App\Domain\Inventory\Actions\CreateLotFromPurchaseLineAction;
 use App\Domain\Purchasing\Models\Purchase;
+use App\Domain\Settings\Actions\DispatchOperationalNotificationAction;
 use App\Support\ValueObjects\Money;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
@@ -86,6 +87,9 @@ class ReceivePurchaseAction
                 'received_by' => $receivedByUserId,
                 'received_at' => now(),
             ]);
+
+            $purchaseId = $locked->id;
+            DB::afterCommit(static fn () => app(DispatchOperationalNotificationAction::class)->markReadByDedupeKey("pending-receipt:{$purchaseId}"));
 
             return $locked->fresh(['lines.batch']);
         });

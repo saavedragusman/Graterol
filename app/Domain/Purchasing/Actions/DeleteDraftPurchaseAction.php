@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Domain\Purchasing\Actions;
 
 use App\Domain\Purchasing\Models\Purchase;
+use App\Domain\Settings\Actions\DispatchOperationalNotificationAction;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
@@ -23,8 +24,11 @@ class DeleteDraftPurchaseAction
                 throw new RuntimeException('Solo se puede eliminar una compra en borrador; las recibidas se anulan.');
             }
 
+            $purchaseId = $locked->id;
             $locked->lines()->delete();
             $locked->delete();
+
+            DB::afterCommit(static fn () => app(DispatchOperationalNotificationAction::class)->markReadByDedupeKey("pending-receipt:{$purchaseId}"));
         });
     }
 }

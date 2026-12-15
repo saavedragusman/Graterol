@@ -1,5 +1,6 @@
 <?php
 
+use App\Jobs\CheckExpiringBatchesNotificationsJob;
 use App\Jobs\FetchBcvRateJob;
 use App\Support\DisplayTimezone;
 use Illuminate\Foundation\Inspiring;
@@ -17,5 +18,12 @@ Artisan::command('inspire', function () {
 Schedule::call(fn () => FetchBcvRateJob::dispatchSync())
     ->name('bcv-rate-fetch')
     ->cron('0 7,17 * * 1-5')
+    ->timezone(DisplayTimezone::CARACAS)
+    ->withoutOverlapping();
+
+// BR-14 / DEC-NOTIF-04: chequeo diario síncrono de lotes vencidos y por vencer (07:05 Caracas).
+Schedule::call(fn () => CheckExpiringBatchesNotificationsJob::dispatchSync())
+    ->name('inventory-batch-expiry-notifications')
+    ->dailyAt('07:05')
     ->timezone(DisplayTimezone::CARACAS)
     ->withoutOverlapping();
