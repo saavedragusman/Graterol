@@ -83,7 +83,7 @@ class CloseButcheryOrderAction
 
             $allocated = (new AllocateButcheryCostsAction)->execute($orderInputCost->toInternalString(), $cutsByKey);
 
-            $threshold = new Number(app(CompanySettings::class)->deviationThresholdPercent());
+            $threshold = new Number((new CompanySettings)->deviationThresholdPercent());
             $outOfThresholdCount = 0;
             $worstDeviation = new Number('0');
 
