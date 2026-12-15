@@ -130,6 +130,23 @@ describe('AppButton', () => {
             expect.arrayContaining(['border-[1.5px]', 'rounded-[14px]', 'font-semibold', 'border-brand', 'bg-surface', 'text-brand']),
         );
     });
+
+    it('soporta prop block, variante danger con tokens semánticos y altura de 64 px en tablet para size lg', () => {
+        const cta = mount(AppButton, {
+            props: { variant: 'accent', size: 'lg', block: true },
+            slots: { default: 'Cobrar' },
+        });
+        expect(cta.classes()).toEqual(expect.arrayContaining(['w-full', 'h-14', 'md:h-16']));
+        expect(cta.attributes('block')).toBeUndefined();
+
+        const danger = mount(AppButton, {
+            props: { variant: 'danger', size: 'md' },
+            slots: { default: 'Descartar' },
+        });
+        expect(danger.classes()).toEqual(
+            expect.arrayContaining(['border-brand', 'bg-brand-soft', 'text-brand', 'font-semibold']),
+        );
+    });
 });
 
 describe('AppHeader y HeaderStat', () => {
