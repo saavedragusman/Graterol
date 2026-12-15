@@ -1,9 +1,17 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createOfflineDb } from '@/lib/offlineDb';
 import { calculateProvisionalSale } from '@/lib/posCalculator';
 import type { PendingOfflineSalePayload, PosSaleDto } from '@/lib/posTypes';
 import { generateScaleBarcode, parseScaleBarcode } from '@/lib/scaleBarcode';
-import { createSyncManager, generateClientUuid, MAX_SYNC_BATCH_SIZE, SyncHttpError } from '@/lib/syncQueue';
+import {
+    createSyncManager,
+    defaultSyncTransport,
+    generateClientUuid,
+    isNetworkOrTimeoutError,
+    MAX_SYNC_BATCH_SIZE,
+    SYNC_LOCK_NAME,
+    SyncHttpError,
+} from '@/lib/syncQueue';
 
 describe('posCalculator (paridad con SaleCalculator PHP, BR-01 / BR-19 / BR-20 / BR-24)', () => {
     it('calcula totales línea por línea en Bs, exento e IVA por alícuota sin float', () => {
@@ -280,5 +288,171 @@ describe('syncQueue + offlineDb (BR-26)', () => {
         // Permite descartar únicamente ítems en estado error.
         expect(await manager.discardFailedItem(badUuid)).toBe(true);
         expect(await manager.getPending()).toHaveLength(0);
+    });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+        vi.unstubAllGlobals();
+        vi.useRealTimers();
+    });
+
+    it('adjunta AbortSignal de timeout en defaultSyncTransport y distingue red/timeout de HTTP 4xx/5xx [C5]', async () => {
+        const timeoutErr = new DOMException('Timed out', 'TimeoutError');
+        const fetchMock = vi.fn().mockRejectedValueOnce(timeoutErr);
+        vi.stubGlobal('fetch', fetchMock);
+
+        await expect(defaultSyncTransport([])).rejects.toThrow('Timed out');
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        const init = fetchMock.mock.calls[0][1] as RequestInit;
+        expect(init.signal).toBeInstanceOf(AbortSignal);
+
+        expect(isNetworkOrTimeoutError(timeoutErr)).toBe(true);
+        expect(isNetworkOrTimeoutError(new TypeError('Failed to fetch'))).toBe(true);
+        expect(isNetworkOrTimeoutError(new SyncHttpError(419, 'CSRF token mismatch.'))).toBe(false);
+        expect(isNetworkOrTimeoutError(new SyncHttpError(500, 'Server Error'))).toBe(false);
+    });
+
+    it('agrupa escrituras por lote en applyQueueBatch y coordina concurrencia con navigator.locks [BR-26][C5]', async () => {
+        const db = createOfflineDb(true);
+        const batchSpy = vi.spyOn(db, 'applyQueueBatch');
+        const removeSpy = vi.spyOn(db, 'removeQueueItem');
+        const updateSpy = vi.spyOn(db, 'updateQueueItem');
+
+        const uuids = [generateClientUuid(), generateClientUuid()];
+        for (const uuid of uuids) {
+            await db.enqueueItem({
+                client_uuid: uuid,
+                type: 'sale',
+                status: 'pending',
+                attempts: 0,
+                last_error: null,
+                created_at: '2026-12-15T12:00:00Z',
+                payload: {
+                    client_uuid: uuid,
+                    cash_session_id: 1,
+                    customer_id: null,
+                    price_list: 'detail',
+                    lines: [{ product_id: 1, quantity: '1.000' }],
+                    payments: [{ payment_method_id: 1, amount: '800.00' }],
+                    change_currency: 'VES',
+                    change_payment_method_id: 1,
+                    invoice_number: null,
+                    control_number: null,
+                    sold_at: '2026-12-15T12:00:00Z',
+                    provisional: { exchange_rate: '200.00', total_ves: '800.00', total_usd: '4.00' },
+                },
+                receipt_preview: { code: 'LOCAL', client_uuid: uuid, status: 'pending_offline' } as unknown as PosSaleDto,
+            });
+        }
+
+        // Simula bloqueo exclusivo entre dos instancias (pestañas) compartiendo el mismo storage.
+        let lockChain = Promise.resolve();
+        const lockRequest = vi.fn(async (_name: string, _opts: unknown, cb: () => Promise<unknown>) => {
+            const prev = lockChain;
+            let release!: () => void;
+            lockChain = new Promise<void>((r) => {
+                release = r;
+            });
+            await prev;
+            try {
+                return await cb();
+            } finally {
+                release();
+            }
+        });
+        Object.defineProperty(window.navigator, 'locks', {
+            value: { request: lockRequest },
+            configurable: true,
+        });
+
+        const sentUuids: string[] = [];
+        const transport = vi.fn(async (sales: PendingOfflineSalePayload[]) => {
+            sentUuids.push(...sales.map((s) => s.client_uuid));
+            return sales.map((s) => ({ client_uuid: s.client_uuid, status: 'synced' as const }));
+        });
+
+        const tabA = createSyncManager(db, transport);
+        const tabB = createSyncManager(db, transport);
+
+        const [resA, resB] = await Promise.all([tabA.syncAll(), tabB.syncAll()]);
+
+        expect(lockRequest).toHaveBeenCalledWith(SYNC_LOCK_NAME, { mode: 'exclusive' }, expect.any(Function));
+        expect(sentUuids).toHaveLength(2);
+        expect(resA.synced + resB.synced).toBe(2);
+        expect(batchSpy).toHaveBeenCalledTimes(1);
+        expect(removeSpy).not.toHaveBeenCalled();
+        expect(updateSpy).not.toHaveBeenCalled();
+    });
+
+    it('invalida y reabre la conexión IndexedDB cuando ocurre onversionchange o onclose [C5]', async () => {
+        let openCalls = 0;
+        const createdDbs: Array<{
+            onversionchange: (() => void) | null;
+            onclose: (() => void) | null;
+            close: ReturnType<typeof vi.fn>;
+            objectStoreNames: { contains: () => boolean };
+            transaction: () => {
+                objectStore: () => { getAll: () => { onsuccess: (() => void) | null; onerror: (() => void) | null; result: unknown[] } };
+            };
+        }> = [];
+
+        const fakeIndexedDb = {
+            open: vi.fn(() => {
+                openCalls += 1;
+                const req: {
+                    result?: (typeof createdDbs)[number];
+                    onsuccess: (() => void) | null;
+                    onerror: (() => void) | null;
+                    onupgradeneeded: (() => void) | null;
+                    onblocked: (() => void) | null;
+                } = {
+                    onsuccess: null,
+                    onerror: null,
+                    onupgradeneeded: null,
+                    onblocked: null,
+                };
+                const dbObj = {
+                    onversionchange: null as (() => void) | null,
+                    onclose: null as (() => void) | null,
+                    close: vi.fn(),
+                    objectStoreNames: { contains: () => true },
+                    transaction: () => ({
+                        objectStore: () => ({
+                            getAll: () => {
+                                const getReq = {
+                                    onsuccess: null as (() => void) | null,
+                                    onerror: null as (() => void) | null,
+                                    result: [] as unknown[],
+                                };
+                                queueMicrotask(() => getReq.onsuccess?.());
+                                return getReq;
+                            },
+                        }),
+                    }),
+                };
+                createdDbs.push(dbObj);
+                req.result = dbObj;
+                queueMicrotask(() => req.onsuccess?.());
+                return req;
+            }),
+        };
+
+        vi.stubGlobal('indexedDB', fakeIndexedDb);
+
+        const driver = createOfflineDb(false);
+        await driver.listQueue();
+        expect(openCalls).toBe(1);
+
+        // onversionchange debe cerrar y limpiar caché de promesa para reabrir en la siguiente operación.
+        createdDbs[0].onversionchange?.();
+        expect(createdDbs[0].close).toHaveBeenCalledTimes(1);
+
+        await driver.listQueue();
+        expect(openCalls).toBe(2);
+
+        // onclose también invalida la conexión cacheada.
+        createdDbs[1].onclose?.();
+        await driver.listQueue();
+        expect(openCalls).toBe(3);
     });
 });

@@ -43,7 +43,13 @@ import type {
     PriceListCode,
 } from '@/lib/posTypes';
 import { parseScaleBarcode } from '@/lib/scaleBarcode';
-import { createSyncManager, generateClientUuid, getCsrfToken } from '@/lib/syncQueue';
+import {
+    createSyncManager,
+    generateClientUuid,
+    getCsrfToken,
+    isNetworkOrTimeoutError,
+    SyncHttpError,
+} from '@/lib/syncQueue';
 import SaleReceipt from '@/pages/sales/SaleReceipt.vue';
 
 /**
@@ -102,6 +108,7 @@ const customerSheetOpen = ref(false);
 const customerSearch = ref('');
 const remoteCustomers = ref<PosCustomer[]>([]);
 let customerSearchTimer: ReturnType<typeof setTimeout> | null = null;
+let customerSearchController: AbortController | null = null;
 const newCustomerForm = ref<{
     type: CustomerTypeCode;
     document_id: string;
@@ -632,6 +639,10 @@ watch(customerSearch, (raw) => {
         clearTimeout(customerSearchTimer);
         customerSearchTimer = null;
     }
+    if (customerSearchController !== null) {
+        customerSearchController.abort();
+        customerSearchController = null;
+    }
 
     const q = raw.trim();
     if (!isOnline.value || q.length < 2) {
@@ -640,9 +651,13 @@ watch(customerSearch, (raw) => {
     }
 
     customerSearchTimer = setTimeout(async () => {
+        customerSearchTimer = null;
+        const controller = new AbortController();
+        customerSearchController = controller;
         try {
             const res = await fetch(`/pos/customers/search?q=${encodeURIComponent(q)}`, {
                 credentials: 'same-origin',
+                signal: controller.signal,
                 headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
             });
             if (!res.ok) {
@@ -653,7 +668,11 @@ watch(customerSearch, (raw) => {
                 remoteCustomers.value = body.customers ?? [];
             }
         } catch {
-            // Si falla la red, el POS conserva el filtro local sin interrumpir al cajero.
+            // Si falla la red o se cancela la búsqueda, conserva el filtro local.
+        } finally {
+            if (customerSearchController === controller) {
+                customerSearchController = null;
+            }
         }
     }, 250);
 });
@@ -1102,7 +1121,7 @@ async function confirmSale(creditOverride: CreditOverridePayload | null = null):
             body: JSON.stringify(payload),
         });
 
-        const body = (await res.json()) as {
+        const body = (await res.json().catch(() => ({}))) as {
             code?: string;
             sale?: PosSaleDto;
             is_duplicate_invoice?: boolean;
@@ -1115,10 +1134,13 @@ async function confirmSale(creditOverride: CreditOverridePayload | null = null):
                 overrideSheetOpen.value = true;
                 return;
             }
+            const fallbackMsg = res.status === 419
+                ? 'Tu sesión expiró (419). Recarga la pantalla e intenta nuevamente.'
+                : 'No se pudo confirmar la venta.';
             if (overrideSheetOpen.value) {
                 overrideError.value = body.message ?? 'No se pudo autorizar el exceso de límite.';
             } else {
-                paymentError.value = body.message ?? 'No se pudo confirmar la venta.';
+                paymentError.value = body.message ?? fallbackMsg;
             }
             return;
         }
@@ -1536,9 +1558,26 @@ async function runSync(): Promise<void> {
             syncState.value = 'online';
             setFeedback('warning', `${summary.failed} venta(s) requieren revisión para sincronizar.`);
         }
-    } catch {
-        isOnline.value = false;
-        syncState.value = 'offline';
+    } catch (error) {
+        if (error instanceof SyncHttpError) {
+            // Errores HTTP del servidor (419 CSRF vencido, 429, 500) no implican caída de red:
+            // mantener isOnline=true evita falsos bloqueos offline (p. ej. Fiao).
+            syncState.value = 'online';
+            const message = error.status === 419
+                ? 'Tu sesión expiró (419). Recarga la pantalla para sincronizar las ventas pendientes.'
+                : error.message || `El servidor respondió con error ${error.status} al sincronizar.`;
+            setFeedback('error', message);
+            return;
+        }
+
+        if (isNetworkOrTimeoutError(error)) {
+            isOnline.value = false;
+            syncState.value = 'offline';
+            return;
+        }
+
+        syncState.value = 'online';
+        setFeedback('error', 'No se pudo completar la sincronización. Intenta nuevamente.');
     }
 }
 
@@ -1673,6 +1712,14 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+    if (customerSearchTimer !== null) {
+        clearTimeout(customerSearchTimer);
+        customerSearchTimer = null;
+    }
+    if (customerSearchController !== null) {
+        customerSearchController.abort();
+        customerSearchController = null;
+    }
     window.removeEventListener('online', handleOnline);
     window.removeEventListener('offline', handleOffline);
     window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);

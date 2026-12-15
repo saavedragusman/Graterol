@@ -568,4 +568,101 @@ describe('PosWorkspace (BR-18, BR-19, BR-22, BR-25, BR-26)', () => {
 
         wrapper.unmount();
     });
+
+    it('no fuerza modo offline ni bloquea Fiao ante HTTP 419/500 al sincronizar ventas pendientes [C5]', async () => {
+        const snap = makeSnapshot();
+        const uuid = '44444444-4444-4444-8444-444444444444';
+        await offlineDb.enqueueItem({
+            client_uuid: uuid,
+            type: 'sale',
+            status: 'pending',
+            attempts: 0,
+            last_error: null,
+            created_at: '2026-12-15T12:00:00Z',
+            payload: {
+                client_uuid: uuid,
+                cash_session_id: 7,
+                customer_id: 1,
+                price_list: 'detail',
+                lines: [{ product_id: 1, quantity: '1.000' }],
+                payments: [{ payment_method_id: 1, amount: '1000.00' }],
+                change_currency: 'VES',
+                change_payment_method_id: 1,
+                invoice_number: null,
+                control_number: null,
+                sold_at: '2026-12-15T12:00:00Z',
+                provisional: { exchange_rate: '200.00', total_ves: '1000.00', total_usd: '5.00' },
+            },
+            receipt_preview: {
+                code: 'LOCAL-444444',
+                client_uuid: uuid,
+                status: 'pending_offline',
+                total_ves: '1000.00',
+                total_usd: '5.00',
+            } as unknown as PosBootstrapSnapshot['session_sales'][number],
+        });
+
+        vi.stubGlobal(
+            'fetch',
+            vi.fn().mockResolvedValue(
+                new Response(JSON.stringify({ message: 'CSRF token mismatch.' }), { status: 419 }),
+            ),
+        );
+
+        const wrapper = mount(PosWorkspace, {
+            props: {
+                bootstrap: snap,
+                auth: { user: { id: 2, name: 'Ana Cajera', permissions: ['pos.sell', 'sales.credit-sell'] } },
+            },
+        });
+        await flushPromises();
+
+        // Sigue en línea (no cae en falso offline) y avisa que la sesión expiró.
+        expect(wrapper.find('[data-testid="pos-dashboard-link"]').exists()).toBe(true);
+        expect(wrapper.text()).toContain('sesión expiró (419)');
+        expect(wrapper.text()).not.toContain('Sin conexión ·');
+        // La venta sigue segura en IndexedDB (BR-26).
+        expect((await offlineDb.listQueue()).length).toBe(1);
+
+        // Ante HTTP 500 tampoco fuerza estado offline.
+        vi.stubGlobal(
+            'fetch',
+            vi.fn().mockResolvedValue(
+                new Response(JSON.stringify({ message: 'Error interno en el servidor.' }), { status: 500 }),
+            ),
+        );
+        await wrapper.findAll('button').find((b) => b.text().trim() === 'Sincronizar')!.trigger('click');
+        await flushPromises();
+
+        expect(wrapper.find('[data-testid="pos-dashboard-link"]').exists()).toBe(true);
+        expect(wrapper.text()).toContain('Error interno en el servidor.');
+
+        wrapper.unmount();
+    });
+
+    it('limpia customerSearchTimer al desmontar para no disparar fetch huérfanos [C5]', async () => {
+        vi.useFakeTimers();
+        const fetchMock = vi.fn();
+        vi.stubGlobal('fetch', fetchMock);
+
+        const wrapper = mount(PosWorkspace, {
+            props: {
+                bootstrap: makeSnapshot(),
+                auth: { user: { id: 2, name: 'Ana Cajera', permissions: ['pos.sell'] } },
+            },
+        });
+        await flushPromises();
+
+        await wrapper.findAll('button').find((b) => b.text().trim() === 'Seleccionar')!.trigger('click');
+        await flushPromises();
+        await wrapper.get('#customer-search').setValue('Juan');
+
+        // Desmonta antes de que venza el debounce de 250 ms.
+        wrapper.unmount();
+        vi.advanceTimersByTime(500);
+        await flushPromises();
+
+        expect(fetchMock).not.toHaveBeenCalled();
+        vi.useRealTimers();
+    });
 });
