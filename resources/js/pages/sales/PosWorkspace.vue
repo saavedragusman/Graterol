@@ -2313,15 +2313,15 @@ onUnmounted(() => {
                         <li
                             v-for="(p, idx) in provisionalSale.payments"
                             :key="draftPayments[idx]?.id ?? idx"
-                            class="flex items-center justify-between gap-3 py-2.5 text-sm tabular-nums"
+                            class="flex flex-wrap items-center justify-between gap-2 py-2.5 text-sm tabular-nums"
                         >
-                            <div>
-                                <p class="font-semibold text-ink">
+                            <div class="min-w-0 flex-1">
+                                <p class="truncate font-semibold text-ink">
                                     {{ snapshot.payment_methods.find((m) => m.id === p.paymentMethodId)?.name }}
                                 </p>
-                                <p v-if="p.reference" class="text-xs text-ink-muted">Ref. {{ p.reference }}</p>
+                                <p v-if="p.reference" class="truncate text-xs text-ink-muted">Ref. {{ p.reference }}</p>
                             </div>
-                            <div class="flex items-center gap-3 text-right">
+                            <div class="flex shrink-0 items-center gap-3 text-right">
                                 <div>
                                     <p class="font-bold text-ink">
                                         {{ p.currency === 'USD' ? `$ ${formatMoney(p.amount)}` : `Bs ${formatMoney(p.amount)}` }}
@@ -2529,16 +2529,16 @@ onUnmounted(() => {
                         <li
                             v-for="item in pendingQueue"
                             :key="item.client_uuid"
-                            class="flex items-center justify-between gap-3 py-2.5"
+                            class="flex flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between"
                         >
-                            <div>
+                            <div class="min-w-0 flex-1">
                                 <p class="text-sm font-bold text-ink">{{ item.receipt_preview.code }}</p>
-                                <p class="text-xs text-ink-muted">
+                                <p class="break-words text-xs text-ink-muted">
                                     {{ formatTime(item.created_at) }}
                                     <span v-if="item.last_error" class="text-brand"> · {{ item.last_error }}</span>
                                 </p>
                             </div>
-                            <div class="flex items-center gap-2">
+                            <div class="flex flex-wrap items-center gap-2">
                                 <span class="text-sm font-bold text-ink tabular-nums">
                                     Bs {{ formatMoney(item.receipt_preview.total_ves) }}
                                 </span>

@@ -29,7 +29,7 @@ withDefaults(
                     :href="backHref"
                     :aria-label="backLabel"
                     :class="[
-                        'flex h-11 w-11 shrink-0 items-center justify-center rounded-[14px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2',
+                        'flex h-12 w-12 shrink-0 items-center justify-center rounded-[14px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2',
                         variant === 'floor'
                             ? 'bg-surface/15 text-surface outline-surface hover:bg-surface/20 active:bg-surface/25'
                             : 'bg-canvas text-ink outline-brand hover:bg-line-soft active:bg-line',
@@ -45,7 +45,7 @@ withDefaults(
                 </div>
                 <slot name="trailing" />
             </div>
-            <div v-if="$slots.default" :class="['grid gap-2 tabular-nums', columns === 2 ? 'grid-cols-2' : 'grid-cols-3']">
+            <div v-if="$slots.default" :class="['grid gap-2 tabular-nums', columns === 2 ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-3']">
                 <slot />
             </div>
         </div>

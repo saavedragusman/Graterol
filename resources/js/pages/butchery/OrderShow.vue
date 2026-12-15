@@ -224,12 +224,12 @@ function lineError(lineId: number): string | undefined {
 
                     <form
                         v-if="(line.actual_weight_kg === null || editingLine[line.id]) && isOpen"
-                        class="flex items-start gap-3 pb-1"
+                        class="flex flex-col gap-3 pb-1 sm:flex-row sm:items-start"
                         @submit.prevent="registerWeight(line.id)"
                     >
                         <AppInput
                             v-model="weightInput[line.id]"
-                            class="flex-1"
+                            class="min-w-0 flex-1"
                             label="Kg reales"
                             numeric
                             inputmode="decimal"
@@ -237,7 +237,7 @@ function lineError(lineId: number): string | undefined {
                             :aria-label="`Peso real de ${line.cut_product.name} en kg`"
                             :error="lineError(line.id)"
                         />
-                        <div class="mt-[26px] flex items-center gap-2">
+                        <div class="flex flex-wrap items-center gap-2 sm:mt-[26px]">
                             <AppButton
                                 type="submit"
                                 variant="primary"

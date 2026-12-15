@@ -160,10 +160,10 @@ function batchOriginSummary(batch: AvailableBatch): string {
                                 Vence {{ formatShortDate(batch.expires_at) }}
                             </StatusBadge>
                         </div>
-                        <form class="flex items-start gap-3 px-4 pb-2 pt-1" @submit.prevent="openOrder(batch.id)">
+                        <form class="flex flex-col gap-3 px-4 pb-2 pt-1 sm:flex-row sm:items-start" @submit.prevent="openOrder(batch.id)">
                             <AppInput
                                 v-model="inputWeight[batch.id]"
-                                class="flex-1"
+                                class="min-w-0 flex-1"
                                 label="Kg de entrada"
                                 numeric
                                 inputmode="decimal"
@@ -174,7 +174,7 @@ function batchOriginSummary(batch: AvailableBatch): string {
                                 type="submit"
                                 variant="primary"
                                 :disabled="!inputWeight[batch.id] || submitting[batch.id]"
-                                class="mt-[26px]"
+                                class="w-full sm:mt-[26px] sm:w-auto"
                                 @click="openOrder(batch.id)"
                             >
                                 {{ submitting[batch.id] ? 'Abriendo…' : 'Abrir orden' }}

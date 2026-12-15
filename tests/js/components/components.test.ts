@@ -175,6 +175,22 @@ describe('AppHeader y HeaderStat', () => {
         const stat = wrapper.findComponent(HeaderStat);
         expect(stat.classes()).toContain('bg-surface/10');
         expect(stat.classes()).not.toContain('bg-white/10');
+        expect(backLink.classes()).toEqual(expect.arrayContaining(['h-12', 'w-12']));
+    });
+
+    it('adapta 3 métricas de cabecera a grid-cols-2 en móvil y sm:grid-cols-3 desde 640px', () => {
+        const wrapper = mount(AppHeader, {
+            props: { title: 'Recepción', columns: 3 },
+            slots: {
+                default: () => [
+                    h(HeaderStat, { label: 'Facturado', value: '120,000 kg' }),
+                    h(HeaderStat, { label: 'Recibido', value: '118,500 kg' }),
+                    h(HeaderStat, { label: 'Merma', value: '1,500 kg' }),
+                ],
+            },
+        });
+
+        expect(wrapper.find('.grid').classes()).toEqual(expect.arrayContaining(['grid-cols-2', 'sm:grid-cols-3']));
     });
 });
 
