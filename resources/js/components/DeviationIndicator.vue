@@ -14,10 +14,12 @@ const above = computed(() => isAboveThreshold(props.deviation, props.threshold))
 <template>
     <span
         v-if="deviation !== null"
+        :role="above ? 'status' : undefined"
+        :aria-live="above ? 'polite' : undefined"
         :data-tone="above ? 'warning' : 'success'"
-        :class="['inline-flex items-center gap-1 text-[12px] font-bold tabular-nums', above ? 'text-warning' : 'text-success']"
+        :class="['inline-flex items-center gap-1 text-[14px] font-bold tabular-nums', above ? 'text-warning' : 'text-success']"
     >
-        <AppIcon v-if="above" name="alert-triangle" :size="14" />
+        <AppIcon v-if="above" name="alert-triangle" :size="16" />
         {{ formatPoints(deviation) }}<span v-if="above" class="sr-only"> (fuera de umbral)</span>
     </span>
 </template>

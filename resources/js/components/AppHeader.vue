@@ -22,7 +22,7 @@ withDefaults(
             variant === 'floor' ? 'bg-brand-strong text-surface' : 'border-b border-line bg-surface text-ink',
         ]"
     >
-        <div class="mx-auto flex w-full max-w-xl flex-col gap-3.5">
+        <div class="mx-auto flex w-full max-w-xl flex-col gap-3.5 md:max-w-3xl lg:max-w-4xl">
             <div class="flex items-center gap-2.5">
                 <Link
                     v-if="backHref"

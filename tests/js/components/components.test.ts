@@ -35,6 +35,9 @@ describe('DeviationIndicator [BR-11]', () => {
         const wrapper = mount(DeviationIndicator, { props: { deviation: '-2.9', threshold: '2' } });
 
         expect(wrapper.attributes('data-tone')).toBe('warning');
+        expect(wrapper.attributes('role')).toBe('status');
+        expect(wrapper.attributes('aria-live')).toBe('polite');
+        expect(wrapper.classes()).toContain('text-[14px]');
         expect(wrapper.find('svg').exists()).toBe(true);
         expect(wrapper.find('.sr-only').text()).toContain('(fuera de umbral)');
     });

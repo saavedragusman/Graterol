@@ -81,6 +81,13 @@ const registeredKg = computed(() =>
     props.order.lines.reduce((sum, line) => sum + (line.actual_weight_kg !== null ? Number(line.actual_weight_kg) : 0), 0),
 );
 const expectedShrinkageKg = computed(() => (inputKg.value * Number(props.order.expected_shrinkage_percent)) / 100);
+const actualShrinkageKg = computed(() => Math.max(0, inputKg.value - registeredKg.value));
+const hasOutOfThresholdLine = computed(() =>
+    props.order.lines.some((line) => isAboveThreshold(line.deviation_percent, props.deviationThresholdPercent)),
+);
+const actualShrinkageExceedsExpected = computed(
+    () => allWeighed.value && actualShrinkageKg.value > expectedShrinkageKg.value + 0.0005,
+);
 const percentOfInput = (kg: number): number => (inputKg.value > 0 ? (kg / inputKg.value) * 100 : 0);
 
 const progressSegments = computed(() => [
@@ -168,7 +175,7 @@ function lineError(lineId: number): string | undefined {
 
         <main
             :class="[
-                'mx-auto flex w-full max-w-xl flex-1 flex-col gap-3 px-4 pt-3.5',
+                'mx-auto flex w-full max-w-xl flex-1 flex-col gap-3 px-4 pt-3.5 md:max-w-3xl lg:max-w-4xl',
                 !isOpen ? 'pb-6' : errors.close ? 'pb-52' : 'pb-36',
             ]"
         >
@@ -181,11 +188,24 @@ function lineError(lineId: number): string | undefined {
                     </span>
                 </div>
                 <ProgressBar :segments="progressSegments" :label="progressLabel" />
-                <div class="flex justify-between text-[13px] text-ink-muted">
+                <div class="flex flex-wrap justify-between gap-2 text-[13px] text-ink-muted">
                     <span>{{ weighedCount }} de {{ order.lines.length }} cortes pesados</span>
                     <span>Merma esperada {{ formatKg(expectedShrinkageKg) }} kg</span>
                 </div>
             </section>
+
+            <AppNotice
+                v-if="isOpen && (hasOutOfThresholdLine || actualShrinkageExceedsExpected)"
+                tone="warning"
+                data-testid="shrinkage-deviation-alert"
+            >
+                <template v-if="actualShrinkageExceedsExpected">
+                    Merma acumulada ({{ formatKg(actualShrinkageKg) }} kg) supera la esperada ({{ formatKg(expectedShrinkageKg) }} kg). Revisa los pesos antes de cerrar la orden.
+                </template>
+                <template v-else>
+                    Uno o más cortes superan el umbral de desviación configurado. Verifica los pesos antes de cerrar la orden.
+                </template>
+            </AppNotice>
 
             <h2 class="mx-0.5 mt-1 font-display text-[20px] font-bold">Cortes · real frente a plantilla</h2>
 
@@ -194,7 +214,7 @@ function lineError(lineId: number): string | undefined {
                     v-for="line in order.lines"
                     :key="line.id"
                     :class="[
-                        'flex min-h-16 flex-col justify-center gap-2 border-b border-line-soft px-4 py-2 last:border-b-0',
+                        'flex min-h-16 flex-col justify-center gap-2 border-b border-line-soft px-4 py-2 last:border-b-0 [contain-intrinsic-size:auto_84px] [content-visibility:auto]',
                         isAboveThreshold(line.deviation_percent, deviationThresholdPercent) ? 'bg-warning-soft' : '',
                     ]"
                 >
@@ -242,7 +262,6 @@ function lineError(lineId: number): string | undefined {
                                 type="submit"
                                 variant="primary"
                                 :disabled="weightInput[line.id] === '' || registering[line.id]"
-                                @click="registerWeight(line.id)"
                             >
                                 {{ registering[line.id] ? 'Guardando…' : editingLine[line.id] ? 'Guardar' : 'Registrar' }}
                             </AppButton>

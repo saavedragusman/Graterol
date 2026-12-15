@@ -40,7 +40,7 @@ const flashStatus = computed(() => page.props.flash?.status ?? null);
             </template>
         </AppHeader>
 
-        <main class="mx-auto flex w-full max-w-xl flex-1 flex-col gap-3 px-4 pb-8 pt-3.5">
+        <main class="mx-auto flex w-full max-w-xl flex-1 flex-col gap-3 px-4 pb-8 pt-3.5 md:max-w-3xl lg:max-w-4xl">
             <AppNotice v-if="flashStatus" tone="success">{{ flashStatus }}</AppNotice>
 
             <p v-if="purchases.length === 0" class="rounded-[20px] bg-surface p-6 text-center text-[14px] text-ink-muted">

@@ -214,4 +214,29 @@ describe('OrderShow: layout, jerarquía CTA y formularios', () => {
         expect(wrapper.text()).toContain('Lote equivocado al abrir');
         expect(wrapper.text()).not.toContain('Orden cerrada.');
     });
+
+    it('muestra alerta preventiva de merma cuando la merma acumulada supera la esperada [BR-11]', () => {
+        pageErrors = {};
+        const wrapper = mount(OrderShow, {
+            props: {
+                order: {
+                    ...order,
+                    lines: [
+                        {
+                            ...order.lines[0],
+                            actual_weight_kg: '18.500',
+                            deviation_percent: '-6.50',
+                        },
+                    ],
+                },
+                inputCost: { usd: '$ 25,51', bs: null, rate: null },
+                deviationThresholdPercent: '2.00',
+            },
+        });
+
+        const alert = wrapper.get('[data-testid="shrinkage-deviation-alert"]');
+        expect(alert.text()).toContain('Merma acumulada');
+        expect(alert.text()).toContain('1,50 kg');
+        expect(alert.text()).toContain('0,20 kg');
+    });
 });

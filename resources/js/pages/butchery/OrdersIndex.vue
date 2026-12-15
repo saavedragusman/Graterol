@@ -118,7 +118,7 @@ function batchOriginSummary(batch: AvailableBatch): string {
             </template>
         </AppHeader>
 
-        <main class="mx-auto flex w-full max-w-xl flex-1 flex-col gap-4 px-4 pb-8 pt-3.5">
+        <main class="mx-auto flex w-full max-w-xl flex-1 flex-col gap-4 px-4 pb-8 pt-3.5 md:max-w-3xl lg:max-w-4xl">
             <AppNotice v-if="flashStatus" tone="success">{{ flashStatus }}</AppNotice>
 
             <section v-if="openOrders.length > 0" class="flex flex-col gap-2">
@@ -144,7 +144,11 @@ function batchOriginSummary(batch: AvailableBatch): string {
                     No hay lotes de materia prima con saldo disponible.
                 </p>
                 <ul class="flex flex-col gap-3 tabular-nums">
-                    <li v-for="batch in availableBatches" :key="batch.id" class="rounded-[20px] bg-surface py-2">
+                    <li
+                        v-for="batch in availableBatches"
+                        :key="batch.id"
+                        class="rounded-[20px] bg-surface py-2 [contain-intrinsic-size:auto_164px] [content-visibility:auto]"
+                    >
                         <ListRow
                             icon="package"
                             tone="brand"
@@ -175,7 +179,6 @@ function batchOriginSummary(batch: AvailableBatch): string {
                                 variant="primary"
                                 :disabled="!inputWeight[batch.id] || submitting[batch.id]"
                                 class="w-full sm:mt-[26px] sm:w-auto"
-                                @click="openOrder(batch.id)"
                             >
                                 {{ submitting[batch.id] ? 'Abriendo…' : 'Abrir orden' }}
                             </AppButton>

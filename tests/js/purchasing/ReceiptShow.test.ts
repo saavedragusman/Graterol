@@ -66,13 +66,22 @@ describe('ReceiptShow [BR-06]', () => {
         const { wrapper } = mountScreen();
 
         await wrapper.get('input[inputmode="decimal"]').setValue('98.450');
-        await wrapper.get('button').trigger('click');
+        await wrapper.get('form').trigger('submit');
 
         expect(post).toHaveBeenCalledTimes(1);
         expect(post.mock.calls[0][0]).toBe('/purchasing/receipts/7/confirm');
         expect(post.mock.calls[0][1]).toEqual({
             lines: [{ id: 11, received_weight_kg: '98.450', received_pieces: 2, expires_on: null }],
         });
+    });
+
+    it('usa input numérico de texto sin type=number para piezas y contenedor amplio en tablet', () => {
+        const { wrapper } = mountScreen();
+        const piecesInput = wrapper.get('input[inputmode="numeric"]');
+
+        expect(piecesInput.attributes('type')).toBe('text');
+        expect(piecesInput.attributes('pattern')).toBe('[0-9]*');
+        expect(wrapper.get('main').classes()).toEqual(expect.arrayContaining(['md:max-w-3xl', 'lg:max-w-4xl']));
     });
 });
 
@@ -82,7 +91,7 @@ describe('ReceiptShow: coma decimal', () => {
         const { wrapper } = mountScreen();
 
         await wrapper.get('input[inputmode="decimal"]').setValue('98,450');
-        await wrapper.get('button').trigger('click');
+        await wrapper.get('form').trigger('submit');
 
         expect(post.mock.calls[0][1]).toEqual({
             lines: [{ id: 11, received_weight_kg: '98.450', received_pieces: 2, expires_on: null }],
@@ -97,7 +106,7 @@ describe('ReceiptShow: Vence [DEC-12]', () => {
 
         await wrapper.get('input[inputmode="decimal"]').setValue('98.450');
         await wrapper.get('input[type="date"]').setValue('2026-12-15');
-        await wrapper.get('button').trigger('click');
+        await wrapper.get('form').trigger('submit');
 
         expect(post.mock.calls[0][1]).toEqual({
             lines: [{ id: 11, received_weight_kg: '98.450', received_pieces: 2, expires_on: '2026-12-15' }],
