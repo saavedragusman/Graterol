@@ -34,17 +34,14 @@ class DispatchOperationalNotificationAction
             $permissions,
         );
 
-        $query = User::query()
+        // S3: sin eager load de `roles.permissions`; nadie consume la relación cargada y
+        // el consumidor resuelve el permiso una sola vez por destinatario.
+        $recipients = User::query()
             ->where('is_active', true)
             ->whereHas('roles.permissions', static function ($q) use ($permissionNames): void {
                 $q->whereIn('name', $permissionNames);
-            });
-
-        if ($notification instanceof Closure) {
-            $query->with('roles.permissions');
-        }
-
-        $recipients = $query->get();
+            })
+            ->get();
 
         if ($recipients->isEmpty()) {
             return 0;

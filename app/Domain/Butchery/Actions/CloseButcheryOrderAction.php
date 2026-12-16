@@ -153,8 +153,16 @@ class CloseButcheryOrderAction
                                 PermissionKey::ReportsView,
                             ],
                             static function (User $user) use ($closedOrderId, $orderCode, $cutsLabel, $thresholdLabel, $worstLabel): OperationalAlertNotification {
-                                $canOpenOrder = $user->hasPermission(PermissionKey::ButcheryProcess->value)
-                                    || $user->hasPermission(PermissionKey::ButcheryManageTemplates->value);
+                                // S3: una sola consulta por destinatario resuelve las dos capacidades,
+                                // en vez de dos consultas de `hasPermission()` por alerta.
+                                $canOpenOrder = $user->roles()
+                                    ->whereHas('permissions', static function ($query): void {
+                                        $query->whereIn('name', [
+                                            PermissionKey::ButcheryProcess->value,
+                                            PermissionKey::ButcheryManageTemplates->value,
+                                        ]);
+                                    })
+                                    ->exists();
 
                                 return new OperationalAlertNotification(
                                     title: "Desvío de merma en {$orderCode}",
