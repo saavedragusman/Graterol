@@ -83,6 +83,8 @@
         }"
         class="me-2 flex items-center"
     >
+        {{-- S3: el estado en reposo necesita su propio hover oscuro; sin él, `dark:text-white`
+             quedaba sobre el fondo claro de `hover:bg-line-soft`. --}}
         <button
             type="button"
             x-on:click="toggle"
@@ -90,7 +92,7 @@
             x-bind:title="state === 'insecure' ? 'Las notificaciones push requieren HTTPS' : ''"
             x-bind:class="state === 'subscribed'
                 ? 'bg-accent-soft text-on-accent-soft ring-accent/40 dark:bg-amber-950/60 dark:text-amber-200'
-                : 'bg-canvas text-ink ring-line hover:bg-line-soft dark:bg-white/10 dark:text-white dark:ring-white/15'"
+                : 'bg-canvas text-ink ring-line hover:bg-line-soft dark:bg-white/10 dark:text-white dark:ring-white/15 dark:hover:bg-white/20 dark:hover:text-white'"
             class="inline-flex min-h-9 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ring-1 transition-colors disabled:cursor-not-allowed disabled:opacity-60"
         >
             <x-filament::icon icon="heroicon-o-bell" class="h-4 w-4" />
