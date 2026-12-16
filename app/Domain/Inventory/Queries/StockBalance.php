@@ -8,6 +8,7 @@ use App\Domain\Catalog\ProductType;
 use App\Domain\Inventory\Models\Batch;
 use App\Domain\Inventory\Models\InventoryMovement;
 use App\Domain\Inventory\MovementType;
+use App\Support\DisplayTimezone;
 use App\Support\ValueObjects\Money;
 use App\Support\ValueObjects\UnitAmount;
 use BcMath\Number;
@@ -204,13 +205,15 @@ class StockBalance
      * Restringe a los lotes activos (saldo > 0) que vencen entre hoy y dentro de
      * `$days` días, ambos inclusive. La fecha de `expires_at` se compara como fecha
      * UTC, sin convertir a Caracas (§4.0 del ODD M4); un lote ya vencido no entra.
+     * «Hoy» es el día calendario de Caracas (`todayUtc()`): un lote que vence hoy no
+     * figura vencido ni queda fuera de la ventana entre las 20:00 y las 24:00.
      *
      * @param  Builder<Batch>  $query  Consulta que ya une `balances` (batchesWithTotals)
      * @return Builder<Batch>
      */
     public function expiringWithin(Builder $query, int $days, ?CarbonImmutable $now = null): Builder
     {
-        $today = ($now ?? CarbonImmutable::now('UTC'))->setTimezone('UTC')->startOfDay();
+        $today = $this->todayUtc($now);
 
         return $query
             ->where('balances.balance', '>', 0)
@@ -218,6 +221,29 @@ class StockBalance
                 $today->toDateString(),
                 $today->addDays($days)->toDateString(),
             ]);
+    }
+
+    /**
+     * «Hoy» para comparar vencimientos, expresado como medianoche UTC.
+     *
+     * `expires_at` se guarda como medianoche UTC y se compara como fecha UTC, sin convertir a
+     * Caracas (§4.0 del ODD M4); lo que sí manda es el día calendario de la oficina (C13).
+     * `config('app.timezone')` y la sesión de PostgreSQL están en UTC: entre las 20:00 y las
+     * 24:00 de Caracas la fecha UTC ya avanzó un día, así que `now('UTC')` adelanta «hoy» y da
+     * por vencido un lote que todavía vence hoy. Por eso se toma la fecha de `America/Caracas`
+     * y se reinterpreta en UTC, que es la misma convención de fecha del job diario de
+     * vencimientos (`CheckBatchExpiryNotificationsJob`).
+     */
+    public function todayUtc(?CarbonImmutable $now = null): CarbonImmutable
+    {
+        if ($now !== null) {
+            return $now->setTimezone('UTC')->startOfDay();
+        }
+
+        return CarbonImmutable::parse(
+            CarbonImmutable::now()->setTimezone(DisplayTimezone::CARACAS)->toDateString(),
+            'UTC',
+        );
     }
 
     /**

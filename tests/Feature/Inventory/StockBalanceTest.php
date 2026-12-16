@@ -6,16 +6,21 @@ use App\Domain\Inventory\Models\Batch;
 use App\Domain\Inventory\Models\InventoryMovement;
 use App\Domain\Inventory\Queries\StockBalance;
 use App\Models\User;
+use App\Support\DisplayTimezone;
+use Carbon\Carbon;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 
 uses(RefreshDatabase::class);
 
+afterEach(fn () => Carbon::setTestNow());
+
 // BR-14: stock = Σ inventory_movements.quantity por lote; nunca se guarda saldo.
 
-function stockBatch(?int $productId, array $movements): Batch
+function stockBatch(?int $productId, array $movements, ?string $expiresAt = null): Batch
 {
-    $batch = Batch::factory()->create(['product_id' => $productId]);
+    $batch = Batch::factory()->create(['product_id' => $productId, 'expires_at' => $expiresAt]);
     $userId = User::factory()->create()->id;
 
     foreach ($movements as [$type, $quantity]) {
@@ -101,6 +106,49 @@ it('lists active batches with one aggregate query plus one eager load, not one p
 
     // 1 agregado sobre inventory_movements + 1 carga ansiosa de productos, sin importar cuántos lotes haya.
     expect($queries)->toHaveCount(2);
+});
+
+// ---------------------------------------------------------------------------
+// BR-14 / C13: vencimientos contra el día calendario de Caracas.
+// ---------------------------------------------------------------------------
+
+it('takes a batch expiring today as expiring, not expired, late in the Caracas evening [BR-14][C13]', function () {
+    // 21:00 del 4/12 en Caracas = 01:00 UTC del 5/12: la fecha UTC ya avanzó un día.
+    Carbon::setTestNow(CarbonImmutable::parse('2026-12-04 21:00:00', DisplayTimezone::CARACAS));
+
+    $product = createRawMaterial();
+    $yesterday = stockBatch($product->id, [['purchase_in', '5.000']], '2026-12-03 00:00:00');
+    $today = stockBatch($product->id, [['purchase_in', '5.000']], '2026-12-04 00:00:00');
+    $tomorrow = stockBatch($product->id, [['purchase_in', '5.000']], '2026-12-05 00:00:00');
+
+    $balance = new StockBalance;
+
+    expect($balance->expiringWithin($balance->batchesWithTotals(), 0)->pluck('id')->all())->toBe([$today->id])
+        ->and($balance->expiringWithin($balance->batchesWithTotals(), 1)->pluck('id')->sort()->values()->all())
+        ->toBe([$today->id, $tomorrow->id])
+        // El lote que venció ayer en Caracas queda fuera de «por vencer».
+        ->and($balance->expiringWithin($balance->batchesWithTotals(), 1)->pluck('id')->all())
+        ->not->toContain($yesterday->id);
+});
+
+it('keeps comparing expiries the same way earlier in the Caracas day [BR-14][C13]', function () {
+    // 11:00 del 4/12 en Caracas = 15:00 UTC del 4/12: ambos husos caen en el mismo día.
+    Carbon::setTestNow(CarbonImmutable::parse('2026-12-04 11:00:00', DisplayTimezone::CARACAS));
+
+    $product = createRawMaterial();
+    $yesterday = stockBatch($product->id, [['purchase_in', '5.000']], '2026-12-03 00:00:00');
+    $today = stockBatch($product->id, [['purchase_in', '5.000']], '2026-12-04 00:00:00');
+    $inThreeDays = stockBatch($product->id, [['purchase_in', '5.000']], '2026-12-07 00:00:00');
+    $outOfRange = stockBatch($product->id, [['purchase_in', '5.000']], '2026-12-08 00:00:00');
+
+    $balance = new StockBalance;
+
+    // Umbral de 3 días, ambos inclusive: hoy entra, el de dentro de 3 días también y ayer no.
+    expect($balance->expiringWithin($balance->batchesWithTotals(), 3)->pluck('id')->sort()->values()->all())
+        ->toBe([$today->id, $inThreeDays->id])
+        ->and($balance->expiringWithin($balance->batchesWithTotals(), 3)->pluck('id')->all())
+        ->not->toContain($yesterday->id)
+        ->not->toContain($outOfRange->id);
 });
 
 it('re-reads the balance inside a transaction after the caller locks the batch [BR-14]', function () {

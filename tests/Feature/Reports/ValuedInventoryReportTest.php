@@ -12,7 +12,9 @@ use App\Domain\Settings\Models\Role;
 use App\Domain\Settings\Models\Setting;
 use App\Filament\Pages\Reports\ValuedInventoryReport;
 use App\Models\User;
+use App\Support\DisplayTimezone;
 use Carbon\Carbon;
+use Carbon\CarbonImmutable;
 use Database\Seeders\RolePermissionSeeder;
 use Database\Seeders\SettingSeeder;
 use Filament\Facades\Filament;
@@ -342,6 +344,26 @@ it('cuenta los lotes por vencer y vencidos con el umbral configurado [BR-14][BR-
     Setting::query()->where('key', 'inventory.expiry_alert_days')->update(['value' => '5']);
 
     expect($query->execute($range)['totals']['expiring_batches'])->toBe(2);
+});
+
+it('no marca como vencido un lote que vence hoy en Caracas entre las 20:00 y las 24:00 [BR-14][BR-15][C13]', function () {
+    valuedInventoryScenario();
+
+    // 21:00 del 23/11 en Caracas = 01:00 UTC del 24/11: la fecha UTC ya avanzó un día.
+    Carbon::setTestNow(CarbonImmutable::parse('2026-11-23 21:00:00', DisplayTimezone::CARACAS));
+
+    $resale = invScreenProduct('Queso', ProductType::Resale);
+    valuedLot($resale, 'L-HOY', '2.000', '10.00', '5.0000', '2026-11-23 00:00:00');
+
+    $rows = valuedRowsByName(app(ValuedInventoryReportQuery::class)
+        ->execute(DateRange::forLocalDates('2026-11-01', '2026-11-30')));
+
+    // BR-14: el lote que vence hoy todavía no venció al final del día de Caracas.
+    expect($rows['Queso']['expiring_batches'])->toBe(1)
+        ->and($rows['Queso']['expired_batches'])->toBe(0)
+        // Preservado: el del 20/11 sigue vencido y el del 25/11 sigue por vencer.
+        ->and($rows['Costilla']['expired_batches'])->toBe(1)
+        ->and($rows['Costilla']['expiring_batches'])->toBe(1);
 });
 
 it('informa aparte los saldos negativos sin sumarlos al valor del inventario [BR-17]', function () {

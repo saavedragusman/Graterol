@@ -161,7 +161,9 @@ final class ValuedInventoryReportQuery
     public function execute(DateRange $range): array
     {
         $alertDays = $this->overview->expiryAlertDays();
-        $today = CarbonImmutable::now('UTC')->startOfDay();
+        // Hoy es el día calendario de Caracas, no el de UTC (C13): si no, entre las 20:00 y las
+        // 24:00 el lote que vence hoy figuraría vencido.
+        $today = $this->stock->todayUtc();
         $expiryLimit = $today->addDays($alertDays);
 
         $currencyLines = [];

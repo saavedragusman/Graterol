@@ -27,6 +27,7 @@ use App\Domain\Settings\Models\PaymentMethod;
 use App\Domain\Settings\Models\Role;
 use App\Filament\Pages\Dashboard;
 use App\Models\User;
+use App\Support\DisplayTimezone;
 use BcMath\Number;
 use Carbon\Carbon;
 use Carbon\CarbonImmutable;
@@ -571,6 +572,28 @@ it('avisa de los lotes vencidos y por vencer del inventario [BR-14]', function (
         ->and($expiry[1]['title'])->toContain('Muslo de pollo')
         ->and($expiry[1]['title'])->toContain('vence en 2 días')
         ->and($expiry[1]['detail'])->toContain('L-9004');
+});
+
+it('no marca como vencido un lote que vence hoy en Caracas entre las 20:00 y las 24:00 [BR-14][C13]', function () {
+    $admin = dashboardAdmin();
+    ['filete' => $filete] = dashboardScenario($admin);
+
+    // 21:00 del 4/12 en Caracas = 01:00 UTC del 5/12: la fecha UTC ya avanzó un día.
+    Carbon::setTestNow(CarbonImmutable::parse('2026-12-04 21:00:00', DisplayTimezone::CARACAS));
+
+    dashboardLot($admin, $filete, 'L-HOY', '3.000', '3.0000', '9.00', '2026-12-04 12:00:00');
+
+    $alerts = collect(app(DashboardSummaryQuery::class)->execute()['alerts'])
+        ->where('group', 'inventory')
+        ->values();
+    $alertFor = fn (string $code): array => $alerts->first(fn (array $alert): bool => str_contains($alert['detail'], $code));
+
+    // BR-14: el lote que vence hoy es vendible hasta el final del día de Caracas.
+    expect($alertFor('L-HOY')['title'])->toContain('vence hoy')
+        ->and($alertFor('L-HOY')['title'])->not->toContain('venció')
+        // Preservado: el vencido el 30/11 sigue vencido y el del 6/12 sigue «en 2 días».
+        ->and($alertFor('L-9003')['title'])->toContain('venció')
+        ->and($alertFor('L-9004')['title'])->toContain('vence en 2 días');
 });
 
 it('avisa de los despieces con cortes sobre el umbral en los últimos 7 días [BR-11]', function () {
