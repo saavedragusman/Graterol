@@ -94,6 +94,10 @@
     }"
     class="flex items-center"
 >
+    {{-- S1: color, hover y anillo de foco solo desde los tokens del tema de la Oficina
+         (resources/css/app.css → resources/css/filament/admin/theme.css). El tema no tiene
+         variante oscura de los tokens de superficie (docs/design.md §2.5), así que el modo
+         oscuro usa blanco con opacidad, como el resto de la barra superior. --}}
     <button
         type="button"
         data-testid="filament-notification-sound-toggle"
@@ -101,7 +105,7 @@
         :aria-label="muted ? 'Activar sonido de notificaciones' : 'Silenciar sonido de notificaciones'"
         :title="muted ? 'Sonido silenciado' : 'Sonido activo'"
         x-on:click="toggleMute()"
-        class="fi-icon-btn relative flex h-10 w-10 items-center justify-center rounded-full text-gray-500 transition hover:bg-gray-100 hover:text-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+        class="fi-icon-btn relative flex h-10 w-10 items-center justify-center rounded-full text-ink-muted transition hover:bg-line-soft hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-white/70 dark:hover:bg-white/10 dark:hover:text-white dark:focus-visible:ring-white/40"
     >
         <svg x-show="!muted" xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M11 5 6 9H2v6h4l5 4z" />
