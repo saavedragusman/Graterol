@@ -114,6 +114,22 @@ it('puts lots without expiry date last, oldest received first, then by id [DEC-0
     expect(array_column(exits(), 0))->toBe([$dated->id, $tieB->id, $tieA->id, $noDateOld->id, $noDateNew->id]);
 });
 
+it('still consumes a lot expiring today during the 20:00-24:00 Caracas window [DEC-03][BR-14]', function () {
+    // 21:00 del 23/11 en Caracas = 01:00 UTC del 24/11.
+    $this->travelTo(CarbonImmutable::parse('2026-11-24 01:00:00', 'UTC'));
+    $product = createRawMaterial();
+    $expired = fefoLot($product->id, '10.000', '10.00', '1.0000', '2026-11-22 00:00:00');
+    $today = fefoLot($product->id, '10.000', '10.00', '1.0000', '2026-11-23 00:00:00');
+    $future = fefoLot($product->id, '10.000', '10.00', '1.0000', '2026-11-28 00:00:00');
+
+    consumeFefo($product->id, '12.000');
+
+    expect(array_column(exits(), 0))->toBe([$today->id, $future->id])
+        ->and((new StockBalance)->forBatch($expired->id))->toBe('10.000')
+        ->and((new StockBalance)->forBatch($today->id))->toBe('0.000')
+        ->and((new StockBalance)->forBatch($future->id))->toBe('8.000');
+});
+
 it('breaks ties of same expiry and same received_at by id [DEC-02]', function () {
     $product = createRawMaterial();
     $at = CarbonImmutable::now()->subDay();
