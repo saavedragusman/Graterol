@@ -10,7 +10,13 @@ export default defineConfig(({ mode }) => {
     return {
         plugins: [
             laravel({
-                input: ['resources/css/app.css', 'resources/js/app.ts', 'resources/css/filament/admin/theme.css'],
+                input: [
+                    'resources/css/app.css',
+                    'resources/js/app.ts',
+                    'resources/css/filament/admin/theme.css',
+                    // S2 (B6): puente de la preferencia de silencio para la Oficina (Alpine en línea).
+                    'resources/js/filament/notification-sound-prefs.ts',
+                ],
                 refresh: true,
             }),
             vue({
