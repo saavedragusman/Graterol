@@ -4,11 +4,14 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Notifications;
 
+use App\Domain\Purchasing\Actions\PruneResolvedPendingReceiptAlertsAction;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Notifications\DatabaseNotification;
+use Illuminate\Support\Facades\Log;
+use Throwable;
 
 /**
  * Buzón JSON de notificaciones operativas para la PWA.
@@ -19,6 +22,8 @@ class NotificationController extends Controller
     public function index(Request $request): JsonResponse
     {
         $user = $this->authenticatedUser($request);
+
+        $this->reconcileResolvedAlerts();
 
         $items = $user->notifications()
             ->latest()
@@ -70,6 +75,20 @@ class NotificationController extends Controller
         return response()->json([
             'unread_count' => 0,
         ]);
+    }
+
+    /**
+     * S1: el buzón se lee cada 30 s desde la PWA, así que aquí se reconcilia el aviso de
+     * recepción pendiente con el estado real de la compra. Es best-effort: un fallo de
+     * limpieza nunca puede impedir que el usuario vea su buzón (C5).
+     */
+    private function reconcileResolvedAlerts(): void
+    {
+        try {
+            app(PruneResolvedPendingReceiptAlertsAction::class)->execute();
+        } catch (Throwable $e) {
+            Log::warning("No se pudo reconciliar el buzón de notificaciones: {$e->getMessage()}");
+        }
     }
 
     private function authenticatedUser(Request $request): User

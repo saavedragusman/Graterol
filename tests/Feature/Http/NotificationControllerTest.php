@@ -35,15 +35,17 @@ it('requires authentication and returns only the authenticated user notification
     $alice = createNotificationTestUser(PermissionKey::PurchasingReceive);
     $bob = createNotificationTestUser(PermissionKey::SalesView);
 
+    // Aviso de una tarea que sigue pendiente: el buzón reconcilia los de recepción resuelta
+    // (S1) y aquí solo se prueba el contrato JSON del buzón.
     app(DispatchOperationalNotificationAction::class)->execute(
         [PermissionKey::PurchasingReceive],
         new OperationalAlertNotification(
-            title: 'Recepción para Alice',
+            title: 'Aviso para Alice',
             body: 'Factura F-10',
-            url: '/purchasing/receipts/10',
+            url: '/admin/butchery-orders/10',
             tone: 'info',
-            category: 'pending_receipt',
-            dedupeKey: 'pending-receipt:10',
+            category: 'butchery_deviation',
+            dedupeKey: 'butchery-deviation:10',
         ),
     );
 
@@ -62,9 +64,9 @@ it('requires authentication and returns only the authenticated user notification
     $response = $this->actingAs($alice)->getJson('/notifications')->assertOk();
     $response->assertJsonPath('unread_count', 1)
         ->assertJsonCount(1, 'items')
-        ->assertJsonPath('items.0.title', 'Recepción para Alice')
-        ->assertJsonPath('items.0.url', '/purchasing/receipts/10')
-        ->assertJsonPath('items.0.category', 'pending_receipt');
+        ->assertJsonPath('items.0.title', 'Aviso para Alice')
+        ->assertJsonPath('items.0.url', '/admin/butchery-orders/10')
+        ->assertJsonPath('items.0.category', 'butchery_deviation');
 });
 
 it('marks individual notification read, blocks foreign notification ids with 404, and marks all read', function () {

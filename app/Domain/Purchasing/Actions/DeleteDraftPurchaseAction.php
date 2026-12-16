@@ -31,11 +31,13 @@ class DeleteDraftPurchaseAction
             $locked->delete();
 
             DB::afterCommit(static function () use ($purchaseId): void {
-                // DEC-NOTIF-02: marcar leída es best-effort; el borrado ya quedó confirmado.
+                // DEC-NOTIF-02/S1: retirar el aviso es best-effort; el borrado ya quedó confirmado.
+                // Las dos bandejas listan las filas sin filtrar `read_at`, así que el aviso resuelto
+                // se retira del buzón en vez de solo marcarse leído.
                 try {
-                    app(DispatchOperationalNotificationAction::class)->markReadByDedupeKey("pending-receipt:{$purchaseId}");
+                    app(DispatchOperationalNotificationAction::class)->resolveByDedupeKey("pending-receipt:{$purchaseId}");
                 } catch (Throwable $e) {
-                    Log::warning("No se pudo marcar como leída la notificación de recepción pendiente de la compra borrada {$purchaseId}: {$e->getMessage()}");
+                    Log::warning("No se pudo retirar la notificación de recepción pendiente de la compra borrada {$purchaseId}: {$e->getMessage()}");
                 }
             });
         });
