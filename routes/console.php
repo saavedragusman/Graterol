@@ -1,6 +1,6 @@
 <?php
 
-use App\Jobs\CheckExpiringBatchesNotificationsJob;
+use App\Jobs\CheckExpiredBatchesNotificationsJob;
 use App\Jobs\FetchBcvRateJob;
 use App\Support\DisplayTimezone;
 use Illuminate\Foundation\Inspiring;
@@ -21,9 +21,10 @@ Schedule::call(fn () => FetchBcvRateJob::dispatchSync())
     ->timezone(DisplayTimezone::CARACAS)
     ->withoutOverlapping();
 
-// BR-14 / DEC-NOTIF-04: chequeo diario síncrono de lotes vencidos y por vencer (07:05 Caracas).
-Schedule::call(fn () => CheckExpiringBatchesNotificationsJob::dispatchSync())
-    ->name('inventory-batch-expiry-notifications')
+// DEC-NOTIF-04 / DEC-NOTIF-05: chequeo diario síncrono de lotes vencidos con saldo (07:05 Caracas).
+// Los lotes por vencer no notifican: el dashboard los muestra en su bandeja de alertas.
+Schedule::call(fn () => CheckExpiredBatchesNotificationsJob::dispatchSync())
+    ->name('inventory-expired-batch-notifications')
     ->dailyAt('07:05')
     ->timezone(DisplayTimezone::CARACAS)
     ->withoutOverlapping();

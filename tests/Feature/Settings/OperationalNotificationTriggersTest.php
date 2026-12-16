@@ -26,7 +26,7 @@ use App\Domain\Settings\Models\PaymentMethod;
 use App\Domain\Settings\Models\Permission;
 use App\Domain\Settings\Models\Role;
 use App\Domain\Settings\PermissionKey;
-use App\Jobs\CheckExpiringBatchesNotificationsJob;
+use App\Jobs\CheckExpiredBatchesNotificationsJob;
 use App\Models\User;
 use App\Support\WebPush\WebPushSender;
 use Carbon\CarbonImmutable;
@@ -296,7 +296,7 @@ it('notifies sales.view on offline sync discrepancy and skips duplicate retries 
         ->and($supervisor->fresh()->notifications()->count())->toBe(1);
 });
 
-it('notifies inventory.view for expiring and expired batches without duplicating and schedules daily job [BR-14][DEC-NOTIF-04]', function () {
+it('notifies inventory.view for expired batches only and schedules the daily job [BR-14][DEC-NOTIF-04][DEC-NOTIF-05]', function () {
     $invUser = makeNotifUser([PermissionKey::InventoryView]);
 
     $product = Product::create([
@@ -365,17 +365,20 @@ it('notifies inventory.view for expiring and expired batches without duplicating
     }
     expect($zeroBalance->id)->toBeInt();
 
-    CheckExpiringBatchesNotificationsJob::dispatchSync();
+    CheckExpiredBatchesNotificationsJob::dispatchSync();
 
-    expect($invUser->notifications()->count())->toBe(2);
+    // DEC-NOTIF-05: solo el lote ya vencido notifica; el que aún no vence queda
+    // en la bandeja de alertas del dashboard y no genera fila en el buzón.
+    expect($invUser->notifications()->count())->toBe(1);
     $keys = $invUser->notifications()->pluck('data')->map(fn ($d) => $d['dedupe_key'])->all();
-    expect($keys)->toContain("batch-expired:{$expired->id}", "batch-expiring:{$expiring->id}");
+    expect($keys)->toContain("batch-expired:{$expired->id}")
+        ->not->toContain("batch-expiring:{$expiring->id}");
 
     // Segunda ejecución diaria (incluso si fueron marcadas como leídas) no duplica alertas.
     $invUser->unreadNotifications()->update(['read_at' => now()]);
-    CheckExpiringBatchesNotificationsJob::dispatchSync();
-    expect($invUser->fresh()->notifications()->count())->toBe(2);
+    CheckExpiredBatchesNotificationsJob::dispatchSync();
+    expect($invUser->fresh()->notifications()->count())->toBe(1);
 
     $events = collect(app(Schedule::class)->events());
-    expect($events->contains(fn ($e) => $e->description === 'inventory-batch-expiry-notifications'))->toBeTrue();
+    expect($events->contains(fn ($e) => $e->description === 'inventory-expired-batch-notifications'))->toBeTrue();
 });

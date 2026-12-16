@@ -13,7 +13,7 @@
 - **Reglas de negocio y principios cubiertos:**
   - `BR-06` (recepciones pendientes de compra en borrador).
   - `BR-11` (desviación de rendimiento/merma fuera de umbral configurado al cerrar orden de despiece).
-  - `BR-14` (lotes próximos a vencer y vencidos con saldo positivo).
+  - `BR-14` (lotes vencidos con saldo positivo; los próximos a vencer quedan solo en la bandeja del dashboard por `DEC-NOTIF-05`).
   - `BR-17` / `BR-26` (discrepancias de precio/tasa o necesidad de ajuste de inventario al sincronizar ventas hechas sin conexión).
   - `C1` (cero dependencias nuevas: timbre sintetizado con Web Audio API nativo), `C3`/`C5` (toda lógica y filtrado en Laravel; PWA solo consulta `/notifications` cuando `isOnline === true` y `document.visibilityState === 'visible'`), `C7` (despacho `DB::afterCommit()` sin depender de worker de cola inexistente), `C14` (`PermissionKey`, sin `hasRole()` ni `abort(403)`).
 - **Fuera de alcance:** preferencias granulares por evento/rol en Settings, WebSockets/Reverb, envío de correos/SMS.
@@ -23,6 +23,8 @@
 - **DEC-NOTIF-02 — Discrepancia en ventas (Resuelta: A, 2026-12-15):** notificar únicamente ventas sincronizadas offline (`SyncOfflineSalesAction`) cuando `has_sync_discrepancy === true` o `needs_inventory_adjustment === true`, omitiendo reintentos duplicados (`$result->wasDuplicate === true`) y deduplicando con `sale-discrepancy:{$sale->id}`. Enlace a `/admin/sales/{id}` para usuarios activos con `sales.view`.
 - **DEC-NOTIF-03 — Recepción pendiente ya procesada/borrada (Resuelta: A, 2026-12-15):** al confirmar recepción (`ReceivePurchaseAction`) o eliminar el borrador (`DeleteDraftPurchaseAction`), marcar automáticamente como leídas las notificaciones con `dedupe_key = pending-receipt:{$purchase->id}` para evitar clics hacia un 404 en `/purchasing/receipts/{id}`.
 - **DEC-NOTIF-04 — Ejecución síncrona tras commit (Resuelta: A, 2026-12-15):** dado que `routes/console.php` corre sin worker de cola (`QUEUE_CONNECTION=database` en `.env.example`, sin servicio worker en `compose.yaml`), el despacho escribe en `notifications` de forma síncrona dentro de `DB::afterCommit(...)` y el chequeo diario de lotes vencidos/por vencer se programa con `dispatchSync()` a las `07:05` `America/Caracas`.
+- **DEC-NOTIF-05 — Se retira el aviso de «lotes por vencer» (Resuelta: A, 2026-12-15):** decisión literal del humano durante la revisión de `69e4852..d672ffa`: «saquemos por ahora la notificacion de lotes por vencer, luego vemos como hacemos eso, igual el admin tiene su aviso en el dashboard». `CheckExpiringBatchesNotificationsJob` pasa a `CheckExpiredBatchesNotificationsJob`: conserva un único loop de lotes **ya vencidos** (`batch-expired:{batch_id}`, dedupe permanente, correcto porque el hecho no caduca), deja de depender de `InventoryOverview::expiryAlertDays()` y no consulta `StockBalance::expiringWithin()`. El evento programado se renombra a `inventory-expired-batch-notifications`. El dashboard (`DashboardSummaryQuery::expiryAlerts()`) sigue mostrando vencidos y por vencer. Motivo del retiro: la deduplicación diaria de `batch-expiry` no estaba definida sin saturar el buzón de 20 ítems. Quedan abiertos para otra sesión: la cadencia del recordatorio por vencer y, opcionalmente, que el cuerpo del aviso de vencido use la fecha absoluta de vencimiento en vez de «venció hace N días» (el texto no se refresca porque la fila no se vuelve a escribir).
+  - **Confirmación del criterio (mismo día, tras revisar los mecanismos de repetición):** el humano ratificó el retiro. Criterio que ordena el reparto de canales: la campanita lleva eventos con **instante natural** (compra creada, despiece cerrado con desvío, venta sincronizada, lote vencido); «por vencer» no es un evento sino un estado que empeora lento, y ya tiene tres superficies de consulta con umbral configurable (bandeja del dashboard, filtro y contador de la página de Inventario en `app/Filament/Pages/Inventory.php:283`, y `expiring_batches` del reporte valorizado). Los mecanismos de repetición evaluados y descartados para este momento fueron: refrescar la fila existente, una fila por día, y una única alerta con fecha absoluta.
 
 ## 4. Diseño técnico
 
@@ -44,7 +46,7 @@
   - Recibe `list<PermissionKey>` + `OperationalAlertNotification` (o callable por usuario para URLs dependientes de permiso como en `DEC-NOTIF-01`).
   - Resuelve destinatarios en **una sola consulta SQL** (sin N+1, sin `hasRole()` ni `Gate::define()`):
     `User::query()->where('is_active', true)->whereHas('roles.permissions', fn ($q) => $q->whereIn('name', $permissionNames))->get()`.
-  - Si `dedupe_key` viene informado, omite insertar si el usuario ya tiene una notificación no leída (o existente del mismo día/estado en `batch_expiry`) con `data->>'dedupe_key' = $dedupeKey`.
+  - Si `dedupe_key` viene informado, omite insertar si el usuario ya tiene una notificación no leída con `data->>'dedupe_key' = $dedupeKey`; con `dedupeOnlyUnread: false` (lote vencido, `DEC-NOTIF-05`) considera también las leídas, de modo que el aviso se emite una sola vez por lote.
   - Expone `markReadByDedupeKey(string $dedupeKey): int` para limpiar notificaciones resueltas (`DEC-NOTIF-03`).
 - **Tabla de eventos, permisos y URLs:**
 
@@ -53,7 +55,7 @@
 | Recepción pendiente (`BR-06`) | `CreatePurchaseAction` (`DB::afterCommit`) | `PurchasingReceive` (`purchasing.receive`) | `pending-receipt:{purchase_id}` | `/purchasing/receipts/{id}` (auto-leída en `ReceivePurchaseAction` y `DeleteDraftPurchaseAction`) |
 | Desvío de merma (`BR-11`) | `CloseButcheryOrderAction` (`DB::afterCommit`) | `ButcheryProcess`, `ButcheryManageTemplates`, `ReportsView` | `butchery-deviation:{order_id}` | `/admin/butchery-orders/{id}` o `/admin/reportes/rendimiento` según permiso |
 | Discrepancia offline (`BR-26`/`BR-17`) | `SyncOfflineSalesAction` (`DB::afterCommit`, `!wasDuplicate`) | `SalesView` (`sales.view`) | `sale-discrepancy:{sale_id}` | `/admin/sales/{id}` |
-| Vencimiento de lote (`BR-14`) | `CheckExpiringBatchesNotificationsJob` (`dispatchSync` diario `07:05` `America/Caracas`, usa `InventoryOverview::expiryAlertDays()` + consulta combinada vencidos `< todayUtc` y `StockBalance::expiringWithin`) | `InventoryView` (`inventory.view`) | `batch-expired:{batch_id}` / `batch-expiring:{batch_id}` | `/admin/inventario` |
+| Lote vencido (`BR-14`) | `CheckExpiredBatchesNotificationsJob` (`dispatchSync` diario `07:05` `America/Caracas`; lotes con saldo y `expires_at < todayUtc`) | `InventoryView` (`inventory.view`) | `batch-expired:{batch_id}` | `/admin/inventario` |
 
 ### 4.3 Rutas y controlador PWA
 - **`app/Http/Controllers/Notifications/NotificationController.php`** (bajo middleware `auth`):
@@ -84,7 +86,7 @@
 
 ## 5. Tareas
 - [x] **5.1 Base de datos y núcleo de despacho (`C7`, `C14`):** migración `jsonb` de `notifications`, `OperationalAlertNotification` (compatible con Filament 5 `getDatabaseMessage()`), `DispatchOperationalNotificationAction` (consulta SQL por `PermissionKey` + `dedupe_key` + `markReadByDedupeKey`) y tests Pest.
-- [x] **5.2 Disparadores de los 4 eventos (`BR-06`, `BR-11`, `BR-14`, `BR-17`, `BR-26`):** conectar `CreatePurchaseAction`, `ReceivePurchaseAction`, `DeleteDraftPurchaseAction`, `CloseButcheryOrderAction`, `SyncOfflineSalesAction`, `CheckExpiringBatchesNotificationsJob` y schedule `07:05` `America/Caracas` en `routes/console.php`, con tests Pest por cada evento, deduplicación, auto-lectura y permisos *(depende de 5.1)*.
+- [x] **5.2 Disparadores de los eventos (`BR-06`, `BR-11`, `BR-14`, `BR-17`, `BR-26`):** conectar `CreatePurchaseAction`, `ReceivePurchaseAction`, `DeleteDraftPurchaseAction`, `CloseButcheryOrderAction`, `SyncOfflineSalesAction`, `CheckExpiredBatchesNotificationsJob` (`DEC-NOTIF-05`) y schedule `07:05` `America/Caracas` en `routes/console.php`, con tests Pest por cada evento, deduplicación, auto-lectura y permisos *(depende de 5.1)*.
 - [x] **5.3 API PWA + Oficina Filament 5 (`C14`, `OfficeThemeTest`):** crear `NotificationController` + rutas `/notifications`, activar `databaseNotifications()` + `databaseNotificationsPolling('30s')` en `AdminPanelProvider.php`, agregar `notification-sound-toggle.blade.php` con Web Audio + silencio y tests Pest *(depende de 5.1)*.
 - [x] **5.4 PWA Campanita + Web Audio + fix `purchasing.receive` (`C1`, `C3`, `C5`, `BR-26`):** agregar íconos a `AppIcon.vue`, crear `bellSound.ts` y `NotificationsBell.vue`, integrar en `PosWorkspace.vue`, `ReceiptsIndex.vue`, `OrdersIndex.vue` y `AppHeader.vue` (sin aplastar título en `360 px`), corregir typo en `PushNotificationsButton.vue` y cubrir con tests Vitest *(depende de 5.3)*.
 - [x] **5.5 Compuerta final C17:** `artisan test --compact`, `pint --test`, `composer types:check`, `pnpm test` y `pnpm build` *(depende de 5.2 y 5.4)*.
@@ -109,4 +111,11 @@
   - `./vendor/bin/sail pnpm test`: **15/15 archivos · 132/132 tests passed**
   - `./vendor/bin/sail pnpm build`: **passed** (`2.54 s`)
 - **Verificador independiente (solo lectura):** **PASS** sobre esquema `jsonb`, aislamiento C14, permisos SQL, seguridad offline en POS y cero dependencias nuevas.
+- **Revisión de alto riesgo de `69e4852..d672ffa` y recorte posterior (`DEC-NOTIF-05`, 2026-12-15):**
+  - `app/Jobs/CheckExpiringBatchesNotificationsJob.php` → `app/Jobs/CheckExpiredBatchesNotificationsJob.php` (se elimina el loop y la consulta de lotes por vencer).
+  - `routes/console.php`: evento `inventory-batch-expiry-notifications` → `inventory-expired-batch-notifications`.
+  - `tests/Feature/Settings/OperationalNotificationTriggersTest.php`: el caso de vencimientos ahora fija **1 sola** notificación y que un lote por vencer con saldo **no** genera fila en el buzón.
+  - Hallazgos de la revisión que quedan abiertos (fuera de este recorte): cadencia del aviso por vencer, fecha absoluta en el cuerpo del aviso de vencido, `try/catch` alrededor de los `DB::afterCommit` de las Actions, y acumulación de `Livewire.hook('morphed')` en `resources/views/filament/notification-sound-toggle.blade.php`.
+  - Compuerta tras el recorte: `./vendor/bin/sail artisan test --compact` **821/821 passed** (5.313 aserciones, 159 s); `./vendor/bin/sail pint --test` **passed**; `./vendor/bin/sail composer types:check` **0 errores**. `pnpm test` / `pnpm build` no se repitieron porque el recorte no toca JS ni TS.
+  - **Compuerta GGA no ejecutada en este commit (deuda declarada):** el hook `.git/hooks/pre-commit` llama `gga run || exit 1` y falla por configuración, no por el diff: `.gga:25` define `PROVIDER="openrouter:deepseek/deepseek-v4.1-flash-1017"` y GGA v2.10.1 responde `Unknown provider` (los prefijos válidos son `claude`, `gemini`, `codex`, `opencode`, `cursor[:modelo]`, `kilo`, `kiro`, `ollama:<modelo>`, `lmstudio`, `github:<modelo>`, `minimax`). Por decisión del humano (2026-12-15) el commit se creó con `--no-verify`. Deuda: corregir el provider en `.gga` y volver a pasar GGA sobre los commits de la rama antes de publicarla.
 - **Siguiente paso:** `git push -u origin feat/m6-reports` por parte del humano (cuando lo decida) y ejecutar `sail artisan migrate` en los entornos que correspondan.
