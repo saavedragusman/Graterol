@@ -24,10 +24,11 @@ class UpdateProductAction
         bool $updatePluCode = false,
         ?string $imagePath = null,
         bool $updateImagePath = false,
+        ?int $userId = null,
     ): Product {
         $normalizedImagePath = $updateImagePath ? CreateProductAction::normalizeImagePath($imagePath) : null;
 
-        return DB::transaction(function () use ($product, $name, $active, $detailPrice, $wholesalePrice, $currency, $pluCode, $updatePluCode, $normalizedImagePath, $updateImagePath): Product {
+        return DB::transaction(function () use ($product, $name, $active, $detailPrice, $wholesalePrice, $currency, $pluCode, $updatePluCode, $normalizedImagePath, $updateImagePath, $userId): Product {
             $attributes = ['name' => $name, 'active' => $active];
 
             if ($updatePluCode) {
@@ -39,7 +40,7 @@ class UpdateProductAction
             }
 
             $product->update($attributes);
-            (new SetProductPricesAction)->execute($product, $detailPrice, $wholesalePrice, $currency);
+            (new SetProductPricesAction)->execute($product, $detailPrice, $wholesalePrice, $currency, $userId);
 
             return $product;
         });

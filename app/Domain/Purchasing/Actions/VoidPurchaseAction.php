@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace App\Domain\Purchasing\Actions;
 
+use App\Domain\Inventory\Models\Batch;
 use App\Domain\Inventory\Models\InventoryMovement;
 use App\Domain\Inventory\MovementType;
 use App\Domain\Purchasing\Models\Purchase;
 use App\Domain\Settings\Models\AuditLog;
+use App\Support\ValueObjects\Money;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
@@ -28,6 +30,20 @@ class VoidPurchaseAction
                 throw new RuntimeException('Solo se puede anular una compra ya recibida.');
             }
 
+            $batchIds = $locked->lines()
+                ->whereNotNull('batch_id')
+                ->pluck('batch_id')
+                ->map(fn ($id): int => (int) $id)
+                ->unique()
+                ->sort()
+                ->values()
+                ->all();
+
+            // Bloquea los lotes en orden determinístico antes de verificar movimientos (evita carreras con ventas/despiece).
+            if ($batchIds !== []) {
+                Batch::whereIn('id', $batchIds)->orderBy('id')->lockForUpdate()->get();
+            }
+
             $lines = $locked->lines()->with('batch.movements')->get();
 
             foreach ($lines as $line) {
@@ -38,12 +54,14 @@ class VoidPurchaseAction
 
             foreach ($lines as $line) {
                 $entryMovement = $line->batch->movements->first();
+                $entryCost = Money::fromString((string) ($entryMovement->total_cost ?? $line->batch->total_cost));
 
                 InventoryMovement::create([
                     'batch_id' => $line->batch_id,
                     'type' => MovementType::PurchaseVoid->value,
                     'quantity' => bcmul((string) $entryMovement->quantity, '-1', 3),
                     'unit_cost' => $entryMovement->unit_cost,
+                    'total_cost' => Money::zero()->sub($entryCost)->toInternalString(),
                     'user_id' => $voidedByUserId,
                     'reference_type' => 'purchase_line',
                     'reference_id' => $line->id,

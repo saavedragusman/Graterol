@@ -20,6 +20,8 @@ use App\Domain\Purchasing\Models\Purchase;
 use App\Domain\Purchasing\Models\Supplier;
 use App\Domain\Purchasing\Policies\PurchasePolicy;
 use App\Domain\Purchasing\Policies\SupplierPolicy;
+use App\Domain\Reports\Policies\ReportPolicy;
+use App\Domain\Reports\Report;
 use App\Domain\Sales\Models\CashSession;
 use App\Domain\Sales\Models\Customer;
 use App\Domain\Sales\Models\CustomerPayment;
@@ -40,6 +42,8 @@ use App\Domain\Settings\Policies\RolePolicy;
 use App\Domain\Settings\Policies\UserPolicy;
 use App\Models\User;
 use App\Support\DisplayTimezone;
+use App\Support\WebPush\MinishlinkWebPushSender;
+use App\Support\WebPush\WebPushSender;
 use Filament\Support\Facades\FilamentTimezone;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
@@ -58,6 +62,8 @@ class AppServiceProvider extends ServiceProvider
         $this->app->scoped(CompanySettings::class);
         // C7: adaptador fiscal activo para MVP (BR-25); en M8 se intercambia por el adaptador SENIAT.
         $this->app->bind(FiscalGateway::class, ManualBookletFiscalGateway::class);
+        // C7: envío Web Push desacoplado de la implementación concreta.
+        $this->app->bind(WebPushSender::class, MinishlinkWebPushSender::class);
     }
 
     /**
@@ -90,5 +96,7 @@ class AppServiceProvider extends ServiceProvider
         Gate::policy(FiscalDocument::class, FiscalDocumentPolicy::class);
         Gate::policy(Role::class, RolePolicy::class);
         Gate::policy(User::class, UserPolicy::class);
+        // C14: reportes gerenciales de oficina (M6), solo con reports.view.
+        Gate::policy(Report::class, ReportPolicy::class);
     }
 }

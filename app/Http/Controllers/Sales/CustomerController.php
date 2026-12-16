@@ -11,6 +11,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Sales\StoreCustomerRequest;
 use App\Support\ValueObjects\Money;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use InvalidArgumentException;
 
@@ -19,6 +20,60 @@ use InvalidArgumentException;
  */
 class CustomerController extends Controller
 {
+    /**
+     * BR-23 / BR-29: búsqueda en línea de clientes activos para el POS cuando el catálogo
+     * supera el límite de precarga local (250 clientes).
+     */
+    public function search(Request $request, CustomerReceivablesQuery $receivables): JsonResponse
+    {
+        Gate::authorize('viewAny', Customer::class);
+
+        $term = trim((string) $request->query('q', ''));
+        if ($term === '') {
+            return response()->json(['customers' => []]);
+        }
+
+        $escaped = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $term);
+        $like = "%{$escaped}%";
+
+        $customers = Customer::query()
+            ->where('is_active', true)
+            ->where(function ($query) use ($like): void {
+                $query->where('name', 'ilike', $like)
+                    ->orWhere('document_id', 'ilike', $like);
+            })
+            ->orderBy('name')
+            ->limit(25)
+            ->get();
+
+        $summaries = $receivables->summaryForCustomers($customers->pluck('id')->all());
+
+        return response()->json([
+            'customers' => $customers->map(function (Customer $customer) use ($summaries): array {
+                $summary = $summaries[$customer->id] ?? [
+                    'balance_usd' => '0.00',
+                    'overdue_usd' => '0.00',
+                    'overdue_count' => 0,
+                ];
+
+                return [
+                    'id' => $customer->id,
+                    'type' => $customer->type->value,
+                    'document_id' => $customer->document_id,
+                    'name' => $customer->name,
+                    'phone' => $customer->phone,
+                    'address' => $customer->address,
+                    'credit_authorized' => (bool) $customer->credit_authorized,
+                    'credit_limit_usd' => $customer->credit_limit_usd !== null ? (string) $customer->credit_limit_usd : null,
+                    'credit_term_days' => (int) $customer->credit_term_days,
+                    'credit_balance_usd' => $summary['balance_usd'],
+                    'overdue_amount_usd' => $summary['overdue_usd'],
+                    'overdue_count' => $summary['overdue_count'],
+                ];
+            })->values()->all(),
+        ]);
+    }
+
     public function store(StoreCustomerRequest $request, UpsertCustomerAction $action): JsonResponse
     {
         try {

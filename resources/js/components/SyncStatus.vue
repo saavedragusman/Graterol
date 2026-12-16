@@ -164,7 +164,7 @@ const chipLabel = computed(() => {
             v-if="bannerVisible"
             data-sync-banner-content
             :class="[
-                'flex items-center justify-between gap-2.5 px-4 py-2.5 text-[13px] font-semibold tabular-nums',
+                'fixed inset-x-0 top-0 z-40 flex items-center justify-between gap-2.5 px-4 py-2.5 text-[13px] font-semibold tabular-nums shadow-md',
                 bannerToneClass,
             ]"
         >

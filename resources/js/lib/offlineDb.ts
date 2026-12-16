@@ -1,3 +1,4 @@
+import { toRaw } from 'vue';
 import type { OfflineQueueItem, PosBootstrapSnapshot } from './posTypes';
 
 /**
@@ -11,18 +12,48 @@ const STORE_SNAPSHOT = 'snapshot';
 const STORE_QUEUE = 'pending_queue';
 const SNAPSHOT_KEY = 'current';
 
-/** Convierte proxies reactivos de Vue a objetos planos clonables para IndexedDB y estado inicial. */
-export function clonePlain<T>(value: T): T {
-    return JSON.parse(JSON.stringify(value)) as T;
+/** Desenvuelve recursivamente proxies reactivos de Vue antes de structuredClone (evita DataCloneError). */
+function deepToRaw<T>(value: T): T {
+    const raw = toRaw(value);
+
+    if (raw === null || typeof raw !== 'object') {
+        return raw;
+    }
+
+    if (Array.isArray(raw)) {
+        return raw.map((entry) => deepToRaw(entry)) as unknown as T;
+    }
+
+    if (raw instanceof Date || raw instanceof RegExp) {
+        return raw;
+    }
+
+    const plain: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(raw as Record<string, unknown>)) {
+        plain[key] = deepToRaw(entry);
+    }
+
+    return plain as T;
 }
 
-interface OfflineStorageDriver {
+/** Convierte proxies reactivos de Vue a objetos planos clonables mediante structuredClone(toRaw(...)). */
+export function clonePlain<T>(value: T): T {
+    const unwrapped = deepToRaw(value);
+    if (typeof structuredClone === 'function') {
+        return structuredClone(unwrapped);
+    }
+
+    return JSON.parse(JSON.stringify(unwrapped)) as T;
+}
+
+export interface OfflineStorageDriver {
     saveSnapshot(snapshot: PosBootstrapSnapshot): Promise<void>;
     loadSnapshot(): Promise<PosBootstrapSnapshot | null>;
     enqueueItem(item: OfflineQueueItem): Promise<void>;
     listQueue(): Promise<OfflineQueueItem[]>;
     updateQueueItem(item: OfflineQueueItem): Promise<void>;
     removeQueueItem(clientUuid: string): Promise<void>;
+    applyQueueBatch(updates: OfflineQueueItem[], removeUuids: string[]): Promise<void>;
     clearAll(): Promise<void>;
 }
 
@@ -56,6 +87,15 @@ class MemoryOfflineDriver implements OfflineStorageDriver {
         this.queue.delete(clientUuid);
     }
 
+    async applyQueueBatch(updates: OfflineQueueItem[], removeUuids: string[]): Promise<void> {
+        for (const uuid of removeUuids) {
+            this.queue.delete(uuid);
+        }
+        for (const item of updates) {
+            this.queue.set(item.client_uuid, clonePlain(item));
+        }
+    }
+
     async clearAll(): Promise<void> {
         this.snapshot = null;
         this.queue.clear();
@@ -83,8 +123,25 @@ class IndexedDbOfflineDriver implements OfflineStorageDriver {
                 }
             };
 
-            request.onsuccess = () => resolve(request.result);
-            request.onerror = () => reject(request.error ?? new Error('No se pudo abrir IndexedDB.'));
+            request.onsuccess = () => {
+                const db = request.result;
+                db.onversionchange = () => {
+                    db.close();
+                    this.dbPromise = null;
+                };
+                db.onclose = () => {
+                    this.dbPromise = null;
+                };
+                resolve(db);
+            };
+            request.onerror = () => {
+                this.dbPromise = null;
+                reject(request.error ?? new Error('No se pudo abrir IndexedDB.'));
+            };
+            request.onblocked = () => {
+                this.dbPromise = null;
+                reject(new Error('La base local IndexedDB está bloqueada por otra pestaña.'));
+            };
         });
 
         return this.dbPromise;
@@ -145,6 +202,29 @@ class IndexedDbOfflineDriver implements OfflineStorageDriver {
             tx.objectStore(STORE_QUEUE).delete(clientUuid);
             tx.oncomplete = () => resolve();
             tx.onerror = () => reject(tx.error ?? new Error('Error eliminando venta sincronizada.'));
+        });
+    }
+
+    async applyQueueBatch(updates: OfflineQueueItem[], removeUuids: string[]): Promise<void> {
+        if (updates.length === 0 && removeUuids.length === 0) {
+            return;
+        }
+
+        const db = await this.open();
+        await new Promise<void>((resolve, reject) => {
+            const tx = db.transaction(STORE_QUEUE, 'readwrite');
+            const store = tx.objectStore(STORE_QUEUE);
+
+            for (const uuid of removeUuids) {
+                store.delete(uuid);
+            }
+            for (const item of updates) {
+                store.put(clonePlain(item));
+            }
+
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(tx.error ?? new Error('Error actualizando lote de cola offline.'));
+            tx.onabort = () => reject(tx.error ?? new Error('Transacción de cola offline abortada.'));
         });
     }
 

@@ -21,7 +21,7 @@ const moneyFmt = new Intl.NumberFormat('es-VE', {
 });
 
 const kgFmt = new Intl.NumberFormat('es-VE', {
-    minimumFractionDigits: 3,
+    minimumFractionDigits: 2,
     maximumFractionDigits: 3,
 });
 
@@ -137,22 +137,22 @@ function taxBracketPrefix(rate: string): string {
             </p>
             <dl class="space-y-1">
                 <div class="flex justify-between gap-3">
-                    <dt class="text-ink-muted">Nombre / Razón:</dt>
-                    <dd class="text-right font-semibold text-ink">
+                    <dt class="shrink-0 text-ink-muted">Nombre / Razón:</dt>
+                    <dd class="min-w-0 break-words text-right font-semibold text-ink">
                         {{ sale.customer?.name ?? 'Consumidor final' }}
                     </dd>
                 </div>
                 <div v-if="sale.customer?.document_id" class="flex justify-between gap-3">
-                    <dt class="text-ink-muted">C.I. / RIF:</dt>
-                    <dd class="font-semibold text-ink tabular-nums">{{ sale.customer.document_id }}</dd>
+                    <dt class="shrink-0 text-ink-muted">C.I. / RIF:</dt>
+                    <dd class="min-w-0 break-words text-right font-semibold text-ink tabular-nums">{{ sale.customer.document_id }}</dd>
                 </div>
                 <div v-if="sale.customer?.address" class="flex justify-between gap-3">
-                    <dt class="text-ink-muted">Dirección:</dt>
-                    <dd class="text-right text-ink">{{ sale.customer.address }}</dd>
+                    <dt class="shrink-0 text-ink-muted">Dirección:</dt>
+                    <dd class="min-w-0 break-words text-right text-ink">{{ sale.customer.address }}</dd>
                 </div>
                 <div class="flex justify-between gap-3">
-                    <dt class="text-ink-muted">Condición / Cajero:</dt>
-                    <dd class="text-right text-ink">
+                    <dt class="shrink-0 text-ink-muted">Condición / Cajero:</dt>
+                    <dd class="min-w-0 break-words text-right text-ink">
                         {{ isCreditSale ? 'CRÉDITO' : 'CONTADO' }} · {{ sale.cashier_name }}
                     </dd>
                 </div>
@@ -226,32 +226,32 @@ function taxBracketPrefix(rate: string): string {
         <!-- Totales tributarios (BR-24, BR-20, C13) -->
         <section class="border-b border-dashed border-line py-3 text-xs tabular-nums">
             <dl class="space-y-1.5">
-                <div class="flex justify-between">
-                    <dt class="text-ink-muted">SUB-TOTAL (Bs):</dt>
-                    <dd class="font-semibold text-ink">Bs {{ fmtMoney(subtotalBeforeTaxVes) }}</dd>
+                <div class="flex justify-between gap-2">
+                    <dt class="min-w-0 break-words text-ink-muted">SUB-TOTAL (Bs):</dt>
+                    <dd class="shrink-0 font-semibold text-ink">Bs {{ fmtMoney(subtotalBeforeTaxVes) }}</dd>
                 </div>
-                <div class="flex justify-between">
-                    <dt class="text-ink-muted">EXENTO (E) (Bs):</dt>
-                    <dd class="font-semibold text-ink">Bs {{ fmtMoney(sale.exempt_subtotal_ves) }}</dd>
+                <div class="flex justify-between gap-2">
+                    <dt class="min-w-0 break-words text-ink-muted">EXENTO (E) (Bs):</dt>
+                    <dd class="shrink-0 font-semibold text-ink">Bs {{ fmtMoney(sale.exempt_subtotal_ves) }}</dd>
                 </div>
                 <template v-for="bucket in sale.tax_breakdown" :key="bucket.rate">
-                    <div class="flex justify-between">
-                        <dt class="text-ink-muted">BASE IMPONIBLE {{ taxBracketPrefix(bucket.rate) }}{{ fmtMoney(bucket.rate) }}% (Bs):</dt>
-                        <dd class="font-semibold text-ink">Bs {{ fmtMoney(bucket.base_ves) }}</dd>
+                    <div class="flex justify-between gap-2">
+                        <dt class="min-w-0 break-words text-ink-muted">BASE IMPONIBLE {{ taxBracketPrefix(bucket.rate) }}{{ fmtMoney(bucket.rate) }}% (Bs):</dt>
+                        <dd class="shrink-0 font-semibold text-ink">Bs {{ fmtMoney(bucket.base_ves) }}</dd>
                     </div>
-                    <div class="flex justify-between">
-                        <dt class="text-ink-muted">IVA {{ fmtMoney(bucket.rate) }}% (Bs):</dt>
-                        <dd class="font-semibold text-ink">Bs {{ fmtMoney(bucket.tax_ves) }}</dd>
+                    <div class="flex justify-between gap-2">
+                        <dt class="min-w-0 break-words text-ink-muted">IVA {{ fmtMoney(bucket.rate) }}% (Bs):</dt>
+                        <dd class="shrink-0 font-semibold text-ink">Bs {{ fmtMoney(bucket.tax_ves) }}</dd>
                     </div>
                 </template>
                 <template v-if="hasIgtf">
-                    <div class="flex justify-between">
-                        <dt class="text-ink-muted">BI IGTF (Bs):</dt>
-                        <dd class="font-semibold text-ink">Bs {{ fmtMoney(sale.igtf_base_ves) }}</dd>
+                    <div class="flex justify-between gap-2">
+                        <dt class="min-w-0 break-words text-ink-muted">BI IGTF (Bs):</dt>
+                        <dd class="shrink-0 font-semibold text-ink">Bs {{ fmtMoney(sale.igtf_base_ves) }}</dd>
                     </div>
-                    <div class="flex justify-between">
-                        <dt class="text-ink-muted">IGTF ({{ fmtMoney(sale.igtf_rate) }}%) (Bs):</dt>
-                        <dd class="font-semibold text-ink">Bs {{ fmtMoney(sale.igtf_amount_ves) }}</dd>
+                    <div class="flex justify-between gap-2">
+                        <dt class="min-w-0 break-words text-ink-muted">IGTF ({{ fmtMoney(sale.igtf_rate) }}%) (Bs):</dt>
+                        <dd class="shrink-0 font-semibold text-ink">Bs {{ fmtMoney(sale.igtf_amount_ves) }}</dd>
                     </div>
                 </template>
             </dl>

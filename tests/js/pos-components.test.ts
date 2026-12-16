@@ -106,46 +106,83 @@ describe('NumericKeypad [BR-18]', () => {
 });
 
 describe('BottomSheet', () => {
-    it('no renderiza contenido cuando open=false y muestra diálogo accesible cuando open=true', () => {
-        const closed = mount(BottomSheet, { props: { open: false, title: 'Pesar producto' } });
-        expect(closed.find('[role="dialog"]').exists()).toBe(false);
-
-        const open = mount(BottomSheet, {
-            props: { open: true, title: 'Pechuga de pollo', subtitle: '$ 5,50 por kg' },
-            slots: { default: '<p>Contenido</p>' },
+    it('no renderiza contenido cuando open=false y abre <dialog> nativo con showModal cuando open=true [C1]', async () => {
+        const showModalSpy = vi.fn(function (this: HTMLDialogElement) {
+            this.setAttribute('open', '');
         });
+        const closeSpy = vi.fn(function (this: HTMLDialogElement) {
+            this.removeAttribute('open');
+            this.dispatchEvent(new Event('close'));
+        });
+        const originalShowModal = HTMLDialogElement.prototype.showModal;
+        const originalClose = HTMLDialogElement.prototype.close;
+        HTMLDialogElement.prototype.showModal = showModalSpy;
+        HTMLDialogElement.prototype.close = closeSpy;
 
-        const dialog = open.get('[role="dialog"]');
-        expect(dialog.attributes('aria-modal')).toBe('true');
-        expect(dialog.classes()).toEqual(expect.arrayContaining(['rounded-t-[28px]', 'bg-surface']));
-        expect(open.get('[data-sheet-backdrop]').classes()).toContain('bg-ink/45');
-        expect(open.get('[data-sheet-handle]').classes()).toEqual(expect.arrayContaining(['w-10', 'h-[5px]']));
-        expect(open.text()).toContain('Pechuga de pollo');
-        expect(open.text()).toContain('$ 5,50 por kg');
+        try {
+            const closed = mount(BottomSheet, { props: { open: false, title: 'Pesar producto' } });
+            await closed.vm.$nextTick();
+            expect(closed.get('dialog').attributes('open')).toBeUndefined();
+            expect(closed.find('[data-sheet-handle]').exists()).toBe(false);
+            expect(showModalSpy).not.toHaveBeenCalled();
+
+            const open = mount(BottomSheet, {
+                props: { open: true, title: 'Pechuga de pollo', subtitle: '$ 5,50 por kg' },
+                slots: { default: '<p>Contenido</p>' },
+            });
+            await open.vm.$nextTick();
+
+            const dialog = open.get('dialog');
+            expect(showModalSpy).toHaveBeenCalledTimes(1);
+            expect(dialog.attributes('closedby')).toBe('any');
+            expect(dialog.attributes('role')).toBeUndefined();
+            expect(dialog.attributes('aria-modal')).toBeUndefined();
+            expect(dialog.classes()).toEqual(expect.arrayContaining(['bottom-sheet-dialog', 'rounded-t-[28px]', 'bg-surface']));
+            expect(open.get('[data-sheet-handle]').classes()).toEqual(expect.arrayContaining(['w-10', 'h-[5px]']));
+            expect(open.text()).toContain('Pechuga de pollo');
+            expect(open.text()).toContain('$ 5,50 por kg');
+
+            closed.unmount();
+            open.unmount();
+        } finally {
+            HTMLDialogElement.prototype.showModal = originalShowModal;
+            HTMLDialogElement.prototype.close = originalClose;
+        }
     });
 
-    it('cierra al hacer clic fuera, presionar Escape o pulsar cerrar', async () => {
+    it('cierra al hacer clic en el backdrop (fallback Safari), disparar cancel/Escape o pulsar cerrar [C1]', async () => {
         const wrapper = mount(BottomSheet, { props: { open: true, title: 'Detalle' } });
+        await wrapper.vm.$nextTick();
 
-        await wrapper.get('[data-sheet-backdrop]').trigger('click');
+        const dialog = wrapper.get('dialog');
+        // Clic en el backdrop fuera del rectángulo del diálogo.
+        await dialog.trigger('click', { clientX: 5, clientY: 5 });
         expect(wrapper.emitted('update:open')).toEqual([[false]]);
         expect(wrapper.emitted('close')).toHaveLength(1);
 
-        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        // Evento nativo cancel (Escape / gesto atrás móvil).
+        await dialog.trigger('cancel');
         expect(wrapper.emitted('close')).toHaveLength(2);
 
+        // Botón táctil de cierre (48x48px).
         await wrapper.get('[data-sheet-close]').trigger('click');
         expect(wrapper.emitted('close')).toHaveLength(3);
 
         wrapper.unmount();
     });
 
-    it('no cierra cuando dismissible=false', async () => {
+    it('no cierra cuando dismissible=false y marca closedby="none" [C1]', async () => {
         const wrapper = mount(BottomSheet, { props: { open: true, title: 'Obligatorio', dismissible: false } });
+        await wrapper.vm.$nextTick();
 
+        const dialog = wrapper.get('dialog');
+        expect(dialog.attributes('closedby')).toBe('none');
         expect(wrapper.find('[data-sheet-close]').exists()).toBe(false);
-        await wrapper.get('[data-sheet-backdrop]').trigger('click');
-        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+
+        await dialog.trigger('click', { clientX: 5, clientY: 5 });
+        const cancelEvent = new Event('cancel', { cancelable: true });
+        dialog.element.dispatchEvent(cancelEvent);
+        expect(cancelEvent.defaultPrevented).toBe(true);
         expect(wrapper.emitted('close')).toBeUndefined();
 
         wrapper.unmount();
@@ -225,7 +262,7 @@ describe('ProductTile [BR-04 / BR-05 / BR-18]', () => {
         expect(wrapper.text()).toContain('Pechuga de pollo');
         expect(wrapper.text()).toContain('$ 5,50');
         expect(wrapper.text()).toContain('/kg');
-        expect(wrapper.text()).toContain('18,200 kg');
+        expect(wrapper.text()).toContain('18,20 kg');
         expect(wrapper.text()).toContain('PLU 00102');
         expect(wrapper.findComponent(TaxBadge).exists()).toBe(true);
         expect(wrapper.classes()).toContain('bg-surface');
@@ -250,7 +287,7 @@ describe('ProductTile [BR-04 / BR-05 / BR-18]', () => {
 
         expect(wrapper.classes()).toEqual(expect.arrayContaining(['ring-2', 'ring-brand']));
         expect(wrapper.attributes('aria-pressed')).toBe('true');
-        expect(wrapper.get('[data-cart-badge]').text()).toBe('0,300 kg');
+        expect(wrapper.get('[data-cart-badge]').text()).toBe('0,30 kg');
     });
 
     it('renderiza imagen de referencia cuando recibe imageUrl', () => {
@@ -267,7 +304,7 @@ describe('ProductTile [BR-04 / BR-05 / BR-18]', () => {
         expect(img.exists()).toBe(true);
         expect(img.attributes('src')).toBe('/storage/products/filete-pollo.jpg');
         expect(img.attributes('alt')).toBe('Filete de pollo');
-        expect(wrapper.get('[data-cart-badge]').text()).toBe('1,500 kg');
+        expect(wrapper.get('[data-cart-badge]').text()).toBe('1,50 kg');
     });
 
     it('formatea unidades enteras para productos por pieza y marca sin stock', () => {
@@ -369,7 +406,7 @@ describe('SyncStatus [BR-26]', () => {
 
         expect(wrapper.attributes('aria-live')).toBe('polite');
         const content = wrapper.get('[data-sync-banner-content]');
-        expect(content.classes()).toEqual(expect.arrayContaining(['bg-warning-soft', 'text-warning']));
+        expect(content.classes()).toEqual(expect.arrayContaining(['fixed', 'inset-x-0', 'top-0', 'z-40', 'bg-warning-soft', 'text-warning']));
         expect(content.text()).toBe('Sin conexión · 3 ventas en cola');
     });
 

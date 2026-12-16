@@ -35,6 +35,9 @@ describe('DeviationIndicator [BR-11]', () => {
         const wrapper = mount(DeviationIndicator, { props: { deviation: '-2.9', threshold: '2' } });
 
         expect(wrapper.attributes('data-tone')).toBe('warning');
+        expect(wrapper.attributes('role')).toBe('status');
+        expect(wrapper.attributes('aria-live')).toBe('polite');
+        expect(wrapper.classes()).toContain('text-[14px]');
         expect(wrapper.find('svg').exists()).toBe(true);
         expect(wrapper.find('.sr-only').text()).toContain('(fuera de umbral)');
     });
@@ -130,6 +133,23 @@ describe('AppButton', () => {
             expect.arrayContaining(['border-[1.5px]', 'rounded-[14px]', 'font-semibold', 'border-brand', 'bg-surface', 'text-brand']),
         );
     });
+
+    it('soporta prop block, variante danger con tokens semánticos y altura de 64 px en tablet para size lg', () => {
+        const cta = mount(AppButton, {
+            props: { variant: 'accent', size: 'lg', block: true },
+            slots: { default: 'Cobrar' },
+        });
+        expect(cta.classes()).toEqual(expect.arrayContaining(['w-full', 'h-14', 'md:h-16']));
+        expect(cta.attributes('block')).toBeUndefined();
+
+        const danger = mount(AppButton, {
+            props: { variant: 'danger', size: 'md' },
+            slots: { default: 'Descartar' },
+        });
+        expect(danger.classes()).toEqual(
+            expect.arrayContaining(['border-brand', 'bg-brand-soft', 'text-brand', 'font-semibold']),
+        );
+    });
 });
 
 describe('AppHeader y HeaderStat', () => {
@@ -158,6 +178,22 @@ describe('AppHeader y HeaderStat', () => {
         const stat = wrapper.findComponent(HeaderStat);
         expect(stat.classes()).toContain('bg-surface/10');
         expect(stat.classes()).not.toContain('bg-white/10');
+        expect(backLink.classes()).toEqual(expect.arrayContaining(['h-12', 'w-12']));
+    });
+
+    it('adapta 3 métricas de cabecera a grid-cols-2 en móvil y sm:grid-cols-3 desde 640px', () => {
+        const wrapper = mount(AppHeader, {
+            props: { title: 'Recepción', columns: 3 },
+            slots: {
+                default: () => [
+                    h(HeaderStat, { label: 'Facturado', value: '120,000 kg' }),
+                    h(HeaderStat, { label: 'Recibido', value: '118,500 kg' }),
+                    h(HeaderStat, { label: 'Merma', value: '1,500 kg' }),
+                ],
+            },
+        });
+
+        expect(wrapper.find('.grid').classes()).toEqual(expect.arrayContaining(['grid-cols-2', 'sm:grid-cols-3']));
     });
 });
 
@@ -280,5 +316,44 @@ describe('StickyActionBar', () => {
 
         expect(wrapper.classes()).toContain('z-20');
         expect(wrapper.classes()).toContain('pb-[calc(1.25rem+env(safe-area-inset-bottom))]');
+    });
+
+    it('se desfija cuando visualViewport se reduce por teclado virtual y limpia listeners al desmontar [C3]', async () => {
+        const listeners = new Map<string, Set<EventListener>>();
+        const fakeVv = {
+            height: 800,
+            addEventListener: vi.fn((type: string, cb: EventListener, opts?: { signal?: AbortSignal }) => {
+                const set = listeners.get(type) ?? new Set<EventListener>();
+                set.add(cb);
+                listeners.set(type, set);
+                opts?.signal?.addEventListener('abort', () => set.delete(cb));
+            }),
+            removeEventListener: vi.fn(),
+        };
+        const originalInnerHeight = window.innerHeight;
+        Object.defineProperty(window, 'innerHeight', { value: 800, configurable: true });
+        Object.defineProperty(window, 'visualViewport', { value: fakeVv, configurable: true });
+
+        try {
+            const wrapper = mount(StickyActionBar, { slots: { default: () => h('button', 'Confirmar') } });
+            expect(wrapper.attributes('data-keyboard-unpinned')).toBe('false');
+            expect(wrapper.classes()).toContain('fixed');
+
+            fakeVv.height = 460;
+            for (const cb of listeners.get('resize') ?? []) {
+                cb(new Event('resize'));
+            }
+            await wrapper.vm.$nextTick();
+
+            expect(wrapper.attributes('data-keyboard-unpinned')).toBe('true');
+            expect(wrapper.classes()).toContain('static');
+            expect(wrapper.classes()).not.toContain('fixed');
+
+            wrapper.unmount();
+            expect(listeners.get('resize')?.size ?? 0).toBe(0);
+        } finally {
+            Object.defineProperty(window, 'innerHeight', { value: originalInnerHeight, configurable: true });
+            Object.defineProperty(window, 'visualViewport', { value: undefined, configurable: true });
+        }
     });
 });

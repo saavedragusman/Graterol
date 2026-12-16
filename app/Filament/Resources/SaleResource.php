@@ -239,7 +239,7 @@ class SaleResource extends Resource
             $isPiece = $line->unit === Unit::Piece;
             $qtyFormatted = $isPiece
                 ? EsVeNumberFormatter::format((string) $line->quantity, 0).' und'
-                : EsVeNumberFormatter::format((string) $line->quantity, 3).' kg';
+                : EsVeNumberFormatter::formatKg((string) $line->quantity).' kg';
 
             $rateStr = (string) $line->tax_rate;
             $rateShort = str_ends_with($rateStr, '.00')
@@ -354,7 +354,7 @@ class SaleResource extends Resource
                 $unit = $returnLine->saleLine !== null ? $returnLine->saleLine->unit : Unit::Kilogram;
                 $qtyLabel = $unit === Unit::Piece
                     ? EsVeNumberFormatter::format((string) $returnLine->quantity, 0).' und'
-                    : EsVeNumberFormatter::format((string) $returnLine->quantity, 3).' kg';
+                    : EsVeNumberFormatter::formatKg((string) $returnLine->quantity).' kg';
 
                 $productName = $returnLine->saleLine !== null
                     ? $returnLine->saleLine->product_name_snapshot

@@ -160,11 +160,11 @@ it('renders one selectable card per batch with balance, with its code, product a
         ->assertOk()
         ->assertSee('Pollo entero')
         ->assertSee('L-0001')
-        // Br-01: kg con 3 decimales y formato es-VE.
-        ->assertSee('1.200,500 kg')
+        // Br-01: kg con 2 decimales si el tercero es 0 y formato es-VE.
+        ->assertSee('1.200,50 kg')
         ->assertSee('Costilla')
         ->assertSee('L-0002')
-        ->assertSee('40,000 kg')
+        ->assertSee('40,00 kg')
         // Un lote sin saldo no se ofrece.
         ->assertDontSee('L-0006')
         ->assertDontSee('Jamón')
@@ -385,16 +385,16 @@ it('weighs a line with its responsible and shows system balance and difference [
     $lineB = $count->lines()->where('batch_id', $b->id)->first();
 
     invViewCount($count)
-        ->assertTableColumnFormattedStateSet('system', '100,000', $lineA)
+        ->assertTableColumnFormattedStateSet('system', '100,00', $lineA)
         ->assertTableColumnFormattedStateSet('difference_kg', 'Sin pesar', $lineA)
         ->callTableAction('weigh', $lineA, ['counted_kg' => '95.500', 'responsible_user_id' => $butcher->id])
         ->assertHasNoTableActionErrors()
         ->assertNotified('Peso registrado')
-        ->assertTableColumnFormattedStateSet('counted_weight_kg', '95,500', $lineA)
-        ->assertTableColumnFormattedStateSet('difference_kg', '-4,500', $lineA)
-        ->assertTableColumnFormattedStateSet('system', '100,000', $lineA)
+        ->assertTableColumnFormattedStateSet('counted_weight_kg', '95,50', $lineA)
+        ->assertTableColumnFormattedStateSet('difference_kg', '-4,50', $lineA)
+        ->assertTableColumnFormattedStateSet('system', '100,00', $lineA)
         ->callTableAction('weigh', $lineB, ['counted_kg' => '41.250', 'responsible_user_id' => $admin->id])
-        ->assertTableColumnFormattedStateSet('difference_kg', '+1,250', $lineB)
+        ->assertTableColumnFormattedStateSet('difference_kg', '+1,25', $lineB)
         ->assertSee('2 de 2 lotes pesados');
 
     $lineA->refresh();
@@ -436,7 +436,7 @@ it('accepts zero as a counted weight [BR-16]', function () {
     invViewCount($count)
         ->callTableAction('weigh', $line, ['counted_kg' => '0.000', 'responsible_user_id' => $admin->id])
         ->assertHasNoTableActionErrors()
-        ->assertTableColumnFormattedStateSet('difference_kg', '-100,000', $line);
+        ->assertTableColumnFormattedStateSet('difference_kg', '-100,00', $line);
 });
 
 it('accepts es-VE decimal comma when weighing a count line [BR-16][BR-01]', function () {
@@ -447,8 +447,8 @@ it('accepts es-VE decimal comma when weighing a count line [BR-16][BR-01]', func
     invViewCount($count)
         ->callTableAction('weigh', $line, ['counted_kg' => '95,250', 'responsible_user_id' => $admin->id])
         ->assertHasNoTableActionErrors()
-        ->assertTableColumnFormattedStateSet('counted_weight_kg', '95,250', $line)
-        ->assertTableColumnFormattedStateSet('difference_kg', '-4,750', $line);
+        ->assertTableColumnFormattedStateSet('counted_weight_kg', '95,25', $line)
+        ->assertTableColumnFormattedStateSet('difference_kg', '-4,75', $line);
 
     expect((string) $line->fresh()->counted_weight_kg)->toBe('95.250');
 });
@@ -505,7 +505,7 @@ it('states how many adjustments the confirmation will write [BR-16]', function (
     $component = invViewCount($count)->mountAction('confirm');
     $description = (string) $component->instance()->getMountedAction()->getModalDescription();
 
-    expect($description)->toContain('Se escribirá 1 ajuste de inventario')->toContain('neto -5,000 kg');
+    expect($description)->toContain('Se escribirá 1 ajuste de inventario')->toContain('neto -5,00 kg');
 });
 
 it('shows the Action rejection when a sale lowered the balance after weighing [BR-16][DEC-07]', function () {
@@ -526,17 +526,19 @@ it('shows the Action rejection when a sale lowered the balance after weighing [B
         ->and([InventoryMovement::count(), AuditLog::count()])->toBe($before);
 });
 
-it('shows the rejection of confirming with lines still unweighed [BR-16]', function () {
+it('disables confirm while lines remain unweighed and enables it once all are weighed [BR-16]', function () {
     $admin = invScreenUser('administrador');
-    [$count, $a] = invCountSession($admin);
+    [$count, $a, $b] = invCountSession($admin);
     invWeigh($count, $a->id, '95.000', $admin->id, $admin->id);
-    $before = InventoryMovement::count();
 
     invViewCount($count)
-        ->callAction('confirm')
-        ->assertNotified('No se pudo confirmar el conteo');
+        ->assertActionVisible('confirm')
+        ->assertActionDisabled('confirm');
 
-    expect($count->fresh()->status)->toBe('draft')->and(InventoryMovement::count())->toBe($before);
+    invWeigh($count, $b->id, '40.000', $admin->id, $admin->id);
+
+    invViewCount($count)
+        ->assertActionEnabled('confirm');
 });
 
 it('discards a draft without writing anything [BR-16][C12]', function () {

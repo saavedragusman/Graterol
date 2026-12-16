@@ -339,20 +339,52 @@ html:not(.dark) .fi-wi-stats-overview-stat-label {
     padding: 14px;
     border-radius: 16px;
     background: rgb(255 255 255 / 0.06);
+    border: 1px solid transparent;
     display: flex;
     flex-direction: column;
     gap: 4px;
     font-variant-numeric: tabular-nums;
 }
+.erp-sidebar-rate--alert {
+    border-color: color-mix(in oklab, var(--brand) 65%, white);
+    background: color-mix(in oklab, var(--brand) 22%, var(--brand-night));
+}
 .erp-sidebar-rate__label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
     font-size: 12px;
     color: color-mix(in oklab, white 80%, var(--brand-night));
+}
+.erp-sidebar-rate__dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 9999px;
+    background: var(--accent);
+    flex-shrink: 0;
 }
 .erp-sidebar-rate__value {
     font-family: var(--font-display);
     font-size: 22px;
     font-weight: 700;
     line-height: 1.1;
+    color: var(--accent);
+}
+.erp-sidebar-rate__notice {
+    margin-top: 4px;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--accent);
+}
+.erp-sidebar-rate__action {
+    margin-top: 2px;
+    font-size: 12px;
+    font-weight: 700;
+    color: white;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+.erp-sidebar-rate__action:hover {
     color: var(--accent);
 }
 

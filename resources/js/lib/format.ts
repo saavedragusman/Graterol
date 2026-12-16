@@ -4,7 +4,7 @@
 const MINUS = '−';
 
 const kgFormatter = new Intl.NumberFormat('es-VE', {
-    minimumFractionDigits: 3,
+    minimumFractionDigits: 2,
     maximumFractionDigits: 3,
 });
 
@@ -49,7 +49,7 @@ export function formatPercent(value: string | number): string {
     return `${percentFormatter.format(Number(value))} %`;
 }
 
-/** Kg con exactamente 3 decimales: "20,000". */
+/** Kg con 2 decimales si el tercero es 0 ("20,00"), o 3 si es distinto de 0 ("3,756"). */
 export function formatKg(value: string | number): string {
     return kgFormatter.format(Number(value));
 }
@@ -67,9 +67,15 @@ export function formatPoints(value: string | number): string {
     return `${number < 0 ? MINUS : '+'}${text} pts`;
 }
 
-/** Los teclados es-VE escriben "4,5": se envía al servidor con punto. */
+/** Los teclados es-VE escriben "4,5" o "1.000,50": se envía al servidor con punto y sin separador de miles. */
 export function normalizeDecimal(value: string): string {
-    return value.trim().replace(',', '.');
+    const trimmed = value.trim();
+
+    if (trimmed.includes(',')) {
+        return trimmed.replace(/\./g, '').replace(',', '.');
+    }
+
+    return trimmed;
 }
 
 /** Zona de presentación fija (C13): se guarda en UTC y se muestra en Caracas. */

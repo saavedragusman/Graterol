@@ -6,6 +6,7 @@ namespace App\Domain\Settings\Models;
 
 use App\Models\User;
 use App\Support\DisplayTimezone;
+use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
@@ -47,6 +48,42 @@ class ExchangeRate extends Model
         return self::where('effective_at', '<=', now())
             ->orderByDesc('effective_at')
             ->first();
+    }
+
+    /**
+     * BR-02/C13: fecha hábil esperada en Caracas para considerar la tasa al día.
+     * De lunes a viernes se espera la tasa del día actual; sábados y domingos rige la del viernes.
+     */
+    public static function expectedBusinessDate(?CarbonInterface $reference = null): Carbon
+    {
+        $day = ($reference !== null ? Carbon::instance($reference) : now())
+            ->copy()
+            ->setTimezone(DisplayTimezone::CARACAS)
+            ->startOfDay();
+
+        if ($day->isSaturday()) {
+            return $day->subDay();
+        }
+
+        if ($day->isSunday()) {
+            return $day->subDays(2);
+        }
+
+        return $day;
+    }
+
+    /**
+     * BR-02/C13: indica si esta tasa cubre la fecha hábil vigente en Caracas
+     * (hoy de lunes a viernes; viernes o posterior durante el fin de semana).
+     */
+    public function isCurrent(?CarbonInterface $reference = null): bool
+    {
+        $rateDay = $this->effective_at
+            ->copy()
+            ->setTimezone(DisplayTimezone::CARACAS)
+            ->startOfDay();
+
+        return $rateDay->greaterThanOrEqualTo(self::expectedBusinessDate($reference));
     }
 
     /**

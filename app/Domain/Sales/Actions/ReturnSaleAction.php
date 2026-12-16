@@ -182,7 +182,7 @@ class ReturnSaleAction
 
             if ($locked->payment_condition === PaymentCondition::Credit) {
                 $pendingUsd = $this->receivables->pendingForSale($locked);
-                $refundableUsd = $this->refundableUsdForSale($locked, $pendingUsd);
+                $refundableUsd = $this->receivables->refundableForSale($locked);
 
                 if ($totalUsd->compareTo($refundableUsd) > 0) {
                     throw new InvalidArgumentException(
@@ -271,26 +271,6 @@ class ReturnSaleAction
 
             return $saleReturn->load('lines.product');
         });
-    }
-
-    /**
-     * BR-31 / DEC-11: monto máximo en USD que esta venta puede reintegrar todavía. Es el saldo
-     * pendiente más el pago inicial recibido al momento de la venta —lo que el cliente ya entregó—,
-     * es decir el total facturado menos las devoluciones previas y los abonos aplicados. Nunca supera
-     * el total de la venta, así que la devolución no puede exceder lo que realmente se vendió.
-     */
-    private function refundableUsdForSale(Sale $sale, Money $pendingUsd): Money
-    {
-        $initialPaidUsd = Money::zero();
-
-        foreach ($sale->payments as $payment) {
-            $initialPaidUsd = $initialPaidUsd->add(Money::fromString((string) $payment->equivalent_usd));
-        }
-
-        $saleTotalUsd = Money::fromString((string) $sale->total_usd);
-        $refundableUsd = $pendingUsd->add($initialPaidUsd);
-
-        return $refundableUsd->compareTo($saleTotalUsd) > 0 ? $saleTotalUsd : $refundableUsd;
     }
 
     /**

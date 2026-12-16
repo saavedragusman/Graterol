@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Domain\Butchery\Models;
 
 use App\Domain\Inventory\Models\Batch;
+use App\Domain\Inventory\Models\InventoryMovement;
+use App\Domain\Inventory\MovementType;
 use App\Models\User;
 use App\Support\ValueObjects\Money;
 use App\Support\ValueObjects\UnitAmount;
@@ -91,7 +93,23 @@ class ButcheryOrder extends Model
      */
     public function inputCost(): Money
     {
-        // Costo por kg (4 decimales) × kg de entrada: el monto se crea aquí, redondeado una sola vez al centavo.
+        // C9: si el movimiento butchery_in guardó el costo exacto descontado del lote
+        // (absorbiendo remanente al vaciarlo), ese monto exacto es la base del costeo BR-12.
+        $movementCost = InventoryMovement::query()
+            ->where('batch_id', $this->batch_id)
+            ->where('type', MovementType::ButcheryIn->value)
+            ->where('reference_type', 'butchery_order')
+            ->where('reference_id', $this->id)
+            ->whereNotNull('total_cost')
+            ->value('total_cost');
+
+        if ($movementCost !== null) {
+            $cost = Money::fromString((string) $movementCost);
+
+            return $cost->isNegative() ? Money::zero()->sub($cost) : $cost;
+        }
+
+        // Respaldo para órdenes históricas sin total_cost explícito en el movimiento.
         return UnitAmount::fromString((string) $this->batch->unit_cost)->times((string) $this->input_weight_kg);
     }
 }

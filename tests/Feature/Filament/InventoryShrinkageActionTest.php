@@ -90,12 +90,12 @@ it('refreshes the table, KPI and kardex after registering [BR-15]', function () 
     $lot = invScreenLot('L-0001', 'Pollo entero', ProductType::RawMaterial, '100.000', '95.00', '0.9500');
 
     Livewire::test(Inventory::class)
-        ->assertTableColumnFormattedStateSet('balance', '100,000', $lot)
+        ->assertTableColumnFormattedStateSet('balance', '100,00', $lot)
         ->callAction('registerShrinkage', shrinkageData(['batch_id' => $lot->id, 'responsible_user_id' => auth()->id()]))
-        ->assertTableColumnFormattedStateSet('balance', '89,500', $lot)
+        ->assertTableColumnFormattedStateSet('balance', '89,50', $lot)
         ->assertSet('selectedBatchId', $lot->id)
         ->assertSee('Merma por deshidratación')
-        ->assertSeeInOrder(['Mermas del mes', '10,500 kg']);
+        ->assertSeeInOrder(['Mermas del mes', '10,50 kg']);
 });
 
 it('preselects the connected user as responsible [DEC-05]', function () {
@@ -228,8 +228,8 @@ it('searches lots by code or product with balance in the label and skips empty l
     $component = Livewire::test(Inventory::class)->mountAction('registerShrinkage');
     $field = $component->instance()->getSchema($component->instance()->getMountedActionSchemaName())->getFlatFields()['batch_id'];
 
-    expect($field->getSearchResults('L-0002'))->toBe([$expired->id => 'L-0002 · Costilla · 10,000 kg'])
-        ->and($field->getSearchResults('costilla'))->toBe([$expired->id => 'L-0002 · Costilla · 10,000 kg'])
+    expect($field->getSearchResults('L-0002'))->toBe([$expired->id => 'L-0002 · Costilla · 10,00 kg'])
+        ->and($field->getSearchResults('costilla'))->toBe([$expired->id => 'L-0002 · Costilla · 10,00 kg'])
         ->and($field->getSearchResults('L-0006'))->toBe([]);
 });
 

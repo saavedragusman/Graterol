@@ -63,6 +63,6 @@ final class Weight
 
     public function toDisplayString(): string
     {
-        return EsVeNumberFormatter::format((string) $this->value, self::SCALE);
+        return EsVeNumberFormatter::formatKg((string) $this->value);
     }
 }

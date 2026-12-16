@@ -21,7 +21,7 @@ Los principios 1–3 y 8 son de la PWA; la oficina (Filament) tiene los suyos en
 3. **Toques de 48 px o más.** Teclado numérico 50 px, botón principal 56 px, botón principal en tablet 64 px.
 4. **USD y Bs siempre juntos.** Divisa arriba y en grande, Bs debajo; en los totales se agrega la tasa usada (BR-02, C13).
 5. **El color comunica estado.** El dorado (`accent`) se reserva para «Vender», «Cobrar», «Confirmar» y el siguiente paso de una tarea. El rojo (`brand`) es marca, navegación activa y acción secundaria fuerte.
-6. **Cifras tabulares.** Kg con 3 decimales y montos con 2 (BR-01). Formato `es-VE`: miles con punto y decimales con coma (`1.284,50`).
+6. **Cifras tabulares.** Kg se muestran con 2 decimales cuando el tercero es cero y 3 cuando es distinto de cero (`3,75` · `3,756`), manteniendo cálculo y almacenamiento a 3 decimales (BR-01, C9); montos con 2 decimales. Formato `es-VE`: miles con punto y decimales con coma (`1.284,50`).
 7. **La marca es configuración (C6).** El nombre y el logo del negocio salen de Settings y nunca se escriben en el código. Los colores son tokens: sus valores por defecto viven en `app.css` (hoy son los del piloto) y Settings puede sobrescribirlos (§2.4).
 8. **Sin internet, la caja sigue.** La PWA vende sin conexión (BR-26). Todo lo que el POS necesita para vender (pantallas, fuentes, íconos, catálogo, precios, tasa) está disponible localmente; el estado de conexión siempre es visible.
 

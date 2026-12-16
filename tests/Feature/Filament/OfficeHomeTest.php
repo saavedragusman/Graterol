@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use App\Domain\Purchasing\Models\Purchase;
+use App\Domain\Purchasing\Models\Supplier;
 use App\Domain\Settings\Actions\UpdateSettingsAction;
 use App\Domain\Settings\CompanySettings;
 use App\Domain\Settings\Models\Role;
@@ -122,4 +124,69 @@ it('shows PWA operational links in the sidebar according to each user policy [BR
         ->assertSee('/pos')
         ->assertDontSee('Despiece (piso)')
         ->assertDontSee('Recepción con pesaje');
+});
+
+it('shows pending receipts count in Inicio and sidebar badge only for users with receive permission [BR-06][C14]', function () {
+    (new RolePermissionSeeder)->run();
+
+    $supplier = Supplier::factory()->create();
+
+    Purchase::create([
+        'supplier_id' => $supplier->id,
+        'supplier_invoice_number' => 'F-1001',
+        'supplier_invoice_date' => now()->toDateString(),
+        'currency' => 'USD',
+        'exchange_rate' => '85.50',
+        'status' => 'draft',
+    ]);
+    Purchase::create([
+        'supplier_id' => $supplier->id,
+        'supplier_invoice_number' => 'F-1002',
+        'supplier_invoice_date' => now()->toDateString(),
+        'currency' => 'USD',
+        'exchange_rate' => '85.50',
+        'status' => 'draft',
+    ]);
+    Purchase::create([
+        'supplier_id' => $supplier->id,
+        'supplier_invoice_number' => 'F-1003',
+        'supplier_invoice_date' => now()->toDateString(),
+        'currency' => 'USD',
+        'exchange_rate' => '85.50',
+        'status' => 'received',
+    ]);
+
+    $butcher = User::factory()->create();
+    $butcher->roles()->attach(Role::where('name', 'carnicero')->first());
+
+    $this->actingAs($butcher->fresh())
+        ->get('/admin')
+        ->assertOk()
+        ->assertSee('Recepciones pendientes')
+        ->assertSee('2 compras listas para pesar')
+        ->assertSee('/purchasing/receipts');
+
+    $admin = homeAdmin();
+    $this->actingAs($admin)
+        ->get('/admin')
+        ->assertOk()
+        ->assertSee('Recepciones pendientes')
+        ->assertSee('2 compras listas para pesar');
+
+    $cashier = User::factory()->create();
+    $cashier->roles()->attach(Role::where('name', 'cajero')->first());
+
+    $this->actingAs($cashier->fresh())
+        ->get('/admin')
+        ->assertOk()
+        ->assertDontSee('Recepciones pendientes')
+        ->assertDontSee('2 compras listas para pesar');
+
+    Purchase::where('status', 'draft')->update(['status' => 'received']);
+
+    $this->actingAs($butcher->fresh())
+        ->get('/admin')
+        ->assertOk()
+        ->assertSee('Recepciones pendientes')
+        ->assertSee('No hay compras pendientes de pesar');
 });

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Link } from '@inertiajs/vue3';
+import { useVirtualKeyboard } from '../lib/useVirtualKeyboard';
 import AppIcon, { type IconName } from './AppIcon.vue';
 
 // Barra de navegación inferior móvil con botón central «Vender» elevado (docs/design.md §3, m-inicio.html).
@@ -25,6 +26,7 @@ withDefaults(
 );
 
 const emit = defineEmits<{ select: [key: string] }>();
+const { isKeyboardOpen } = useVirtualKeyboard();
 
 function onSelect(item: BottomNavItem): void {
     if (item.disabled) {
@@ -37,7 +39,9 @@ function onSelect(item: BottomNavItem): void {
 
 <template>
     <nav
+        v-show="!isKeyboardOpen"
         :aria-label="ariaLabel"
+        :data-keyboard-hidden="isKeyboardOpen ? 'true' : 'false'"
         class="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface px-1.5 pt-1.5 pb-[calc(0.5rem+env(safe-area-inset-bottom))]"
     >
         <div class="mx-auto grid w-full max-w-xl grid-flow-col auto-cols-fr items-end">

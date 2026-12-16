@@ -154,7 +154,7 @@ it('shows a closed order with its lines, deviation and allocated cost [BR-09 to 
     Livewire::test(ViewButcheryOrder::class, ['record' => $order->getKey()])
         ->assertSuccessful()
         ->assertSee('Filete')
-        ->assertSee('9,000')
+        ->assertSee('9,00')
         ->assertSee('-10,00');
 });
 

@@ -97,11 +97,15 @@ class ViewCashSession extends ViewRecord
         foreach ($rows as $row) {
             $methodId = $row['payment_method_id'];
             $expectedDisplay = Money::display($row['expected_amount'], $row['currency']);
+            // BR-19/BR-21: si el vuelto en otra moneda dejó esperado negativo, prellenamos 0.00 (como el POS).
+            $defaultCounted = Money::fromString($row['expected_amount'])->isNegative()
+                ? '0.00'
+                : $row['expected_amount'];
 
             $fields[] = TextInput::make("counted_{$methodId}")
                 ->label("{$row['name']} ({$row['currency']})")
                 ->helperText("Esperado: {$expectedDisplay}")
-                ->default($row['expected_amount'])
+                ->default($defaultCounted)
                 ->required()
                 ->rule('regex:/^\d+(?:[.,]\d{1,2})?\z/');
         }

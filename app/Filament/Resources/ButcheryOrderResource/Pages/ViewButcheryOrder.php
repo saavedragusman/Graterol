@@ -28,7 +28,7 @@ class ViewButcheryOrder extends ViewRecord
                 ->visible(fn (): bool => in_array($this->order()->status, ['open', 'closed'], true)
                     && (auth()->user()?->can('void', $this->order()) ?? false))
                 ->schema([
-                    Textarea::make('reason')->label('Motivo')->required()->rule('regex:/\S/')->maxLength(500),
+                    Textarea::make('reason')->label('Motivo')->required()->rule('regex:/\S/')->maxLength(255),
                 ])
                 ->action(function (array $data): void {
                     $order = $this->order();

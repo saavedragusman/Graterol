@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import AppButton from '@/components/AppButton.vue';
 import AppIcon from '@/components/AppIcon.vue';
 import AppInput from '@/components/AppInput.vue';
 import AppNotice from '@/components/AppNotice.vue';
 import BottomNav, { type BottomNavItem } from '@/components/BottomNav.vue';
 import BottomSheet from '@/components/BottomSheet.vue';
+import NotificationsBell from '@/components/NotificationsBell.vue';
 import NumericKeypad from '@/components/NumericKeypad.vue';
 import PaymentMethodTile from '@/components/PaymentMethodTile.vue';
 import ProductTile from '@/components/ProductTile.vue';
@@ -16,6 +17,7 @@ import StickyActionBar from '@/components/StickyActionBar.vue';
 import SyncStatus, { type SyncState } from '@/components/SyncStatus.vue';
 import TaxBadge from '@/components/TaxBadge.vue';
 import WeightDisplay from '@/components/WeightDisplay.vue';
+import { evaluateExchangeRateFreshness } from '@/lib/exchangeRateFreshness';
 import { formatKg, formatMoney, formatShortDate, formatTime, normalizeDecimal } from '@/lib/format';
 import { clonePlain, offlineDb } from '@/lib/offlineDb';
 import {
@@ -42,7 +44,13 @@ import type {
     PriceListCode,
 } from '@/lib/posTypes';
 import { parseScaleBarcode } from '@/lib/scaleBarcode';
-import { createSyncManager, generateClientUuid, getCsrfToken } from '@/lib/syncQueue';
+import {
+    createSyncManager,
+    generateClientUuid,
+    getCsrfToken,
+    isNetworkOrTimeoutError,
+    SyncHttpError,
+} from '@/lib/syncQueue';
 import SaleReceipt from '@/pages/sales/SaleReceipt.vue';
 
 /**
@@ -78,7 +86,25 @@ interface DraftPayment {
 type ActiveView = 'sell' | 'checkout' | 'receipt' | 'history' | 'cash';
 type CategoryFilter = 'all' | 'natural_meat' | 'charcuteria' | 'other';
 
-const snapshot = ref<PosBootstrapSnapshot>(clonePlain(props.bootstrap));
+const initialSnapshot = clonePlain(props.bootstrap);
+const snapshot = ref<PosBootstrapSnapshot>(initialSnapshot);
+// Colecciones que crecen durante la jornada (C6): shallowRef evita envolver cientos de ítems en Proxies profundos.
+const sessionSales = shallowRef<PosSaleDto[]>(initialSnapshot.session_sales);
+const customersList = shallowRef<PosCustomer[]>(initialSnapshot.customers);
+
+function applySnapshotState(next: PosBootstrapSnapshot): void {
+    snapshot.value = next;
+    sessionSales.value = next.session_sales;
+    customersList.value = next.customers;
+}
+
+function buildPersistableSnapshot(): PosBootstrapSnapshot {
+    return {
+        ...snapshot.value,
+        session_sales: sessionSales.value,
+        customers: customersList.value,
+    };
+}
 const activeView = ref<ActiveView>('sell');
 const isOnline = ref<boolean>(typeof navigator !== 'undefined' ? navigator.onLine : true);
 const syncState = ref<SyncState>(isOnline.value ? 'online' : 'offline');
@@ -99,6 +125,9 @@ const cart = ref<CartLine[]>([]);
 const selectedCustomer = ref<PosCustomer | null>(null);
 const customerSheetOpen = ref(false);
 const customerSearch = ref('');
+const remoteCustomers = ref<PosCustomer[]>([]);
+let customerSearchTimer: ReturnType<typeof setTimeout> | null = null;
+let customerSearchController: AbortController | null = null;
 const newCustomerForm = ref<{
     type: CustomerTypeCode;
     document_id: string;
@@ -178,36 +207,67 @@ const deferredInstallPrompt = ref<BeforeInstallPromptEvent | null>(null);
 const cashierName = computed(() => props.auth?.user?.name ?? 'Cajero');
 
 const effectiveRate = computed(() => snapshot.value.exchange_rate?.rate ?? '0.00');
-const isRateStaleOffline = computed(() => {
-    if (isOnline.value || !snapshot.value.exchange_rate?.date) {
-        return false;
-    }
-    const todayCaracas = new Intl.DateTimeFormat('en-CA', {
-        timeZone: 'America/Caracas',
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-    }).format(new Date());
+const canManageRates = computed(() => Boolean(snapshot.value.permissions?.can_manage_rates));
 
-    return snapshot.value.exchange_rate.date !== todayCaracas;
-});
+const rateFreshness = computed(() => evaluateExchangeRateFreshness(snapshot.value.exchange_rate));
+const isRateStale = computed(() => rateFreshness.value.status === 'stale');
+const isRateMissing = computed(() => rateFreshness.value.status === 'missing');
 
 const rateChipLabel = computed(() => {
     if (!snapshot.value.exchange_rate) {
         return 'Sin tasa BCV';
     }
     const formatted = formatMoney(snapshot.value.exchange_rate.rate);
-    if (isRateStaleOffline.value) {
-        return `Tasa del ${formatShortDate(snapshot.value.exchange_rate.date)} · ${formatted}`;
+    if (isRateStale.value) {
+        return `Tasa BCV del ${formatShortDate(snapshot.value.exchange_rate.date)}: ${formatted}`;
     }
     return `Tasa BCV ${formatted}`;
+});
+
+const staleRateMessage = computed(() => {
+    if (isRateMissing.value) {
+        return canManageRates.value
+            ? 'No hay tasa BCV registrada. Regístrala manualmente para poder cobrar.'
+            : 'No hay tasa BCV registrada. Avisa a administración para registrarla.';
+    }
+
+    const period = rateFreshness.value.isWeekend ? 'del viernes' : 'para hoy';
+
+    return canManageRates.value
+        ? `No hay tasa BCV ${period}. Regístrala manualmente.`
+        : `No hay tasa BCV ${period}. Avisa a administración para actualizarla.`;
 });
 
 function resolvePrice(product: PosProduct, list: PriceListCode) {
     return product.prices[list] ?? product.prices.detail;
 }
 
+const productById = computed<Map<number, PosProduct>>(
+    () => new Map(snapshot.value.products.map((product) => [product.id, product])),
+);
+
+const paymentMethodById = computed<Map<number, PosPaymentMethod>>(
+    () => new Map(snapshot.value.payment_methods.map((method) => [method.id, method])),
+);
+
+const catalogPriceByProduct = computed<Map<number, string>>(() => {
+    const map = new Map<number, string>();
+    const list = priceList.value;
+    for (const product of snapshot.value.products) {
+        const price = resolvePrice(product, list);
+        map.set(product.id, formatMoney(price?.amount ?? '0.00', price?.currency ?? 'USD'));
+    }
+
+    return map;
+});
+
 function formatCatalogPrice(product: PosProduct, list: PriceListCode): string {
+    if (list === priceList.value) {
+        const cached = catalogPriceByProduct.value.get(product.id);
+        if (cached !== undefined) {
+            return cached;
+        }
+    }
     const price = resolvePrice(product, list);
     return formatMoney(price?.amount ?? '0.00', price?.currency ?? 'USD');
 }
@@ -229,20 +289,34 @@ const filteredProducts = computed(() => {
     });
 });
 
-function cartQuantityForProduct(productId: number): number {
-    const totalScaled = cart.value
-        .filter((line) => line.productId === productId)
-        .reduce((acc, line) => acc + parseScaled(line.quantity, 3), 0n);
+// Precalculado en O(carrito) una sola vez para evitar O(productos × carrito) por cada ProductTile (C6).
+const cartQuantityByProduct = computed<Map<number, string>>(() => {
+    const totals = new Map<number, bigint>();
+    for (const line of cart.value) {
+        totals.set(line.productId, (totals.get(line.productId) ?? 0n) + parseScaled(line.quantity, 3));
+    }
 
-    return Number(formatScaled(totalScaled, 3));
+    const formatted = new Map<number, string>();
+    for (const [productId, scaled] of totals) {
+        formatted.set(productId, formatScaled(scaled, 3));
+    }
+
+    return formatted;
+});
+
+function cartQuantityForProduct(productId: number): number {
+    const raw = cartQuantityByProduct.value.get(productId);
+    return raw ? Number(raw) : 0;
 }
 
 type QuoteParams = Parameters<typeof calculateProvisionalSale>[0];
 
 const quoteParams = computed<QuoteParams>(() => {
+    const productsMap = productById.value;
+    const methodsMap = paymentMethodById.value;
     const lineInputs = cart.value
         .map((line) => {
-            const product = snapshot.value.products.find((p) => p.id === line.productId);
+            const product = productsMap.get(line.productId);
             if (!product) {
                 return null;
             }
@@ -266,7 +340,7 @@ const quoteParams = computed<QuoteParams>(() => {
 
     const paymentInputs = draftPayments.value
         .map((p) => {
-            const method = snapshot.value.payment_methods.find((m) => m.id === p.paymentMethodId);
+            const method = methodsMap.get(p.paymentMethodId);
             if (!method) {
                 return null;
             }
@@ -294,10 +368,14 @@ const quoteParams = computed<QuoteParams>(() => {
 /** Cotización de confirmación: bloquea con la tasa ausente y con las entradas que el servidor rechaza (C5). */
 const previewResult = computed(() => calculateProvisionalSale(quoteParams.value));
 
-/** Cotización de pantalla (R4-002): una cantidad o un pago en cero se avisa sin cerrar el formulario. */
-const displayPreview = computed(() =>
-    calculateProvisionalSale({ ...quoteParams.value, validateInputs: false }),
-);
+/** Cotización de pantalla (R4-002): reutiliza previewResult para evitar calcular dos veces en el caso válido (C6). */
+const displayPreview = computed(() => {
+    if (previewResult.value.status === 'quoted' || previewResult.value.reason === 'missing_exchange_rate') {
+        return previewResult.value;
+    }
+
+    return calculateProvisionalSale({ ...quoteParams.value, validateInputs: false });
+});
 
 /** R4-002: solo la falta de tasa BCV reemplaza la sección; una cantidad o un pago en cero se avisan. */
 const rateMissing = computed<boolean>(() =>
@@ -353,6 +431,34 @@ const canUseCreditForCurrentSale = computed<boolean>(() => {
         (selectedCustomer.value?.id ?? 0) > 0
     );
 });
+
+const creditBlockedOffline = computed<boolean>(() => {
+    return (
+        !isOnline.value &&
+        canSellCredit.value &&
+        Boolean(selectedCustomer.value?.credit_authorized) &&
+        (selectedCustomer.value?.id ?? 0) > 0
+    );
+});
+
+// Equivalente en Bs con aritmética exacta BigInt (C9, BR-02).
+function creditUsdToBs(amountUsd: string): string | null {
+    const rateRaw = snapshot.value.exchange_rate?.rate;
+    if (!rateRaw) {
+        return null;
+    }
+
+    const rate2 = parseScaled(rateRaw, 2);
+    if (rate2 <= 0n) {
+        return null;
+    }
+
+    const usd2 = parseScaled(amountUsd, 2);
+    const product4 = usd2 * rate2;
+    const rounded2 = (product4 + 50n) / 100n;
+
+    return formatMoney(formatScaled(rounded2, 2), 'VES');
+}
 
 const creditBalanceUsd = computed<string>(() => {
     return customerReceivables.value?.credit_balance_usd ?? selectedCustomer.value?.credit_balance_usd ?? '0.00';
@@ -456,6 +562,12 @@ async function loadCustomerReceivables(customerId: number): Promise<void> {
 watch(canUseCreditForCurrentSale, (allowed) => {
     if (!allowed && paymentCondition.value === 'credit') {
         paymentCondition.value = 'cash';
+        if (!isOnline.value) {
+            setFeedback(
+                'warning',
+                'Se perdió la conexión: la condición de pago cambió a Contado porque las ventas a crédito requieren conexión.',
+            );
+        }
     }
 });
 
@@ -532,21 +644,38 @@ const isAfterManualBookletDeadline = computed(() => {
     return todayCaracas > '2027-04-18';
 });
 
+const usedInvoiceNumberSet = computed<Set<string>>(() => {
+    const set = new Set<string>(snapshot.value.used_invoice_numbers);
+    for (const item of pendingQueue.value) {
+        const inv = (item.payload.invoice_number ?? '').trim();
+        if (inv !== '') {
+            set.add(inv);
+        }
+    }
+
+    return set;
+});
+
+const usedControlNumberSet = computed<Set<string>>(() => {
+    const set = new Set<string>(snapshot.value.used_control_numbers ?? []);
+    for (const item of pendingQueue.value) {
+        const ctrl = (item.payload.control_number ?? '').trim();
+        if (ctrl !== '') {
+            set.add(ctrl);
+        }
+    }
+
+    return set;
+});
+
 const isInvoiceNumberDuplicate = computed(() => {
     const inv = invoiceNumberInput.value.trim();
     const ctrl = controlNumberInput.value.trim();
 
-    const dupInv = inv !== '' && (
-        snapshot.value.used_invoice_numbers.includes(inv) ||
-        pendingQueue.value.some((item) => (item.payload.invoice_number ?? '').trim() === inv)
+    return (
+        (inv !== '' && usedInvoiceNumberSet.value.has(inv)) ||
+        (ctrl !== '' && usedControlNumberSet.value.has(ctrl))
     );
-
-    const dupCtrl = ctrl !== '' && (
-        (snapshot.value.used_control_numbers ?? []).includes(ctrl) ||
-        pendingQueue.value.some((item) => (item.payload.control_number ?? '').trim() === ctrl)
-    );
-
-    return dupInv || dupCtrl;
 });
 
 const coveredPercent = computed(() => {
@@ -565,11 +694,66 @@ const coveredPercent = computed(() => {
 const filteredCustomers = computed(() => {
     const q = customerSearch.value.trim().toLowerCase();
     if (!q) {
-        return snapshot.value.customers.slice(0, 25);
+        return customersList.value.slice(0, 25);
     }
-    return snapshot.value.customers
-        .filter((c) => c.name.toLowerCase().includes(q) || c.document_id.toLowerCase().includes(q))
-        .slice(0, 25);
+
+    const local = customersList.value.filter(
+        (c) => c.name.toLowerCase().includes(q) || c.document_id.toLowerCase().includes(q),
+    );
+    const seen = new Set(local.map((c) => c.id));
+    const merged = [...local];
+
+    for (const remote of remoteCustomers.value) {
+        if (!seen.has(remote.id)) {
+            seen.add(remote.id);
+            merged.push(remote);
+        }
+    }
+
+    return merged.slice(0, 25);
+});
+
+watch(customerSearch, (raw) => {
+    if (customerSearchTimer !== null) {
+        clearTimeout(customerSearchTimer);
+        customerSearchTimer = null;
+    }
+    if (customerSearchController !== null) {
+        customerSearchController.abort();
+        customerSearchController = null;
+    }
+
+    const q = raw.trim();
+    if (!isOnline.value || q.length < 2) {
+        remoteCustomers.value = [];
+        return;
+    }
+
+    customerSearchTimer = setTimeout(async () => {
+        customerSearchTimer = null;
+        const controller = new AbortController();
+        customerSearchController = controller;
+        try {
+            const res = await fetch(`/pos/customers/search?q=${encodeURIComponent(q)}`, {
+                credentials: 'same-origin',
+                signal: controller.signal,
+                headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+            });
+            if (!res.ok) {
+                return;
+            }
+            const body = (await res.json()) as { customers?: PosCustomer[] };
+            if (customerSearch.value.trim() === q) {
+                remoteCustomers.value = body.customers ?? [];
+            }
+        } catch {
+            // Si falla la red o se cancela la búsqueda, conserva el filtro local.
+        } finally {
+            if (customerSearchController === controller) {
+                customerSearchController = null;
+            }
+        }
+    }, 250);
 });
 
 const bottomNavItems = computed<BottomNavItem[]>(() => [
@@ -594,7 +778,10 @@ function setFeedback(tone: 'success' | 'warning' | 'error' | 'info', message: st
     feedbackNotice.value = { tone, message };
 }
 
+const editingCartKey = ref<string | null>(null);
+
 function openProductSheet(product: PosProduct): void {
+    editingCartKey.value = null;
     activeProduct.value = product;
     weighMode.value = 'manual';
     keypadInput.value = product.unit === 'piece' ? '1' : '';
@@ -604,7 +791,26 @@ function openProductSheet(product: PosProduct): void {
     weighSheetOpen.value = true;
 }
 
+function openCartLineForEdit(cartItem: CartLine): void {
+    const product = productById.value.get(cartItem.productId);
+    if (!product) {
+        return;
+    }
+
+    editingCartKey.value = cartItem.key;
+    activeProduct.value = product;
+    weighMode.value = 'manual';
+    keypadInput.value = product.unit === 'piece'
+        ? String(Math.trunc(Number(cartItem.quantity)))
+        : cartItem.quantity.replace('.', ',').replace(/,?0+$/, '');
+    barcodeInput.value = '';
+    barcodeError.value = null;
+    scannedBarcode.value = cartItem.scaleBarcode;
+    weighSheetOpen.value = true;
+}
+
 function openBarcodeScannerSheet(): void {
+    editingCartKey.value = null;
     activeProduct.value = null;
     weighMode.value = 'barcode';
     keypadInput.value = '';
@@ -673,13 +879,23 @@ function addActiveProductToCart(): void {
     const scaled = parseScaled(normalizedQty, 3);
     const qtyStr = formatScaled(scaled, 3);
 
-    cart.value.push({
-        key: `${activeProduct.value.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        productId: activeProduct.value.id,
-        quantity: qtyStr,
-        scaleBarcode: scannedBarcode.value,
-    });
+    if (editingCartKey.value !== null) {
+        const targetKey = editingCartKey.value;
+        cart.value = cart.value.map((line) =>
+            line.key === targetKey
+                ? { ...line, quantity: qtyStr, scaleBarcode: scannedBarcode.value }
+                : line,
+        );
+    } else {
+        cart.value.push({
+            key: `${activeProduct.value.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            productId: activeProduct.value.id,
+            quantity: qtyStr,
+            scaleBarcode: scannedBarcode.value,
+        });
+    }
 
+    editingCartKey.value = null;
     weighSheetOpen.value = false;
     activeProduct.value = null;
     scannedBarcode.value = null;
@@ -733,6 +949,15 @@ function fillRemainingForSelectedMethod(): void {
     paymentAmountInput.value = Number(remaining) > 0 ? remaining.replace('.', ',') : '';
 }
 
+function onImeSafeEnter(event: KeyboardEvent, action: () => void): void {
+    if (event.isComposing || event.keyCode === 229) {
+        return;
+    }
+
+    event.preventDefault();
+    action();
+}
+
 function addDraftPayment(): void {
     paymentError.value = null;
     const method = selectedMethod.value;
@@ -784,12 +1009,25 @@ async function submitQuickCustomer(): Promise<void> {
         return;
     }
 
+    const normalizedDoc = doc.toUpperCase();
+    const isTaxpayer = newCustomerForm.value.type === 'taxpayer';
+    const validDoc = isTaxpayer
+        ? /^[JVEGPC]-?\d{8}-?\d$/.test(normalizedDoc)
+        : /^[VEP]-?\d{5,10}$/.test(normalizedDoc);
+
+    if (!validDoc) {
+        customerError.value = isTaxpayer
+            ? 'RIF inválido. Use el formato J-12345678-9.'
+            : 'Cédula inválida. Use el formato V-12345678.';
+        return;
+    }
+
     if (!isOnline.value) {
         // Sin conexión: adjunta datos locales temporales; el servidor hace firstOrCreate al sincronizar.
         const localCustomer: PosCustomer = {
             id: -Date.now(),
             type: newCustomerForm.value.type,
-            document_id: doc.toUpperCase(),
+            document_id: normalizedDoc,
             name,
             phone: newCustomerForm.value.phone.trim() || null,
             address: newCustomerForm.value.address.trim() || null,
@@ -818,11 +1056,11 @@ async function submitQuickCustomer(): Promise<void> {
             return;
         }
 
-        snapshot.value.customers.unshift(body.customer);
+        customersList.value = [body.customer, ...customersList.value];
         selectedCustomer.value = body.customer;
         newCustomerForm.value = { type: 'final_consumer', document_id: '', name: '', phone: '', address: '' };
         customerSheetOpen.value = false;
-        await offlineDb.saveSnapshot(snapshot.value);
+        await offlineDb.saveSnapshot(buildPersistableSnapshot());
     } catch {
         customerError.value = 'Error de red al guardar el cliente.';
     } finally {
@@ -971,7 +1209,7 @@ async function confirmSale(creditOverride: CreditOverridePayload | null = null):
             body: JSON.stringify(payload),
         });
 
-        const body = (await res.json()) as {
+        const body = (await res.json().catch(() => ({}))) as {
             code?: string;
             sale?: PosSaleDto;
             is_duplicate_invoice?: boolean;
@@ -984,18 +1222,21 @@ async function confirmSale(creditOverride: CreditOverridePayload | null = null):
                 overrideSheetOpen.value = true;
                 return;
             }
+            const fallbackMsg = res.status === 419
+                ? 'Tu sesión expiró (419). Recarga la pantalla e intenta nuevamente.'
+                : 'No se pudo confirmar la venta.';
             if (overrideSheetOpen.value) {
                 overrideError.value = body.message ?? 'No se pudo autorizar el exceso de límite.';
             } else {
-                paymentError.value = body.message ?? 'No se pudo confirmar la venta.';
+                paymentError.value = body.message ?? fallbackMsg;
             }
             return;
         }
 
         overrideSheetOpen.value = false;
         currentReceipt.value = body.sale;
-        snapshot.value.session_sales.unshift(body.sale);
-        if (invNum && !snapshot.value.used_invoice_numbers.includes(invNum)) {
+        sessionSales.value = [body.sale, ...sessionSales.value];
+        if (invNum && !usedInvoiceNumberSet.value.has(invNum)) {
             snapshot.value.used_invoice_numbers.unshift(invNum);
         }
 
@@ -1173,6 +1414,18 @@ async function attachDeferredInvoice(): Promise<void> {
             ...currentReceipt.value,
             fiscal_document: body.fiscal_document,
         };
+        const updatedSaleId = currentReceipt.value.id;
+        sessionSales.value = sessionSales.value.map((sale) =>
+            sale.id === updatedSaleId ? { ...sale, fiscal_document: body.fiscal_document } : sale,
+        );
+        if (!usedInvoiceNumberSet.value.has(inv)) {
+            snapshot.value.used_invoice_numbers.push(inv);
+        }
+        snapshot.value.used_control_numbers ??= [];
+        if (!usedControlNumberSet.value.has(ctrl)) {
+            snapshot.value.used_control_numbers.push(ctrl);
+        }
+        await offlineDb.saveSnapshot(buildPersistableSnapshot());
         attachInvoiceOpen.value = false;
         attachInvoiceNumber.value = '';
         attachControlNumber.value = '';
@@ -1357,7 +1610,7 @@ async function refreshBootstrapFromServer(): Promise<void> {
             return;
         }
         const fresh = (await res.json()) as PosBootstrapSnapshot;
-        snapshot.value = fresh;
+        applySnapshotState(fresh);
         cashExpectedRows.value = fresh.cash_session?.expected ?? [];
         await offlineDb.saveSnapshot(fresh);
     } catch {
@@ -1393,10 +1646,44 @@ async function runSync(): Promise<void> {
             syncState.value = 'online';
             setFeedback('warning', `${summary.failed} venta(s) requieren revisión para sincronizar.`);
         }
-    } catch {
-        isOnline.value = false;
-        syncState.value = 'offline';
+    } catch (error) {
+        if (error instanceof SyncHttpError) {
+            // Errores HTTP del servidor (419 CSRF vencido, 429, 500) no implican caída de red:
+            // mantener isOnline=true evita falsos bloqueos offline (p. ej. Fiao).
+            syncState.value = 'online';
+            const message = error.status === 419
+                ? 'Tu sesión expiró (419). Recarga la pantalla para sincronizar las ventas pendientes.'
+                : error.message || `El servidor respondió con error ${error.status} al sincronizar.`;
+            setFeedback('error', message);
+            return;
+        }
+
+        if (isNetworkOrTimeoutError(error)) {
+            isOnline.value = false;
+            syncState.value = 'offline';
+            return;
+        }
+
+        syncState.value = 'online';
+        setFeedback('error', 'No se pudo completar la sincronización. Intenta nuevamente.');
     }
+}
+
+async function discardPendingError(clientUuid: string): Promise<void> {
+    const removed = await syncManager.discardFailedItem(clientUuid);
+    if (!removed) {
+        return;
+    }
+    pendingQueue.value = await syncManager.getPending();
+    setFeedback('warning', 'Venta rechazada descartada de la cola local.');
+}
+
+function selectCustomerFromList(customer: PosCustomer): void {
+    if (!customersList.value.some((existing) => existing.id === customer.id)) {
+        customersList.value = [customer, ...customersList.value];
+    }
+    selectedCustomer.value = customer;
+    customerSheetOpen.value = false;
 }
 
 function handleOnline(): void {
@@ -1499,10 +1786,10 @@ onMounted(async () => {
         (!isOnline.value || cached.snapshot_at > snapshot.value.snapshot_at);
 
     if (shouldRestoreCached && cached) {
-        snapshot.value = cached;
+        applySnapshotState(cached);
         cashExpectedRows.value = cached.cash_session?.expected ?? [];
     } else if (isOnline.value || cached === null) {
-        await offlineDb.saveSnapshot(snapshot.value);
+        await offlineDb.saveSnapshot(buildPersistableSnapshot());
     }
 
     pendingQueue.value = await syncManager.getPending();
@@ -1513,6 +1800,14 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+    if (customerSearchTimer !== null) {
+        clearTimeout(customerSearchTimer);
+        customerSearchTimer = null;
+    }
+    if (customerSearchController !== null) {
+        customerSearchController.abort();
+        customerSearchController = null;
+    }
     window.removeEventListener('online', handleOnline);
     window.removeEventListener('offline', handleOffline);
     window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
@@ -1565,9 +1860,22 @@ onUnmounted(() => {
 
                 <div class="flex flex-wrap items-center gap-2">
                     <span
+                        data-testid="pos-rate-chip"
                         class="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold tabular-nums"
-                        :class="isRateStaleOffline ? 'bg-warning-soft text-warning' : 'bg-white/15 text-white'"
+                        :class="
+                            isRateMissing
+                                ? 'bg-brand-soft text-brand'
+                                : isRateStale
+                                    ? 'bg-warning-soft text-warning'
+                                    : 'bg-white/15 text-white'
+                        "
                     >
+                        <span
+                            v-if="isRateMissing || isRateStale"
+                            class="h-2 w-2 shrink-0 rounded-full"
+                            :class="isRateMissing ? 'bg-brand' : 'bg-warning'"
+                            aria-hidden="true"
+                        />
                         {{ rateChipLabel }}
                     </span>
 
@@ -1578,10 +1886,12 @@ onUnmounted(() => {
                         on-dark
                     />
 
+                    <NotificationsBell :online="isOnline" on-dark />
+
                     <button
                         v-if="deferredInstallPrompt"
                         type="button"
-                        class="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-accent px-3 py-1 text-xs font-bold text-on-accent"
+                        class="inline-flex min-h-12 items-center gap-1.5 rounded-full bg-accent px-3.5 py-1 text-xs font-bold text-on-accent"
                         @click="triggerInstallPwa"
                     >
                         <AppIcon name="download" :size="15" />
@@ -1592,7 +1902,7 @@ onUnmounted(() => {
                         v-if="isOnline"
                         href="/admin"
                         data-testid="pos-dashboard-link"
-                        class="inline-flex min-h-[36px] items-center rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-white hover:bg-white/25"
+                        class="inline-flex min-h-12 items-center rounded-full bg-white/15 px-3.5 py-1 text-xs font-semibold text-white hover:bg-white/25"
                     >
                         Dashboard
                     </a>
@@ -1603,12 +1913,12 @@ onUnmounted(() => {
             <nav
                 v-if="snapshot.cash_session"
                 aria-label="Secciones del POS"
-                class="hidden border-t border-white/15 lg:block"
+                class="hidden border-t border-white/15 md:block"
             >
                 <div class="mx-auto flex max-w-7xl items-center gap-2 px-6 py-2">
                     <button
                         type="button"
-                        class="min-h-[40px] rounded-[12px] px-4 text-sm font-semibold transition"
+                        class="min-h-12 rounded-[12px] px-4 text-sm font-semibold transition"
                         :class="activeView === 'sell' || activeView === 'checkout' ? 'bg-white text-brand' : 'text-white/90 hover:bg-white/10'"
                         @click="activeView = 'sell'"
                     >
@@ -1616,7 +1926,7 @@ onUnmounted(() => {
                     </button>
                     <button
                         type="button"
-                        class="min-h-[40px] rounded-[12px] px-4 text-sm font-semibold transition"
+                        class="min-h-12 rounded-[12px] px-4 text-sm font-semibold transition"
                         :class="activeView === 'history' ? 'bg-white text-brand' : 'text-white/90 hover:bg-white/10'"
                         @click="activeView = 'history'"
                     >
@@ -1630,7 +1940,7 @@ onUnmounted(() => {
                     </button>
                     <button
                         type="button"
-                        class="min-h-[40px] rounded-[12px] px-4 text-sm font-semibold transition"
+                        class="min-h-12 rounded-[12px] px-4 text-sm font-semibold transition"
                         :class="activeView === 'cash' ? 'bg-white text-brand' : 'text-white/90 hover:bg-white/10'"
                         @click="activeView = 'cash'"
                     >
@@ -1641,7 +1951,34 @@ onUnmounted(() => {
         </header>
 
         <!-- Contenido principal -->
-        <main class="mx-auto max-w-7xl px-4 pb-28 pt-4 sm:px-6 lg:pb-8">
+        <main class="mx-auto max-w-7xl scroll-pb-[calc(7.5rem+env(safe-area-inset-bottom))] px-4 pb-28 pt-4 sm:px-6 md:pb-8">
+            <AppNotice
+                v-if="isRateStale || isRateMissing"
+                data-testid="pos-stale-rate-banner"
+                :tone="isRateMissing ? 'error' : 'warning'"
+                class="mb-4"
+            >
+                <span class="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                    <span class="inline-flex items-center gap-1.5 rounded-full bg-surface/80 px-2.5 py-0.5 text-xs font-bold tabular-nums">
+                        <span
+                            class="h-2 w-2 shrink-0 rounded-full"
+                            :class="isRateMissing ? 'bg-brand' : 'bg-warning'"
+                            aria-hidden="true"
+                        />
+                        {{ rateChipLabel }}
+                    </span>
+                    <span>{{ staleRateMessage }}</span>
+                    <a
+                        v-if="canManageRates && isOnline"
+                        href="/admin/exchange-rates"
+                        data-testid="pos-register-rate-link"
+                        class="inline-flex min-h-12 items-center font-bold underline decoration-2 underline-offset-2"
+                    >
+                        Registrar tasa manual
+                    </a>
+                </span>
+            </AppNotice>
+
             <AppNotice
                 v-if="feedbackNotice"
                 :tone="feedbackNotice.tone"
@@ -1652,7 +1989,7 @@ onUnmounted(() => {
                     <button
                         type="button"
                         aria-label="Cerrar aviso"
-                        class="text-xs font-semibold underline"
+                        class="inline-flex min-h-12 shrink-0 items-center px-2 text-xs font-semibold underline"
                         @click="feedbackNotice = null"
                     >
                         Cerrar
@@ -1697,7 +2034,9 @@ onUnmounted(() => {
                             :model-value="openingAmounts[method.id] ?? ''"
                             :label="`Fondo inicial · ${method.name} (${method.currency})`"
                             placeholder="0,00"
+                            numeric
                             inputmode="decimal"
+                            enterkeyhint="next"
                             @update:model-value="(val) => (openingAmounts[method.id] = val)"
                         />
                     </div>
@@ -1707,6 +2046,8 @@ onUnmounted(() => {
                         v-model="openingNotes"
                         label="Notas de apertura (opcional)"
                         placeholder="Turno mañana"
+                        enterkeyhint="done"
+                        @keydown.enter="onImeSafeEnter($event, openCashSession)"
                     />
 
                     <AppButton
@@ -1739,10 +2080,14 @@ onUnmounted(() => {
             <!-- 2. VENTA: CATÁLOGO + PANEL DE TICKET (m-vender.html + d-pos.html) -->
             <section
                 v-else-if="activeView === 'sell'"
-                class="grid grid-cols-1 gap-5 lg:grid-cols-12"
+                data-testid="pos-sell-layout"
+                class="grid grid-cols-1 gap-5 md:grid-cols-12"
             >
-                <!-- Columna catálogo -->
-                <div class="space-y-4 lg:col-span-7 xl:col-span-8">
+                <!-- Columna catálogo (Container Query para adaptar columnas al ancho real disponible, A4) -->
+                <div
+                    data-testid="pos-catalog-column"
+                    class="@container/catalog min-w-0 space-y-4 md:col-span-7 xl:col-span-8"
+                >
                     <!-- Buscador + Escáner EAN-13 -->
                     <div class="flex items-stretch gap-2.5">
                         <div class="relative flex-1">
@@ -1751,6 +2096,10 @@ onUnmounted(() => {
                                 type="search"
                                 aria-label="Buscar producto o código PLU"
                                 placeholder="Buscar corte, producto o PLU…"
+                                autocomplete="off"
+                                autocorrect="off"
+                                autocapitalize="none"
+                                spellcheck="false"
                                 class="h-[52px] w-full rounded-[14px] border-2 border-line bg-surface pl-11 pr-4 text-base text-ink placeholder:text-ink-muted focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/25"
                             />
                             <span class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-muted">
@@ -1781,7 +2130,7 @@ onUnmounted(() => {
                                 ]"
                                 :key="cat.value"
                                 type="button"
-                                class="min-h-[40px] rounded-full border px-3.5 text-sm font-semibold transition"
+                                class="min-h-12 rounded-full border px-4 text-sm font-semibold transition"
                                 :class="
                                     categoryFilter === cat.value
                                         ? 'border-brand bg-brand text-white'
@@ -1805,16 +2154,18 @@ onUnmounted(() => {
                         </div>
                     </div>
 
-                    <!-- Grilla de productos -->
+                    <!-- Grilla de productos (columnas guiadas por @container/catalog) -->
                     <div
                         v-if="filteredProducts.length > 0"
-                        class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4"
+                        data-testid="pos-product-grid"
+                        class="grid grid-cols-2 gap-3 @[500px]/catalog:grid-cols-3 @[740px]/catalog:grid-cols-4"
                     >
                         <ProductTile
-                            v-for="product in filteredProducts"
+                            v-for="(product, index) in filteredProducts"
                             :key="product.id"
+                            :class="index >= 8 ? '[content-visibility:auto] [contain-intrinsic-size:auto_148px]' : undefined"
                             :name="product.name"
-                            :price-usd="formatCatalogPrice(product, priceList)"
+                            :price-usd="catalogPriceByProduct.get(product.id) ?? formatCatalogPrice(product, priceList)"
                             :unit="product.unit"
                             :stock="product.stock"
                             :is-exempt="product.is_tax_exempt"
@@ -1822,7 +2173,7 @@ onUnmounted(() => {
                             :plu-code="product.plu_code"
                             :image-url="product.image_url"
                             :in-cart-quantity="cartQuantityForProduct(product.id)"
-                            :selected="cartQuantityForProduct(product.id) > 0"
+                            :selected="cartQuantityByProduct.has(product.id)"
                             @select="openProductSheet(product)"
                         />
                     </div>
@@ -1835,8 +2186,8 @@ onUnmounted(() => {
                     </div>
                 </div>
 
-                <!-- Columna Ticket / Carrito (fija en tablet/escritorio según d-pos.html) -->
-                <aside class="lg:col-span-5 xl:col-span-4">
+                <!-- Columna Ticket / Carrito (visible junto al catálogo desde tablet 768px, A4) -->
+                <aside class="min-w-0 md:col-span-5 xl:col-span-4">
                     <div class="receipt-paper sticky top-4 my-2 flex flex-col px-4 py-5 sm:px-5 sm:py-6">
                         <!-- Cliente (BR-23) -->
                         <div class="flex items-center justify-between gap-2 border-b border-dashed border-line pb-3">
@@ -1869,9 +2220,15 @@ onUnmounted(() => {
                                 <li
                                     v-for="(line, idx) in provisionalSale.lines"
                                     :key="cart[idx]?.key ?? idx"
-                                    class="flex items-start justify-between gap-2 py-2.5"
+                                    class="flex items-center justify-between gap-2 py-2"
                                 >
-                                    <div class="min-w-0 flex-1">
+                                    <button
+                                        type="button"
+                                        data-testid="edit-cart-line"
+                                        :aria-label="`Editar cantidad de ${line.productName}`"
+                                        class="flex min-h-12 min-w-0 flex-1 cursor-pointer flex-col justify-center rounded-[10px] px-1.5 text-left transition-colors hover:bg-canvas focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+                                        @click="openCartLineForEdit(cart[idx])"
+                                    >
                                         <div class="flex items-center gap-1.5">
                                             <p class="truncate text-sm font-semibold text-ink">{{ line.productName }}</p>
                                             <TaxBadge :is-exempt="line.isTaxExempt" :tax-rate="line.taxRate" compact />
@@ -1880,8 +2237,8 @@ onUnmounted(() => {
                                             {{ line.unit === 'piece' ? `${Number(line.quantity)} und` : `${formatKg(line.quantity)} kg` }}
                                             · $ {{ formatMoney(line.unitPriceUsd) }}
                                         </p>
-                                    </div>
-                                    <div class="flex items-center gap-2 text-right tabular-nums">
+                                    </button>
+                                    <div class="flex shrink-0 items-center gap-1.5 text-right tabular-nums">
                                         <div>
                                             <p class="text-sm font-bold text-ink">Bs {{ formatMoney(line.lineSubtotalVes) }}</p>
                                             <p class="text-xs text-ink-muted">$ {{ formatMoney(line.lineSubtotalUsd) }}</p>
@@ -1889,7 +2246,7 @@ onUnmounted(() => {
                                         <button
                                             type="button"
                                             aria-label="Quitar artículo"
-                                            class="inline-flex h-9 w-9 items-center justify-center rounded-[10px] text-ink-muted hover:bg-brand-soft hover:text-brand"
+                                            class="inline-flex h-12 w-12 items-center justify-center rounded-[12px] text-ink-muted hover:bg-brand-soft hover:text-brand"
                                             @click="removeCartLine(cart[idx].key)"
                                         >
                                             <AppIcon name="trash" class="h-4 w-4" />
@@ -1964,7 +2321,7 @@ onUnmounted(() => {
                     <div class="flex items-center justify-between gap-3">
                         <button
                             type="button"
-                            class="inline-flex min-h-[44px] items-center gap-1.5 rounded-[12px] bg-white/15 px-3 text-sm font-semibold text-white hover:bg-white/25"
+                            class="inline-flex min-h-12 items-center gap-1.5 rounded-[12px] bg-white/15 px-4 text-sm font-semibold text-white hover:bg-white/25"
                             @click="activeView = 'sell'"
                         >
                             Volver al ticket
@@ -2052,15 +2409,21 @@ onUnmounted(() => {
                             data-testid="credit-summary-card"
                             class="mt-3 space-y-2 rounded-[16px] bg-canvas p-3.5 text-xs tabular-nums"
                         >
-                            <div class="grid grid-cols-3 gap-2">
+                            <div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
                                 <div>
                                     <p class="text-ink-muted">Saldo actual</p>
                                     <p class="font-bold text-ink">{{ formatMoney(creditBalanceUsd, 'USD') }}</p>
+                                    <p v-if="creditUsdToBs(creditBalanceUsd)" class="text-[11px] text-ink-muted">
+                                        {{ creditUsdToBs(creditBalanceUsd) }}
+                                    </p>
                                 </div>
                                 <div>
                                     <p class="text-ink-muted">Límite</p>
                                     <p class="font-bold text-ink">
                                         {{ creditLimitUsd !== null ? formatMoney(creditLimitUsd, 'USD') : 'Sin límite' }}
+                                    </p>
+                                    <p v-if="creditLimitUsd !== null && creditUsdToBs(creditLimitUsd)" class="text-[11px] text-ink-muted">
+                                        {{ creditUsdToBs(creditLimitUsd) }}
                                     </p>
                                 </div>
                                 <div>
@@ -2068,19 +2431,30 @@ onUnmounted(() => {
                                     <p class="font-bold text-ink">
                                         {{ creditAvailableUsd !== null ? formatMoney(creditAvailableUsd, 'USD') : 'Sin límite' }}
                                     </p>
+                                    <p v-if="creditAvailableUsd !== null && creditUsdToBs(creditAvailableUsd)" class="text-[11px] text-ink-muted">
+                                        {{ creditUsdToBs(creditAvailableUsd) }}
+                                    </p>
                                 </div>
                             </div>
 
-                            <div class="flex items-center justify-between border-t border-line-soft pt-2">
+                            <div class="flex flex-wrap items-center justify-between gap-2 border-t border-line-soft pt-2">
                                 <span class="font-semibold text-ink-muted">Financiado en esta venta:</span>
-                                <span class="font-display text-base font-bold text-brand-strong">
-                                    {{ formatMoney(provisionalSale.creditAmountUsd, 'USD') }}
-                                </span>
+                                <div class="text-right">
+                                    <span class="font-display text-base font-bold text-brand-strong">
+                                        {{ formatMoney(provisionalSale.creditAmountUsd, 'USD') }}
+                                    </span>
+                                    <p v-if="creditUsdToBs(provisionalSale.creditAmountUsd)" class="text-[11px] text-ink-muted">
+                                        {{ creditUsdToBs(provisionalSale.creditAmountUsd) }}
+                                    </p>
+                                </div>
                             </div>
 
                             <div v-if="creditOverdueCount > 0" class="pt-1">
                                 <StatusBadge tone="warning">
                                     Saldo vencido: {{ formatMoney(creditOverdueUsd, 'USD') }}
+                                    <template v-if="creditUsdToBs(creditOverdueUsd)">
+                                        ({{ creditUsdToBs(creditOverdueUsd) }})
+                                    </template>
                                 </StatusBadge>
                             </div>
 
@@ -2092,6 +2466,15 @@ onUnmounted(() => {
                                 El pago inicial ya cubre el total de la venta; cambia la condición a Contado.
                             </AppNotice>
                         </div>
+                    </div>
+
+                    <div
+                        v-else-if="creditBlockedOffline"
+                        class="mt-4 border-t border-line-soft pt-4"
+                    >
+                        <AppNotice tone="warning" data-testid="credit-offline-notice">
+                            Crédito no disponible sin conexión. Conéctate para vender a crédito; mientras tanto solo puedes cobrar de contado.
+                        </AppNotice>
                     </div>
                 </div>
 
@@ -2123,7 +2506,7 @@ onUnmounted(() => {
                             </p>
                             <button
                                 type="button"
-                                class="text-xs font-bold text-brand underline"
+                                class="inline-flex min-h-12 items-center rounded-[10px] px-2 text-xs font-bold text-brand underline"
                                 @click="fillRemainingForSelectedMethod"
                             >
                                 Completar restante (
@@ -2141,7 +2524,10 @@ onUnmounted(() => {
                                 v-model="paymentAmountInput"
                                 :label="`Monto en ${selectedMethod.currency}`"
                                 placeholder="0,00"
+                                numeric
                                 inputmode="decimal"
+                                :enterkeyhint="selectedMethod.requires_reference ? 'next' : 'done'"
+                                @keydown.enter="onImeSafeEnter($event, addDraftPayment)"
                             />
                             <AppInput
                                 v-if="selectedMethod.requires_reference"
@@ -2149,12 +2535,10 @@ onUnmounted(() => {
                                 v-model="paymentReferenceInput"
                                 label="Referencia / últimos dígitos"
                                 placeholder="Ej. 0412"
+                                enterkeyhint="done"
+                                @keydown.enter="onImeSafeEnter($event, addDraftPayment)"
                             />
                         </div>
-
-                        <AppNotice v-if="paymentError" tone="error" class="mt-3">
-                            {{ paymentError }}
-                        </AppNotice>
 
                         <div class="mt-3">
                             <AppButton variant="primary" size="md" block @click="addDraftPayment">
@@ -2183,15 +2567,15 @@ onUnmounted(() => {
                         <li
                             v-for="(p, idx) in provisionalSale.payments"
                             :key="draftPayments[idx]?.id ?? idx"
-                            class="flex items-center justify-between gap-3 py-2.5 text-sm tabular-nums"
+                            class="flex flex-wrap items-center justify-between gap-2 py-2.5 text-sm tabular-nums"
                         >
-                            <div>
-                                <p class="font-semibold text-ink">
-                                    {{ snapshot.payment_methods.find((m) => m.id === p.paymentMethodId)?.name }}
+                            <div class="min-w-0 flex-1">
+                                <p class="truncate font-semibold text-ink">
+                                    {{ paymentMethodById.get(p.paymentMethodId)?.name }}
                                 </p>
-                                <p v-if="p.reference" class="text-xs text-ink-muted">Ref. {{ p.reference }}</p>
+                                <p v-if="p.reference" class="truncate text-xs text-ink-muted">Ref. {{ p.reference }}</p>
                             </div>
-                            <div class="flex items-center gap-3 text-right">
+                            <div class="flex shrink-0 items-center gap-3 text-right">
                                 <div>
                                     <p class="font-bold text-ink">
                                         {{ p.currency === 'USD' ? `$ ${formatMoney(p.amount)}` : `Bs ${formatMoney(p.amount)}` }}
@@ -2203,7 +2587,7 @@ onUnmounted(() => {
                                 <button
                                     type="button"
                                     aria-label="Quitar pago"
-                                    class="inline-flex h-9 w-9 items-center justify-center rounded-[10px] text-ink-muted hover:bg-brand-soft hover:text-brand"
+                                    class="inline-flex h-12 w-12 items-center justify-center rounded-[12px] text-ink-muted hover:bg-brand-soft hover:text-brand"
                                     @click="removeDraftPayment(draftPayments[idx].id)"
                                 >
                                     <AppIcon name="x" class="h-4 w-4" />
@@ -2275,7 +2659,7 @@ onUnmounted(() => {
                         <button
                             v-if="!snapshot.settings.require_manual_invoice"
                             type="button"
-                            class="shrink-0 text-xs font-bold text-brand underline"
+                            class="inline-flex min-h-12 shrink-0 items-center rounded-[10px] px-2 text-xs font-bold text-brand underline"
                             @click="toggleManualInvoiceFields"
                         >
                             {{ showManualInvoiceFields ? 'Ocultar' : 'Cargar ahora' }}
@@ -2310,6 +2694,9 @@ onUnmounted(() => {
 
                 <!-- Barra fija inferior de confirmación -->
                 <StickyActionBar>
+                    <template v-if="paymentError" #notice>
+                        <AppNotice tone="error">{{ paymentError }}</AppNotice>
+                    </template>
                     <AppButton
                         :variant="exceedsCreditLimit ? 'primary' : 'accent'"
                         size="lg"
@@ -2396,16 +2783,16 @@ onUnmounted(() => {
                         <li
                             v-for="item in pendingQueue"
                             :key="item.client_uuid"
-                            class="flex items-center justify-between gap-3 py-2.5"
+                            class="flex flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between"
                         >
-                            <div>
+                            <div class="min-w-0 flex-1">
                                 <p class="text-sm font-bold text-ink">{{ item.receipt_preview.code }}</p>
-                                <p class="text-xs text-ink-muted">
+                                <p class="break-words text-xs text-ink-muted">
                                     {{ formatTime(item.created_at) }}
                                     <span v-if="item.last_error" class="text-brand"> · {{ item.last_error }}</span>
                                 </p>
                             </div>
-                            <div class="flex items-center gap-2">
+                            <div class="flex flex-wrap items-center gap-2">
                                 <span class="text-sm font-bold text-ink tabular-nums">
                                     Bs {{ formatMoney(item.receipt_preview.total_ves) }}
                                 </span>
@@ -2419,6 +2806,24 @@ onUnmounted(() => {
                                 >
                                     Ver
                                 </AppButton>
+                                <AppButton
+                                    v-if="item.status === 'error' && isOnline"
+                                    variant="neutral"
+                                    size="md"
+                                    data-testid="retry-offline-sale"
+                                    @click="runSync()"
+                                >
+                                    Reintentar
+                                </AppButton>
+                                <AppButton
+                                    v-if="item.status === 'error'"
+                                    variant="danger"
+                                    size="md"
+                                    data-testid="discard-offline-sale"
+                                    @click="discardPendingError(item.client_uuid)"
+                                >
+                                    Descartar
+                                </AppButton>
                             </div>
                         </li>
                     </ul>
@@ -2426,9 +2831,9 @@ onUnmounted(() => {
 
                 <!-- Ventas confirmadas en servidor -->
                 <div class="rounded-[24px] border border-line bg-surface p-4 sm:p-5">
-                    <ul v-if="snapshot.session_sales.length > 0" class="divide-y divide-line-soft">
+                    <ul v-if="sessionSales.length > 0" class="divide-y divide-line-soft">
                         <li
-                            v-for="sale in snapshot.session_sales"
+                            v-for="sale in sessionSales"
                             :key="sale.client_uuid"
                             class="flex flex-wrap items-center justify-between gap-3 py-3"
                         >
@@ -2488,8 +2893,16 @@ onUnmounted(() => {
                 </AppNotice>
 
                 <div class="rounded-[24px] border border-line bg-surface p-5">
-                    <div v-if="loadingCashSummary" class="py-8 text-center text-sm text-ink-muted">
-                        Calculando montos esperados por método de pago…
+                    <div
+                        v-if="loadingCashSummary"
+                        data-testid="cash-summary-skeleton"
+                        class="space-y-4"
+                        role="status"
+                        aria-live="polite"
+                    >
+                        <span class="sr-only">Calculando montos esperados por método de pago…</span>
+                        <div class="h-[132px] animate-pulse rounded-[18px] bg-canvas" />
+                        <div class="h-[132px] animate-pulse rounded-[18px] bg-canvas" />
                     </div>
 
                     <div v-else class="space-y-4">
@@ -2520,7 +2933,9 @@ onUnmounted(() => {
                                     :model-value="countedAmounts[row.payment_method_id] ?? ''"
                                     :label="`Contado (${row.currency})`"
                                     placeholder="0,00"
+                                    numeric
                                     inputmode="decimal"
+                                    enterkeyhint="next"
                                     @update:model-value="(val) => (countedAmounts[row.payment_method_id] = val)"
                                 />
 
@@ -2540,6 +2955,7 @@ onUnmounted(() => {
                             v-model="closingNotes"
                             label="Observaciones de cierre (opcional)"
                             placeholder="Ej. Sin novedades"
+                            enterkeyhint="done"
                         />
 
                         <AppNotice v-if="cashCloseError" tone="error">
@@ -2561,8 +2977,8 @@ onUnmounted(() => {
             </section>
         </main>
 
-        <!-- Navegación inferior en móvil (< 1024px) -->
-        <div v-if="snapshot.cash_session && activeView !== 'checkout'" class="lg:hidden">
+        <!-- Navegación inferior en móvil (< 768px) -->
+        <div v-if="snapshot.cash_session && activeView !== 'checkout'" class="md:hidden">
             <BottomNav
                 :items="bottomNavItems"
                 :active-key="activeView === 'receipt' ? 'history' : activeView"
@@ -2650,7 +3066,7 @@ onUnmounted(() => {
                     :disabled="!weighPreview.valid"
                     @click="addActiveProductToCart"
                 >
-                    Agregar al ticket
+                    {{ editingCartKey ? 'Actualizar en ticket' : 'Agregar al ticket' }}
                     <span v-if="weighPreview.usd"> · {{ weighPreview.usd }}</span>
                 </AppButton>
             </template>
@@ -2668,23 +3084,29 @@ onUnmounted(() => {
                     v-model="customerSearch"
                     label="Buscar cliente registrado"
                     placeholder="Nombre, cédula o RIF…"
+                    autocomplete="off"
+                    autocorrect="off"
+                    autocapitalize="none"
+                    spellcheck="false"
                 />
 
-                <ul v-if="filteredCustomers.length > 0" class="max-h-40 divide-y divide-line-soft overflow-y-auto rounded-[16px] border border-line-soft">
-                    <li v-for="c in filteredCustomers" :key="c.id">
-                        <button
-                            type="button"
-                            class="flex w-full items-center justify-between px-3.5 py-2.5 text-left text-sm hover:bg-canvas"
-                            @click="
-                                selectedCustomer = c;
-                                customerSheetOpen = false;
-                            "
-                        >
-                            <span class="font-semibold text-ink">{{ c.name }}</span>
-                            <span class="text-xs text-ink-muted tabular-nums">{{ c.document_id }}</span>
-                        </button>
-                    </li>
-                </ul>
+                <div class="h-40 overflow-y-auto rounded-[16px] border border-line-soft bg-surface">
+                    <ul v-if="filteredCustomers.length > 0" class="divide-y divide-line-soft">
+                        <li v-for="c in filteredCustomers" :key="c.id">
+                            <button
+                                type="button"
+                                class="flex min-h-12 w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-sm hover:bg-canvas"
+                                @click="selectCustomerFromList(c)"
+                            >
+                                <span class="truncate font-semibold text-ink">{{ c.name }}</span>
+                                <span class="shrink-0 text-xs text-ink-muted tabular-nums">{{ c.document_id }}</span>
+                            </button>
+                        </li>
+                    </ul>
+                    <p v-else class="flex h-full items-center justify-center px-4 text-center text-xs text-ink-muted">
+                        Sin clientes coincidentes. Puedes registrar uno nuevo abajo.
+                    </p>
+                </div>
 
                 <div class="border-t border-line-soft pt-4">
                     <p class="mb-2 text-xs font-bold tracking-wider text-ink-muted uppercase">Registrar cliente nuevo</p>
@@ -2704,6 +3126,9 @@ onUnmounted(() => {
                             v-model="newCustomerForm.document_id"
                             :label="newCustomerForm.type === 'taxpayer' ? 'RIF' : 'Cédula'"
                             :placeholder="newCustomerForm.type === 'taxpayer' ? 'J-12345678-9' : 'V-12345678'"
+                            autocorrect="off"
+                            autocapitalize="characters"
+                            spellcheck="false"
                         />
                         <AppInput
                             id="new-customer-name"
@@ -2750,12 +3175,18 @@ onUnmounted(() => {
                     v-model="attachInvoiceNumber"
                     label="N.º de factura"
                     placeholder="0001245"
+                    autocorrect="off"
+                    autocapitalize="none"
+                    spellcheck="false"
                 />
                 <AppInput
                     id="attach-control-num"
                     v-model="attachControlNumber"
                     label="N.º de control"
                     placeholder="00-001245"
+                    autocorrect="off"
+                    autocapitalize="none"
+                    spellcheck="false"
                 />
                 <AppNotice v-if="attachInvoiceError" tone="error">
                     {{ attachInvoiceError }}
@@ -2791,6 +3222,10 @@ onUnmounted(() => {
                         label="Correo del supervisor autorizado"
                         placeholder="supervisor@empresa.com"
                         type="email"
+                        autocomplete="username"
+                        autocorrect="off"
+                        autocapitalize="none"
+                        spellcheck="false"
                     />
                     <AppInput
                         id="credit-override-password"
@@ -2798,6 +3233,7 @@ onUnmounted(() => {
                         label="Contraseña del supervisor"
                         placeholder="••••••••"
                         type="password"
+                        autocomplete="current-password"
                     />
                 </template>
                 <AppNotice v-else tone="info">

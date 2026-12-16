@@ -57,7 +57,7 @@
 
         <div class="flex items-center justify-between rounded-2xl bg-canvas p-3.5 dark:bg-white/5">
             <span class="text-sm font-semibold text-ink dark:text-gray-200">Saldo</span>
-            <strong class="font-display text-2xl text-ink dark:text-white">{{ \App\Support\Formatting\EsVeNumberFormatter::format($kardex['balance'], 3) }} kg</strong>
+            <strong class="font-display text-2xl text-ink dark:text-white">{{ \App\Support\Formatting\EsVeNumberFormatter::formatKg($kardex['balance']) }} kg</strong>
         </div>
 
         <span class="text-[0.8125rem] leading-snug text-ink-muted dark:text-gray-400">Los movimientos no se editan ni se borran: un error se corrige con un movimiento inverso.</span>

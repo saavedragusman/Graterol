@@ -196,7 +196,8 @@ it('rejects closing when the outputs exceed the input weight [BR-10]', function 
     $ctx = openPricedChickenOrder('10.000', ['Filete' => '100.00'], ['Filete' => '5.00'], '20.0000');
 
     $line = $ctx['order']->lines->first();
-    (new RegisterButcheryOutputWeightAction)->execute($line->id, '11.000');
+    // Fuerza un estado inconsistente en BD para probar la defensa en profundidad de CloseButcheryOrderAction.
+    $line->update(['actual_weight_kg' => '11.000']);
 
     $close = fn () => (new CloseButcheryOrderAction)->execute($ctx['order']->id, $ctx['user']->id);
 

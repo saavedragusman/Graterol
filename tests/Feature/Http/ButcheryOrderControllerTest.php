@@ -7,12 +7,16 @@ use App\Domain\Butchery\Actions\OpenButcheryOrderAction;
 use App\Domain\Butchery\Models\ButcheryOrder;
 use App\Domain\Catalog\Models\ProductPrice;
 use App\Domain\Inventory\Actions\CreateLotFromPurchaseLineAction;
+use App\Domain\Purchasing\Actions\CreatePurchaseAction;
+use App\Domain\Purchasing\Models\Supplier;
+use App\Domain\Settings\Actions\RegisterExchangeRateAction;
 use App\Domain\Settings\Actions\UpdateSettingsAction;
 use App\Domain\Settings\CompanySettings;
 use App\Domain\Settings\Models\Role;
 use App\Models\User;
 use App\Support\ValueObjects\Money;
 use App\Support\ValueObjects\UnitAmount;
+use Carbon\CarbonImmutable;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 
@@ -70,6 +74,51 @@ it('lists available batches with remaining balance [BR-09]', function () {
             ->component('butchery/OrdersIndex')
             ->has('availableBatches', 1)
             ->where('availableBatches.0.id', $ctx['batch']->id)
+        );
+});
+
+it('includes purchase, supplier, received_at and expires_at on available batches [BR-09]', function () {
+    $user = carniceroButcher();
+    (new RegisterExchangeRateAction)->execute('85.5000', 'manual');
+    $chicken = createRawMaterial();
+    $supplier = Supplier::factory()->create(['name' => 'Avícola La Sierra']);
+
+    $purchase = (new CreatePurchaseAction)->execute(
+        supplierId: $supplier->id,
+        invoiceNumber: 'F-0042',
+        invoiceDate: now(),
+        lines: [
+            ['product_id' => $chicken->id, 'invoiced_weight_kg' => '25.000', 'line_amount' => '50.0000'],
+        ],
+    );
+
+    $purchaseLine = $purchase->lines->firstOrFail();
+
+    $batch = (new CreateLotFromPurchaseLineAction)->execute(
+        sourceType: 'purchase_line',
+        sourceId: $purchaseLine->id,
+        productId: $chicken->id,
+        pieces: null,
+        receivedWeightKg: '25.000',
+        totalCost: '50.0000',
+        currency: 'USD',
+        exchangeRate: '85.5000',
+        userId: $user->id,
+        expiresOn: CarbonImmutable::parse('2026-12-20'),
+    );
+
+    $this->actingAs($user)
+        ->get('/butchery/orders')
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->component('butchery/OrdersIndex')
+            ->has('availableBatches', 1)
+            ->where('availableBatches.0.id', $batch->id)
+            ->where('availableBatches.0.purchase_id', $purchase->id)
+            ->where('availableBatches.0.purchase_invoice_number', 'F-0042')
+            ->where('availableBatches.0.supplier_name', 'Avícola La Sierra')
+            ->where('availableBatches.0.received_at', $batch->received_at?->toIso8601String())
+            ->where('availableBatches.0.expires_at', '2026-12-20')
         );
 });
 
@@ -235,4 +284,37 @@ it('sends the deviation threshold configured from the office to the PWA [BR-11][
         ->get("/butchery/orders/{$order->id}")
         ->assertOk()
         ->assertInertia(fn ($page) => $page->where('deviationThresholdPercent', '4.00'));
+});
+
+it('returns a validation error instead of 500 when closing an order with all cuts at zero weight [BR-12]', function () {
+    $user = carniceroButcher();
+    $ctx = chickenBatchWithTemplate($user);
+    $order = (new OpenButcheryOrderAction)->execute($ctx['batch']->id, '10.000', $user->id);
+    $line = $order->lines->firstOrFail();
+
+    $this->actingAs($user)
+        ->patch("/butchery/orders/{$order->id}/lines/{$line->id}", ['actual_weight_kg' => '0.000'])
+        ->assertRedirect("/butchery/orders/{$order->id}");
+
+    $this->actingAs($user)
+        ->post("/butchery/orders/{$order->id}/close")
+        ->assertRedirect()
+        ->assertSessionHasErrors('close');
+});
+
+it('rejects duplicate cuts in CreateButcheryTemplateAction [BR-08]', function () {
+    $user = carniceroButcher();
+    $chicken = createRawMaterial();
+    $filete = createCut('Filete');
+
+    expect(fn () => (new CreateButcheryTemplateAction)->execute(
+        rawMaterialProductId: $chicken->id,
+        name: 'Duplicada',
+        expectedShrinkagePercent: '0.00',
+        lines: [
+            ['cut_product_id' => $filete->id, 'expected_yield_percent' => '50.00'],
+            ['cut_product_id' => $filete->id, 'expected_yield_percent' => '50.00'],
+        ],
+        createdByUserId: $user->id,
+    ))->toThrow(InvalidArgumentException::class, 'No se puede repetir el mismo corte');
 });

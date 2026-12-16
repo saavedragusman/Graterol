@@ -35,6 +35,8 @@ class AdminPanelProvider extends PanelProvider
             ->id('admin')
             ->path('admin')
             ->login()
+            ->databaseNotifications()
+            ->databaseNotificationsPolling('30s')
             // S2: tema de la oficina según docs/design.md §2.5 (compilado por Vite).
             ->viteTheme('resources/css/filament/admin/theme.css')
             // Proporciones de escritorio alineadas con los prototipos (sidebar 240 px, contenedor 1680 px).
@@ -53,6 +55,23 @@ class AdminPanelProvider extends PanelProvider
             ->renderHook(
                 PanelsRenderHook::SIDEBAR_FOOTER,
                 fn () => view('filament.sidebar-rate', SidebarRate::forDisplay()),
+            )
+            // BR-02/C14: aviso superior visible (también en móvil) cuando falta la tasa BCV vigente.
+            ->renderHook(
+                PanelsRenderHook::CONTENT_START,
+                fn () => auth()->check()
+                    ? view('filament.exchange-rate-banner', SidebarRate::forDisplay())
+                    : '',
+            )
+            // Avisos Web Push para recepciones pendientes (solo usuarios con purchasing.receive).
+            ->renderHook(
+                PanelsRenderHook::USER_MENU_BEFORE,
+                fn () => view('filament.push-toggle'),
+            )
+            // Control de timbre sonoro para notificaciones de base de datos (para todo usuario autenticado).
+            ->renderHook(
+                PanelsRenderHook::USER_MENU_BEFORE,
+                fn () => auth()->check() ? view('filament.notification-sound-toggle') : '',
             )
             // C6/S5: la marca de settings sobrescribe --brand y --accent también en el panel, igual que en la PWA.
             ->renderHook(
@@ -98,6 +117,14 @@ class AdminPanelProvider extends PanelProvider
                     ->icon('heroicon-o-truck')
                     ->group('Compras')
                     ->sort(2)
+                    ->badge(
+                        static function (): ?string {
+                            $count = Purchase::where('status', 'draft')->count();
+
+                            return $count > 0 ? (string) $count : null;
+                        },
+                        color: 'warning',
+                    )
                     ->visible(fn (): bool => Gate::allows('receiveAny', Purchase::class)),
                 NavigationItem::make('Despiece (piso)')
                     ->url('/butchery/orders')

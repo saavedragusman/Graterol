@@ -11,6 +11,8 @@ use App\Domain\Inventory\Models\InventoryCount;
 use App\Domain\Inventory\Models\InventoryMovement;
 use App\Domain\Inventory\MovementType;
 use App\Domain\Purchasing\Models\PurchaseLine;
+use App\Domain\Sales\Models\Sale;
+use App\Domain\Sales\Models\SaleReturn;
 use App\Support\DisplayTimezone;
 use App\Support\Formatting\EsVeNumberFormatter;
 use App\Support\ValueObjects\Money;
@@ -64,7 +66,7 @@ class BatchKardex
                 'occurred_at' => $this->displayDateTime($movement->occurred_at),
                 'reference' => $references[$movement->reference_type.'#'.$movement->reference_id] ?? null,
                 'quantity' => $this->signed($quantity),
-                'running_balance' => EsVeNumberFormatter::format((string) $running->round(3), 3),
+                'running_balance' => EsVeNumberFormatter::formatKg((string) $running->round(3)),
                 'reason' => $withReason ? $movement->reason : null,
                 'responsible' => $withReason ? $movement->responsible?->name : null,
             ];
@@ -131,6 +133,14 @@ class BatchKardex
             $labels['purchase_line#'.$line->id] = 'Compra #'.$line->purchase_id;
         }
 
+        foreach (Sale::query()->whereIn('id', $ids['sale'] ?? [])->get(['id', 'code']) as $sale) {
+            $labels['sale#'.$sale->id] = 'Venta '.$sale->code;
+        }
+
+        foreach (SaleReturn::query()->with('sale:id,code')->whereIn('id', $ids['sale_return'] ?? [])->get(['id', 'sale_id']) as $return) {
+            $labels['sale_return#'.$return->id] = 'Devolución '.($return->sale !== null ? $return->sale->code : '#'.$return->id);
+        }
+
         return $labels;
     }
 
@@ -142,10 +152,10 @@ class BatchKardex
         return $local->format('d/m/Y g:i').($local->format('A') === 'AM' ? ' a. m.' : ' p. m.');
     }
 
-    /** Cantidad con signo explícito y 3 decimales: «+20,000», «-3,400». */
+    /** Cantidad con signo explícito (2 decimales si el tercero es 0; 3 si no): «+20,00», «-3,756». */
     private function signed(Number $quantity): string
     {
-        $text = EsVeNumberFormatter::format((string) $quantity->round(3), 3);
+        $text = EsVeNumberFormatter::formatKg((string) $quantity->round(3));
 
         return $quantity->compare(new Number('0')) > 0 ? '+'.$text : $text;
     }

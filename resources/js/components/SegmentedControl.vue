@@ -72,7 +72,7 @@ function onKeydown(event: KeyboardEvent, currentIndex: number): void {
             :disabled="option.disabled"
             :class="[
                 'flex cursor-pointer items-center justify-center rounded-[10px] px-3 text-[14px] transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-50',
-                size === 'lg' ? 'min-h-[48px]' : 'min-h-[40px]',
+                size === 'lg' ? 'min-h-[48px]' : 'min-h-[40px] [@media(pointer:coarse)]:min-h-[48px]',
                 model === option.value
                     ? 'bg-surface font-semibold text-ink shadow-sm'
                     : 'bg-transparent font-medium text-ink-muted hover:text-ink',

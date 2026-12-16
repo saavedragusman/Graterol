@@ -9,9 +9,9 @@ use App\Domain\Butchery\Models\ButcheryTemplate;
 use App\Domain\Catalog\Models\Product;
 use App\Domain\Catalog\ProductType;
 use App\Domain\Inventory\Models\Batch;
-use App\Domain\Inventory\Models\InventoryMovement;
 use App\Domain\Inventory\MovementType;
 use App\Domain\Inventory\Queries\StockBalance;
+use App\Domain\Inventory\StockExitWriter;
 use BcMath\Number;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -87,16 +87,18 @@ class OpenButcheryOrderAction
                 ]);
             }
 
-            InventoryMovement::create([
-                'batch_id' => $batch->id,
-                'type' => MovementType::ButcheryIn->value,
-                'quantity' => (string) $input->mul(new Number('-1')),
-                'unit_cost' => $batch->unit_cost,
-                'user_id' => $butcherId,
-                'reference_type' => 'butchery_order',
-                'reference_id' => $order->id,
-                'occurred_at' => now(),
-            ]);
+            $exitWriter = new StockExitWriter;
+            $exitCost = $exitWriter->costOf($batch, $input, $available);
+            $exitWriter->write(
+                batch: $batch,
+                kg: $input,
+                cost: $exitCost,
+                type: MovementType::ButcheryIn,
+                referenceType: 'butchery_order',
+                referenceId: $order->id,
+                userId: $butcherId,
+                reason: null,
+            );
 
             return $order->load('lines');
         });

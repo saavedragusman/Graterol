@@ -167,6 +167,9 @@ it('authorizes customers with mandatory term days and optional USD limit, auditi
 });
 
 it('creates full-credit and partial-initial-payment credit sales and records initial payment in cash session [BR-29]', function () {
+    $soldAt = CarbonImmutable::parse('2026-12-01 15:00:00', 'UTC');
+    $this->travelTo($soldAt);
+
     $cashier = makeCreditCashier();
     [$product, $session] = setupCreditSaleFixture($cashier);
     $cashUsd = PaymentMethod::where('code', 'cash_usd')->firstOrFail();
@@ -181,7 +184,6 @@ it('creates full-credit and partial-initial-payment credit sales and records ini
     ]);
 
     // 1) Crédito total: 3 kg × $10 = $30.00 financiados, 0 pagos iniciales.
-    $soldAt = CarbonImmutable::parse('2026-12-01 15:00:00', 'UTC');
     $fullCredit = app(CreateSaleAction::class)->execute([
         'cash_session_id' => $session->id,
         'customer_id' => $customer->id,

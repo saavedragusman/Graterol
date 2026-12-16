@@ -21,6 +21,8 @@ use App\Domain\Settings\Models\PaymentMethod;
 use App\Domain\Settings\Models\Setting;
 use App\Domain\Settings\PermissionKey;
 use App\Models\User;
+use App\Support\DisplayTimezone;
+use Illuminate\Support\Facades\Gate;
 
 /**
  * Construye el snapshot completo que alimenta tanto el render inicial de `/pos`
@@ -189,7 +191,7 @@ class PosBootstrapBuilder
             'exchange_rate' => $rate !== null ? [
                 'rate' => (string) $rate->rate,
                 'effective_at' => $rate->effective_at->toIso8601String(),
-                'date' => $rate->effective_at->toDateString(),
+                'date' => $rate->effective_at->copy()->setTimezone(DisplayTimezone::CARACAS)->toDateString(),
             ] : null,
             'products' => $catalog,
             'payment_methods' => $paymentMethods,
@@ -197,6 +199,7 @@ class PosBootstrapBuilder
             'permissions' => [
                 'can_sell_credit' => $user->hasPermission(PermissionKey::SalesCreditSell->value),
                 'can_override_credit' => $user->hasPermission(PermissionKey::SalesCreditOverride->value),
+                'can_manage_rates' => Gate::forUser($user)->allows('create', ExchangeRate::class),
             ],
             'cash_session' => $sessionPayload,
             'session_sales' => $sessionSales,

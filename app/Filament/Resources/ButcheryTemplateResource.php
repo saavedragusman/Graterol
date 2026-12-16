@@ -88,6 +88,7 @@ class ButcheryTemplateResource extends Resource
                                 ->pluck('name', 'id')
                                 ->all())
                             ->searchable()
+                            ->distinct()
                             ->required(),
                         TextInput::make('expected_yield_percent')
                             ->label('% estándar')

@@ -31,6 +31,7 @@ class CreateProduct extends CreateRecord
             filled($data['price_currency'] ?? null) ? (string) $data['price_currency'] : null,
             filled($data['plu_code'] ?? null) ? (string) $data['plu_code'] : null,
             filled($data['image_path'] ?? null) ? (string) $data['image_path'] : null,
+            is_int(auth()->id()) ? auth()->id() : null,
         );
     }
 

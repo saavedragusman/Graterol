@@ -38,7 +38,10 @@ export type IconName =
     | 'building-library'
     | 'arrow-left-right'
     | 'bolt'
-    | 'download';
+    | 'download'
+    | 'bell'
+    | 'volume-2'
+    | 'volume-x';
 
 const paths: Record<IconName, string[]> = {
     'arrow-left': ['M19 12H5', 'M11 18l-6-6 6-6'],
@@ -95,6 +98,20 @@ const paths: Record<IconName, string[]> = {
     'arrow-left-right': ['M4 7h16', 'M4 7l4-4', 'M20 17H4', 'M20 17l-4 4'],
     bolt: ['M13 2 3 14h9l-1 8 10-12h-9z'],
     download: ['M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4', 'M7 10l5 5 5-5', 'M12 15V3'],
+    bell: [
+        'M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9',
+        'M10.3 21a1.94 1.94 0 0 0 3.4 0',
+    ],
+    'volume-2': [
+        'M11 5 6 9H2v6h4l5 4z',
+        'M15.54 8.46a5 5 0 0 1 0 7.07',
+        'M19.07 4.93a10 10 0 0 1 0 14.14',
+    ],
+    'volume-x': [
+        'M11 5 6 9H2v6h4l5 4z',
+        'M22 9l-6 6',
+        'M16 9l6 6',
+    ],
 };
 
 const props = withDefaults(defineProps<{ name: IconName; size?: number }>(), { size: 22 });

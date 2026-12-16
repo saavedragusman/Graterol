@@ -33,14 +33,13 @@ class CountableBatchPicker extends Field
      */
     public function getBatches(): Collection
     {
-        return app(StockBalance::class)->activeBatches()
+        return app(StockBalance::class)->countableBatches()
             ->map(fn (Batch $batch): array => [
                 'id' => (int) $batch->getKey(),
                 'code' => (string) $batch->code,
                 'product' => (string) data_get($batch, 'product.name', 'Sin producto'),
-                'balance' => EsVeNumberFormatter::format(
+                'balance' => EsVeNumberFormatter::formatKg(
                     (string) (new Number((string) $batch->getAttribute('balance')))->round(3),
-                    3,
                 ),
             ])
             ->values();

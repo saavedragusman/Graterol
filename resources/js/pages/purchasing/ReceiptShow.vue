@@ -100,41 +100,47 @@ function confirm(): void {
         <form class="flex flex-1 flex-col" @submit.prevent="confirm">
             <main
                 :class="[
-                    'mx-auto flex w-full max-w-xl flex-1 flex-col gap-3 px-4 pt-3.5 tabular-nums',
+                    'mx-auto flex w-full max-w-xl flex-1 flex-col gap-3 px-4 pt-3.5 tabular-nums md:max-w-3xl lg:max-w-4xl',
                     generalError ? 'pb-48' : 'pb-32',
                 ]"
             >
-                <section v-for="(line, index) in purchase.lines" :key="line.id" class="rounded-[20px] bg-surface py-2">
+                <section
+                    v-for="(line, index) in purchase.lines"
+                    :key="line.id"
+                    class="rounded-[20px] bg-surface py-2 [contain-intrinsic-size:auto_188px] [content-visibility:auto]"
+                >
                     <ListRow
                         icon="package"
                         tone="brand"
                         :title="line.product.name"
                         :subtitle="`Facturado: ${formatKg(line.invoiced_weight_kg)} kg`"
                     />
-                    <div class="flex items-start gap-3 px-4 pb-2 pt-1">
+                    <div
+                        :class="[
+                            'grid grid-cols-1 gap-3 px-4 pb-2 pt-1 sm:grid-cols-2',
+                            line.invoiced_pieces !== null ? 'md:grid-cols-3' : 'md:grid-cols-2',
+                        ]"
+                    >
                         <AppInput
                             v-model="weighed[line.id].received_weight_kg"
-                            class="flex-1"
                             label="Kg recibidos"
                             numeric
                             inputmode="decimal"
-                            placeholder="0,000"
+                            enterkeyhint="next"
+                            placeholder="0,00"
                             :error="errors[`lines.${index}.received_weight_kg`]"
                         />
                         <AppInput
                             v-if="line.invoiced_pieces !== null"
                             v-model="weighed[line.id].received_pieces"
-                            class="w-28"
                             label="Piezas"
-                            type="number"
+                            type="text"
                             numeric
                             inputmode="numeric"
-                            step="1"
-                            min="0"
+                            pattern="[0-9]*"
+                            enterkeyhint="next"
                             :error="errors[`lines.${index}.received_pieces`]"
                         />
-                    </div>
-                    <div class="px-4 pb-2">
                         <AppInput
                             v-model="weighed[line.id].expires_on"
                             label="Vence (opcional)"
@@ -149,7 +155,7 @@ function confirm(): void {
                 <template v-if="generalError" #notice>
                     <AppNotice tone="error">{{ generalError }}</AppNotice>
                 </template>
-                <AppButton type="submit" variant="accent" size="lg" :disabled="!allWeighed || submitting" @click="confirm">
+                <AppButton type="submit" variant="accent" size="lg" :disabled="!allWeighed || submitting">
                     {{ submitting ? 'Confirmando…' : 'Confirmar recepción' }}
                 </AppButton>
             </StickyActionBar>

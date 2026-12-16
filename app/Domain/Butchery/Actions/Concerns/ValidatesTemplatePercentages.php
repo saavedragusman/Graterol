@@ -20,9 +20,16 @@ trait ValidatesTemplatePercentages
      */
     private function assertLinesSumTo100(string $expectedShrinkagePercent, array $lines): void
     {
+        $seenCuts = [];
         $sum = new Number($expectedShrinkagePercent);
 
         foreach ($lines as $line) {
+            $cutId = (int) $line['cut_product_id'];
+            if (isset($seenCuts[$cutId])) {
+                throw new InvalidArgumentException('No se puede repetir el mismo corte en la plantilla.');
+            }
+            $seenCuts[$cutId] = true;
+
             $sum = $sum->add(new Number($line['expected_yield_percent']));
         }
 

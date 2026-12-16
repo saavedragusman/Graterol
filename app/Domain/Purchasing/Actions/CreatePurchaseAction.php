@@ -6,11 +6,17 @@ namespace App\Domain\Purchasing\Actions;
 
 use App\Domain\Purchasing\Actions\Concerns\ValidatesPurchasableProducts;
 use App\Domain\Purchasing\Models\Purchase;
+use App\Domain\Settings\Actions\DispatchOperationalNotificationAction;
 use App\Domain\Settings\CompanySettings;
 use App\Domain\Settings\Models\ExchangeRate;
+use App\Domain\Settings\PermissionKey;
+use App\Jobs\SendPendingReceiptPushJob;
+use App\Notifications\OperationalAlertNotification;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use RuntimeException;
+use Throwable;
 
 /**
  * BR-02/BR-07/DEC-01: crea la compra en borrador (oficina), con la tasa BCV
@@ -47,6 +53,14 @@ class CreatePurchaseAction
         $this->assertPurchasableProducts($lines);
 
         return DB::transaction(function () use ($supplierId, $invoiceNumber, $invoiceDate, $lines, $freightAmount, $otherCostsAmount, $otherCostsNote, $currency, $createdBy, $rate) {
+            $duplicate = Purchase::where('supplier_id', $supplierId)
+                ->where('supplier_invoice_number', $invoiceNumber)
+                ->exists();
+
+            if ($duplicate) {
+                throw new RuntimeException('Ya existe una compra con ese número de factura para este proveedor.');
+            }
+
             $purchase = Purchase::create([
                 'supplier_id' => $supplierId,
                 'supplier_invoice_number' => $invoiceNumber,
@@ -68,6 +82,36 @@ class CreatePurchaseAction
                     'line_amount' => $line['line_amount'],
                 ]);
             }
+
+            SendPendingReceiptPushJob::dispatch($purchase->id)->afterCommit();
+
+            $purchaseId = $purchase->id;
+            $invoiceNumber = $purchase->supplier_invoice_number;
+            $linesCount = count($lines);
+            DB::afterCommit(static function () use ($purchaseId, $invoiceNumber, $linesCount): void {
+                // DEC-NOTIF-03: la notificación es best-effort y no puede tumbar la compra ya creada.
+                try {
+                    // `purchases.supplier_id` es NOT NULL con FK, así que `?->supplier` nunca es
+                    // null cuando la compra existe; Larastan (nivel 6) rechaza el nullsafe extra.
+                    $supplierName = Purchase::with('supplier')->find($purchaseId)?->supplier->name ?? 'Proveedor';
+                    $linesLabel = $linesCount === 1 ? '1 línea' : "{$linesCount} líneas";
+
+                    app(DispatchOperationalNotificationAction::class)->execute(
+                        [PermissionKey::PurchasingReceive],
+                        new OperationalAlertNotification(
+                            title: 'Nueva recepción pendiente',
+                            body: "{$supplierName} · Factura {$invoiceNumber} ({$linesLabel})",
+                            url: "/purchasing/receipts/{$purchaseId}",
+                            tone: 'info',
+                            category: 'pending_receipt',
+                            dedupeKey: "pending-receipt:{$purchaseId}",
+                            actionLabel: 'Ir a recibir',
+                        ),
+                    );
+                } catch (Throwable $e) {
+                    Log::warning("No se pudo notificar la nueva recepción pendiente de la compra {$purchaseId}: {$e->getMessage()}");
+                }
+            });
 
             return $purchase->load('lines');
         });

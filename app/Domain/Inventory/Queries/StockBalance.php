@@ -138,6 +138,30 @@ class StockBalance
     }
 
     /**
+     * Lotes contables (saldo ≠ 0: activos positivos y lotes con saldo negativo por BR-17)
+     * para sesiones de conteo físico, excluyendo únicamente lotes agotados en 0,000 kg.
+     *
+     * @return Collection<int, Batch>
+     */
+    public function countableBatches(): Collection
+    {
+        $balances = InventoryMovement::query()
+            ->selectRaw('batch_id, SUM(quantity) as balance')
+            ->groupBy('batch_id');
+
+        return Batch::query()
+            ->joinSub($balances, 'balances', 'balances.batch_id', '=', 'batches.id')
+            ->where('balances.balance', '!=', 0)
+            ->select('batches.*', 'balances.balance')
+            ->with('product')
+            ->orderBy('batches.id')
+            ->get()
+            ->each(
+                fn (Batch $batch) => $batch->setAttribute('balance', $this->normalize($batch->getAttribute('balance')))
+            );
+    }
+
+    /**
      * Lotes con saldo y valor calculados en una sola consulta agregada sobre el
      * kardex (sin N+1). Une cada lote con sus totales como `balances`:
      * `balances.balance` = Σ quantity y `balances.value_adjustment` = Σ del monto

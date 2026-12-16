@@ -50,7 +50,7 @@ it('computes the four KPI with exact values [BR-14][BR-17]', function () {
         // Solo C (25/11): B ya venció y D vence el 27/11 (fuera de 3 días).
         ->assertSeeInOrder(['Vencen en 3 días', '1'])
         // 2,500 + 1,000 de noviembre en Caracas; el sobrante (+4) y octubre quedan fuera.
-        ->assertSeeInOrder(['Mermas del mes', '3,500 kg']);
+        ->assertSeeInOrder(['Mermas del mes', '3,50 kg']);
 });
 
 it('reads the expiry alert days from settings [DEC-09]', function () {
@@ -88,16 +88,16 @@ it('lists active and negative lots with their columns and hides the empty ones [
         ->assertTableColumnFormattedStateSet('code', 'L-0001', $lots['a'])
         ->assertTableColumnStateSet('product.name', 'Pollo entero', $lots['a'])
         ->assertTableColumnFormattedStateSet('product.product_type', 'Materia prima', $lots['a'])
-        ->assertTableColumnFormattedStateSet('balance', '234,500', $lots['a'])
+        ->assertTableColumnFormattedStateSet('balance', '234,50', $lots['a'])
         ->assertTableColumnFormattedStateSet('unit_cost', 'Bs 0,95', $lots['a'])
         ->assertTableColumnFormattedStateSet('expires_at', 'Sin fecha', $lots['a'])
-        ->assertTableColumnFormattedStateSet('balance', '10,000', $lots['b'])
+        ->assertTableColumnFormattedStateSet('balance', '10,00', $lots['b'])
         ->assertTableColumnFormattedStateSet('unit_cost', '$ 4,00', $lots['b'])
         ->assertTableColumnFormattedStateSet('lot_value', '$ 40,00', $lots['b'])
         // La fecha se muestra tal cual (UTC), sin pasar al día anterior en Caracas.
         ->assertTableColumnFormattedStateSet('expires_at', '20/11/2026', $lots['b'])
         ->assertTableColumnFormattedStateSet('expires_at', '25/11/2026', $lots['c'])
-        ->assertTableColumnFormattedStateSet('balance', '-1,000', $lots['e'])
+        ->assertTableColumnFormattedStateSet('balance', '-1,00', $lots['e'])
         ->assertTableColumnFormattedStateSet('lot_value', 'Bs -5,00', $lots['e']);
 });
 
@@ -152,7 +152,7 @@ it('shows the empty state when there are no lots with stock [BR-14]', function (
         ->assertSee('Sin lotes con existencias')
         ->assertSeeInOrder(['Lotes activos', '0'])
         ->assertSeeInOrder(['Valorizado al costo', '$ 0,00'])
-        ->assertSeeInOrder(['Mermas del mes', '0,000 kg']);
+        ->assertSeeInOrder(['Mermas del mes', '0,00 kg']);
 });
 
 it('loads the table balances in a single aggregate query without N+1 [BR-14]', function () {

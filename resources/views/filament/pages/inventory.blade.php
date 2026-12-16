@@ -8,7 +8,7 @@
 
     @if (($negative = $this->negativeBatchCount()) > 0)
         <div role="status" class="rounded-2xl bg-warning-soft px-4 py-3 text-sm font-semibold text-warning dark:bg-amber-950/50 dark:text-amber-200 dark:ring-1 dark:ring-amber-500/30">
-            {{ $negative === 1 ? '1 lote tiene saldo negativo' : "{$negative} lotes tienen saldo negativo" }}: ajuste pendiente. Se resuelve con un conteo o una merma.
+            {{ $negative === 1 ? '1 lote tiene saldo negativo' : "{$negative} lotes tienen saldo negativo" }}: ajuste pendiente. Se resuelve con un conteo físico.
         </div>
     @endif
 

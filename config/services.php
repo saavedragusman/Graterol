@@ -40,4 +40,11 @@ return [
         'rate_url' => env('BCV_RATE_URL', 'https://ve.dolarapi.com/v1/dolares/oficial'),
     ],
 
+    // Notificaciones Web Push (VAPID, sin servicios externos; C7/C8).
+    'webpush' => [
+        'vapid_subject' => env('WEBPUSH_VAPID_SUBJECT', env('APP_URL', 'mailto:admin@localhost')),
+        'vapid_public_key' => env('WEBPUSH_VAPID_PUBLIC_KEY'),
+        'vapid_private_key' => env('WEBPUSH_VAPID_PRIVATE_KEY'),
+    ],
+
 ];

@@ -64,6 +64,8 @@ class ViewInventoryCount extends ViewRecord implements HasTable
                 ->color('accent')
                 ->visible(fn (): bool => $this->isDraft())
                 ->authorize(fn (): bool => Gate::allows('confirm', $this->count()))
+                ->disabled(fn (): bool => $this->hasUnweighedLines())
+                ->tooltip(fn (): ?string => $this->hasUnweighedLines() ? 'Pese todos los lotes antes de confirmar el conteo.' : null)
                 ->requiresConfirmation()
                 ->modalHeading('Confirmar conteo')
                 ->modalDescription(fn (): string => $this->confirmationSummary())
@@ -215,10 +217,15 @@ class ViewInventoryCount extends ViewRecord implements HasTable
         return $this->count()->status === 'draft';
     }
 
+    private function hasUnweighedLines(): bool
+    {
+        return $this->count()->lines()->whereNull('difference_kg')->exists();
+    }
+
     /** Kg con 3 decimales y formato es-VE. */
     private function kg(string $value): string
     {
-        return EsVeNumberFormatter::format((string) (new Number($value))->round(3), 3);
+        return EsVeNumberFormatter::formatKg((string) (new Number($value))->round(3));
     }
 
     private function differenceSign(InventoryCountLine $line): ?int
