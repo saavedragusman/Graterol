@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import NotificationsBell from '@/components/NotificationsBell.vue';
@@ -264,5 +266,56 @@ describe('NotificationsBell', () => {
         wrapper.unmount();
         await vi.advanceTimersByTimeAsync(30_000);
         expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('hoja de notificaciones en escritorio/tablet [S2]', () => {
+    beforeEach(() => {
+        window.localStorage.clear();
+        vi.restoreAllMocks();
+        vi.unstubAllGlobals();
+        vi.useRealTimers();
+    });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+        vi.unstubAllGlobals();
+    });
+
+    async function openNotificationsSheet(): Promise<ReturnType<typeof mount>> {
+        vi.stubGlobal(
+            'fetch',
+            vi.fn().mockResolvedValue(new Response(JSON.stringify({ unread_count: 0, items: [] }), { status: 200 })),
+        );
+
+        const wrapper = mount(NotificationsBell, { props: { online: true, pollMs: 0 } });
+        await flushPromises();
+        await wrapper.get('[data-testid="notifications-bell"]').trigger('click');
+        await flushPromises();
+
+        return wrapper;
+    }
+
+    it('acota la hoja en escritorio/tablet y la deja a ancho completo en móvil', async () => {
+        const wrapper = await openNotificationsSheet();
+        const dialog = wrapper.get('dialog');
+
+        // Móvil: ancho completo. La utilidad `max-w-none` es la que vence al ancho por defecto
+        // que el navegador aplica a <dialog>; antes vivía en el CSS sin capa del componente.
+        expect(dialog.classes()).toEqual(expect.arrayContaining(['w-full', 'max-w-none']));
+
+        // Escritorio/tablet (≥768 px): panel acotado (32rem) en el centro, nunca ancho completo.
+        expect(dialog.classes()).toEqual(expect.arrayContaining(['md:max-w-lg']));
+
+        wrapper.unmount();
+    });
+
+    it('no fija el ancho de la hoja con CSS sin capa, que anularía el tope de escritorio', async () => {
+        const source = readFileSync(resolve(process.cwd(), 'resources/js/components/BottomSheet.vue'), 'utf8');
+        const style = source.slice(source.indexOf('<style'), source.lastIndexOf('</style>'));
+
+        // El CSS de un SFC no entra en `@layer` y por eso gana a cualquier utilidad de Tailwind:
+        // un `max-width` ahí dejaría la hoja a ancho completo en escritorio (el fallo de S2).
+        expect(style).not.toMatch(/max-width\s*:/);
     });
 });

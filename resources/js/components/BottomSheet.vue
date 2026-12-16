@@ -176,7 +176,9 @@ onBeforeUnmount(() => {
         :aria-labelledby="title ? titleId : undefined"
         :aria-label="title ? undefined : closeLabel"
         :class="[
-            'bottom-sheet-dialog max-h-[92dvh] w-full rounded-t-[28px] bg-surface text-ink shadow-xl md:rounded-[28px]',
+            // S2: en móvil la hoja ocupa el ancho completo (`max-w-none` vence al ancho que el navegador
+            // le da a <dialog>); en escritorio/tablet `widthClass` la acota a un panel centrado.
+            'bottom-sheet-dialog max-h-[92dvh] w-full max-w-none rounded-t-[28px] bg-surface text-ink shadow-xl md:rounded-[28px]',
             widthClass,
         ]"
         @cancel="onCancel"
@@ -235,11 +237,13 @@ onBeforeUnmount(() => {
 </template>
 
 <style>
+/* S2: sin `max-width` aquí. Este CSS no vive en una `@layer`, así que anularía el tope de
+   escritorio (`md:max-w-lg` / `md:max-w-2xl`) que define la plantilla y la hoja quedaría a
+   ancho completo en el centro. El ancho lo resuelven los utilitarios del <dialog>. */
 dialog.bottom-sheet-dialog {
     padding: 0;
     border: 0;
     margin: auto 0 0 0;
-    max-width: none;
     max-height: 92dvh;
 }
 

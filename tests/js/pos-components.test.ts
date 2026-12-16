@@ -150,6 +150,22 @@ describe('BottomSheet', () => {
         }
     });
 
+    it('acota la hoja en escritorio/tablet con el tope del breakpoint md y lo amplía con maxWidth="lg" [S2]', async () => {
+        const normal = mount(BottomSheet, { props: { open: true, title: 'Notificaciones' } });
+        await normal.vm.$nextTick();
+
+        const normalDialog = normal.get('dialog');
+        expect(normalDialog.classes()).toEqual(expect.arrayContaining(['w-full', 'max-w-none', 'md:max-w-lg']));
+
+        const wide = mount(BottomSheet, { props: { open: true, title: 'Detalle de venta', maxWidth: 'lg' } });
+        await wide.vm.$nextTick();
+
+        expect(wide.get('dialog').classes()).toEqual(expect.arrayContaining(['max-w-none', 'md:max-w-2xl']));
+
+        normal.unmount();
+        wide.unmount();
+    });
+
     it('cierra al hacer clic en el backdrop (fallback Safari), disparar cancel/Escape o pulsar cerrar [C1]', async () => {
         const wrapper = mount(BottomSheet, { props: { open: true, title: 'Detalle' } });
         await wrapper.vm.$nextTick();

@@ -74,6 +74,21 @@ class DispatchOperationalNotificationAction
             ->update(['read_at' => now()]);
     }
 
+    /**
+     * S1: retira del buzón el aviso cuya tarea ya no existe (recepción confirmada o borrador eliminado).
+     *
+     * No basta con marcarlo leído (DEC-NOTIF-03): ni la bandeja de la Oficina (Filament) ni la de la
+     * PWA filtran por `read_at`, así que la fila leída seguiría viéndose y su enlace ya responde 404,
+     * que es justo el clic que DEC-NOTIF-03 quería evitar. El hecho de negocio (la recepción) queda
+     * registrado en `purchases`, no en el aviso.
+     */
+    public function resolveByDedupeKey(string $dedupeKey): int
+    {
+        return DatabaseNotification::query()
+            ->where('data->dedupe_key', $dedupeKey)
+            ->delete();
+    }
+
     private function alreadyNotified(int $userId, string $dedupeKey, bool $onlyUnread): bool
     {
         $query = DatabaseNotification::query()
