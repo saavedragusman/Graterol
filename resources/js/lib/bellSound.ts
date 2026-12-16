@@ -1,12 +1,43 @@
 const STORAGE_KEY = 'erp_notif_sound_muted';
 
+type NotificationSoundListener = (muted: boolean) => void;
+
+/** Suscriptores vivos de la preferencia (los de esta pestaña y los que llegan por `storage`). */
+const listeners = new Set<NotificationSoundListener>();
+
+let storageListenerAttached = false;
+
+function parseStoredMute(rawValue: string | null): boolean {
+    return rawValue === '1';
+}
+
+function notifyListeners(muted: boolean): void {
+    // Se copia la lista: un suscriptor puede darse de baja desde su propio callback.
+    for (const listener of [...listeners]) {
+        try {
+            listener(muted);
+        } catch {
+            // Un consumidor roto no debe dejar sin aviso a los demás.
+        }
+    }
+}
+
+/** Otra pestaña cambió la preferencia: `storage` solo se emite fuera del documento que escribió. */
+function handleStorageEvent(event: StorageEvent): void {
+    if (event.key !== STORAGE_KEY) {
+        return;
+    }
+
+    notifyListeners(parseStoredMute(event.newValue));
+}
+
 export function isNotificationSoundMuted(): boolean {
     if (typeof window === 'undefined') {
         return false;
     }
 
     try {
-        return window.localStorage.getItem(STORAGE_KEY) === '1';
+        return parseStoredMute(window.localStorage.getItem(STORAGE_KEY));
     } catch {
         return false;
     }
@@ -22,6 +53,36 @@ export function setNotificationSoundMuted(muted: boolean): void {
     } catch {
         // Modos privados restrictivos pueden bloquear localStorage.
     }
+
+    // La pestaña que escribe no recibe su propio evento `storage`, así que se avisa aquí.
+    notifyListeners(muted);
+}
+
+/**
+ * Suscribe un consumidor a la preferencia de silencio. Devuelve la baja del suscriptor.
+ * No invoca al suscriptor al registrarse: el consumidor lee el estado inicial con
+ * `isNotificationSoundMuted()` y desde ahí escucha los cambios, también los de otra pestaña.
+ */
+export function subscribeNotificationSoundMuted(listener: NotificationSoundListener): () => void {
+    if (typeof window === 'undefined') {
+        return () => {};
+    }
+
+    listeners.add(listener);
+
+    if (! storageListenerAttached) {
+        window.addEventListener('storage', handleStorageEvent);
+        storageListenerAttached = true;
+    }
+
+    return () => {
+        listeners.delete(listener);
+
+        if (listeners.size === 0 && storageListenerAttached) {
+            window.removeEventListener('storage', handleStorageEvent);
+            storageListenerAttached = false;
+        }
+    };
 }
 
 /**

@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Domain\Settings\PermissionKey;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Vite;
 
 require_once __DIR__.'/Support/notificationTopbarHelpers.php';
 
@@ -55,4 +56,34 @@ it('keeps the accessible state and both icons of the notification sound toggle [
         ->and($button)->toContain('x-on:click="toggleMute()"')
         ->and($html)->toContain('x-show="!muted"')
         ->and($html)->toContain('x-show="muted"');
+});
+
+// S2 (B6): un solo dueño de la preferencia de silencio. El panel no puede importar módulos desde
+// Alpine, así que el entry de Vite publica el puente en window y el Blade deja de tocar localStorage.
+
+it('loads the shared preference entry from the office page [S2]', function () {
+    $html = notificationTopbarHtml(PermissionKey::PosSell);
+
+    expect($html)->toContain(Vite::asset('resources/js/filament/notification-sound-prefs.ts'));
+});
+
+it('consumes the shared bridge instead of reading localStorage itself [S2]', function () {
+    $blade = (string) file_get_contents(resource_path('views/filament/notification-sound-toggle.blade.php'));
+
+    expect($blade)->not->toContain('localStorage.getItem')
+        ->and($blade)->not->toContain('localStorage.setItem')
+        ->and($blade)->not->toContain('window.localStorage')
+        ->and($blade)->toContain('window.erpNotificationSoundPrefs')
+        ->and($blade)->toContain('resources/js/filament/notification-sound-prefs.ts');
+});
+
+// PRESERVE: la lógica del timbre (un solo hook de Livewire, observación del contador y limpieza).
+
+it('keeps the bell wiring while sharing the mute preference [PRESERVE]', function () {
+    $blade = (string) file_get_contents(resource_path('views/filament/notification-sound-toggle.blade.php'));
+
+    expect($blade)->toContain('__erpNotifHookRegistered')
+        ->and($blade)->toContain('checkUnreadIncrease()')
+        ->and($blade)->toContain('playBell()')
+        ->and($blade)->toContain('x-cloak');
 });

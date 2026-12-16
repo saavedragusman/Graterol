@@ -1,14 +1,23 @@
+{{-- S2 (B6): la preferencia de silencio tiene un solo dueño (resources/js/lib/bellSound.ts, con
+     lectura, escritura y evento `storage` para sincronizar pestañas). Alpine en línea no puede
+     importar módulos, así que este entry de Vite publica el puente en window y el componente lo
+     consume; el Blade ya no lee ni escribe localStorage. --}}
+@vite(['resources/js/filament/notification-sound-prefs.ts'])
 <div
     x-data="{
         muted: false,
         lastUnread: null,
         observer: null,
         audioCtx: null,
+        unsubscribeMuted: null,
+        prefsReadyListener: null,
         init() {
-            try {
-                this.muted = window.localStorage.getItem('erp_notif_sound_muted') === '1';
-            } catch {
-                this.muted = false;
+            // El entry de Vite se sirve como módulo (diferido): puede ejecutarse antes o después
+            // que Alpine. Se engancha si ya está y, si no, se espera el aviso del puente.
+            this.attachPrefs();
+            if (this.unsubscribeMuted === null) {
+                this.prefsReadyListener = () => this.attachPrefs();
+                window.addEventListener('erp-notification-sound-prefs-ready', this.prefsReadyListener);
             }
 
             this.$nextTick(() => {
@@ -25,7 +34,29 @@
                 window.Livewire.hook('morphed', () => window.__erpNotifSound?.checkUnreadIncrease());
             }
         },
+        attachPrefs() {
+            const prefs = window.erpNotificationSoundPrefs;
+            if (!prefs || this.unsubscribeMuted !== null) return;
+
+            this.unsubscribeMuted = prefs.subscribe((muted) => {
+                this.muted = muted;
+            });
+            this.muted = prefs.muted();
+
+            if (this.prefsReadyListener) {
+                window.removeEventListener('erp-notification-sound-prefs-ready', this.prefsReadyListener);
+                this.prefsReadyListener = null;
+            }
+        },
         destroy() {
+            if (this.prefsReadyListener) {
+                window.removeEventListener('erp-notification-sound-prefs-ready', this.prefsReadyListener);
+                this.prefsReadyListener = null;
+            }
+            if (typeof this.unsubscribeMuted === 'function') {
+                this.unsubscribeMuted();
+                this.unsubscribeMuted = null;
+            }
             if (this.observer) {
                 this.observer.disconnect();
                 this.observer = null;
@@ -35,12 +66,11 @@
             }
         },
         toggleMute() {
-            this.muted = !this.muted;
-            try {
-                window.localStorage.setItem('erp_notif_sound_muted', this.muted ? '1' : '0');
-            } catch {
-                // Silencioso en modos privados restrictivos.
-            }
+            const prefs = window.erpNotificationSoundPrefs;
+            if (!prefs) return;
+
+            prefs.set(!this.muted);
+            this.muted = prefs.muted();
         },
         readUnreadCount() {
             const btn = document.querySelector('.fi-topbar-database-notifications-btn');
