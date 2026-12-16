@@ -32,6 +32,7 @@ use App\Domain\Settings\PermissionKey;
 use App\Jobs\CheckExpiredBatchesNotificationsJob;
 use App\Models\User;
 use App\Notifications\OperationalAlertNotification;
+use App\Support\DisplayTimezone;
 use App\Support\WebPush\WebPushSender;
 use Carbon\CarbonImmutable;
 use Database\Seeders\PaymentMethodSeeder;
@@ -516,4 +517,79 @@ it('creates the purchase even when the notification dispatch fails [BR-06]', fun
     expect(Purchase::whereKey($p->id)->exists())->toBeTrue()
         ->and($p->lines)->toHaveCount(1)
         ->and($receiver->notifications()->count())->toBe(0);
+});
+
+it('keeps the daily expiry check inside the Caracas calendar day at its scheduled hour [DEC-NOTIF-05]', function () {
+    $event = collect(app(Schedule::class)->events())
+        ->first(fn ($e) => $e->description === 'inventory-expired-batch-notifications');
+
+    expect($event)->not->toBeNull()
+        ->and($event->expression)->toBe('5 7 * * *')
+        ->and($event->timezone)->toBe(DisplayTimezone::CARACAS);
+
+    // Invariante: 07:05 Caracas = 11:05 UTC cae en el mismo día calendario en ambos husos,
+    // y es lo único que hace correcto el `now('UTC')` interno del job. Si alguien mueve la
+    // hora del evento o le quita la zona, este test cae antes de que el cálculo se rompa.
+    $scheduledRun = CarbonImmutable::parse('2026-12-15 07:05:00', DisplayTimezone::CARACAS);
+
+    expect($scheduledRun->setTimezone('UTC')->toDateString())->toBe($scheduledRun->toDateString());
+});
+
+it('does not report a batch expiring today as expired when running at the scheduled hour [BR-14][DEC-NOTIF-05]', function () {
+    $invUser = makeNotifUser([PermissionKey::InventoryView]);
+
+    $product = Product::create([
+        'name' => 'Chorizo artesanal',
+        'plu_code' => '00301',
+        'product_type' => ProductType::Resale,
+        'unit' => Unit::Kilogram,
+        'product_category' => ProductCategory::Charcuteria,
+        'tax_rate' => '0.00',
+        'is_tax_exempt' => true,
+        'active' => true,
+    ]);
+
+    // Corrida real del cron: 07:05 America/Caracas = 11:05 UTC, mismo día calendario en ambos husos.
+    $this->travelTo(CarbonImmutable::parse('2026-12-15 07:05:00', DisplayTimezone::CARACAS));
+
+    $makeBatch = static function (string $code, string $expiresAt, int $sourceId) use ($product, $invUser): Batch {
+        $batch = Batch::create([
+            'code' => $code,
+            'product_id' => $product->id,
+            'source_type' => 'purchase_line',
+            'source_id' => $sourceId,
+            'unit' => 'kg',
+            'unit_cost' => '3.0000',
+            'total_cost' => '30.00',
+            'currency' => 'USD',
+            'received_at' => now()->subDays(5),
+            'expires_at' => $expiresAt,
+        ]);
+
+        InventoryMovement::create([
+            'batch_id' => $batch->id,
+            'quantity' => '10.000',
+            'type' => MovementType::PurchaseIn->value,
+            'unit_cost' => '3.0000',
+            'total_cost' => '30.00',
+            'user_id' => $invUser->id,
+            'reference_type' => 'purchase',
+            'reference_id' => $sourceId,
+            'reason' => 'Stock',
+            'occurred_at' => now(),
+        ]);
+
+        return $batch;
+    };
+
+    // Vence hoy en Caracas: sigue siendo vendible (FEFO lo descarta recién al día siguiente).
+    $expiresToday = $makeBatch('L-HOY-1', '2026-12-15 00:00:00', 30);
+    $expiredYesterday = $makeBatch('L-AYER-1', '2026-12-14 00:00:00', 31);
+
+    CheckExpiredBatchesNotificationsJob::dispatchSync();
+
+    $keys = $invUser->notifications()->pluck('data')->map(fn ($d) => $d['dedupe_key'])->all();
+
+    expect($keys)->toContain("batch-expired:{$expiredYesterday->id}")
+        ->not->toContain("batch-expired:{$expiresToday->id}");
 });

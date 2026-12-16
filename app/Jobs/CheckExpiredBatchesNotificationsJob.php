@@ -21,6 +21,14 @@ use Illuminate\Foundation\Queue\Queueable;
  * Los lotes por vencer no generan notificación: el panel ya los lista en
  * `DashboardSummaryQuery::expiryAlerts()` junto con los vencidos (M4), y el aviso
  * repetido quedó fuera de alcance hasta definir su cadencia (DEC-NOTIF-05).
+ *
+ * Invariante del calendario: `config('app.timezone')` y la sesión de PostgreSQL están en
+ * UTC, y la corrida programada es a las 07:05 `America/Caracas` (11:05 UTC), el único
+ * horario en que la fecha UTC coincide con la de Caracas. Por eso comparar contra
+ * `now('UTC')` da el día correcto **solo** en esa corrida. Entre las 20:00 y las 24:00
+ * de Caracas la fecha UTC ya avanzó un día: este cálculo no debe reutilizarse en
+ * superficies on-demand (dashboard, reporte valorizado, página de Inventario), que sí
+ * necesitan `now(DisplayTimezone::CARACAS)`.
  */
 class CheckExpiredBatchesNotificationsJob implements ShouldQueue
 {
