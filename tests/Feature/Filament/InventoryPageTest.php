@@ -113,6 +113,21 @@ it('marks expired, expiring and negative lots with their badges [DEC-09][BR-17]'
         ->assertTableColumnStateSet('status', null, $lots['a']);
 });
 
+it('keeps a lot expiring today as expiring during the 20:00-24:00 Caracas window [DEC-09]', function () {
+    // 21:00 del 23/11 en Caracas = 01:00 UTC del 24/11.
+    Carbon::setTestNow('2026-11-24 01:00:00');
+    invScreenUser('administrador');
+    $lots = invScreenScenario();
+    $expiringToday = invScreenLot('L-0007', 'Chorizo', \App\Domain\Catalog\ProductType::Resale, '1.000', '7.00', '7.0000', '2026-11-23 00:00:00');
+
+    Livewire::test(Inventory::class)
+        ->assertTableColumnStateSet('status', ['Por vencer'], $expiringToday)
+        ->assertTableColumnStateSet('status', ['Vencido'], $lots['b'])
+        ->assertSee('Vence hoy')
+        ->assertSee('Venció hace 3 días')
+        ->assertSee('Vence en 2 días');
+});
+
 it('filters the lots with the tabs [BR-04][DEC-09]', function (string $tab, array $visible, array $hidden) {
     invScreenUser('administrador');
     $lots = invScreenScenario();

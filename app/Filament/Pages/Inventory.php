@@ -449,7 +449,7 @@ class Inventory extends Page implements HasTable
         return $raw === null ? null : CarbonImmutable::parse((string) $raw, 'UTC')->startOfDay();
     }
 
-    /** `expired` (antes de hoy), `expiring` (hoy hasta N días) o null; en UTC (DEC-09 A). */
+    /** `expired` (antes de hoy), `expiring` (hoy hasta N días) o null; «hoy» = día de Caracas (`todayUtc()`, DEC-09 A). */
     private function expiryState(Batch $batch): ?string
     {
         $date = $this->expiryDate($batch);
@@ -458,7 +458,7 @@ class Inventory extends Page implements HasTable
             return null;
         }
 
-        $today = CarbonImmutable::now('UTC')->startOfDay();
+        $today = app(StockBalance::class)->todayUtc();
 
         if ($date->lt($today)) {
             return 'expired';
@@ -467,7 +467,7 @@ class Inventory extends Page implements HasTable
         return $date->lte($today->addDays($this->alertDays())) ? 'expiring' : null;
     }
 
-    /** Días restantes o transcurridos frente a hoy en UTC, como apoyo visual bajo la fecha. */
+    /** Días restantes o transcurridos frente a hoy (día de Caracas, `todayUtc()`), como apoyo visual bajo la fecha. */
     private function expiryDescription(Batch $batch): ?string
     {
         $date = $this->expiryDate($batch);
@@ -476,7 +476,7 @@ class Inventory extends Page implements HasTable
             return null;
         }
 
-        $today = CarbonImmutable::now('UTC')->startOfDay();
+        $today = app(StockBalance::class)->todayUtc();
         $days = (int) (($date->timestamp - $today->timestamp) / 86400);
 
         return match (true) {
