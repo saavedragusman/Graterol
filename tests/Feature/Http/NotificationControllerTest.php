@@ -121,6 +121,12 @@ it('marks individual notification read, blocks foreign notification ids with 404
     expect($bob->fresh()->unreadNotifications()->count())->toBe(1);
 });
 
+it('returns 404 for a non-uuid notification id instead of a database error', function () {
+    $alice = createNotificationTestUser(PermissionKey::PurchasingReceive);
+
+    $this->actingAs($alice)->postJson('/notifications/1/read')->assertNotFound();
+});
+
 it('enables databaseNotifications on Filament admin panel and renders the sound toggle', function () {
     expect(filament()->getPanel('admin')->hasDatabaseNotifications())->toBeTrue();
 
