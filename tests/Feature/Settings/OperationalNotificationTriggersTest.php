@@ -29,7 +29,7 @@ use App\Domain\Settings\Models\PaymentMethod;
 use App\Domain\Settings\Models\Permission;
 use App\Domain\Settings\Models\Role;
 use App\Domain\Settings\PermissionKey;
-use App\Jobs\CheckExpiredBatchesNotificationsJob;
+use App\Jobs\CheckBatchExpiryNotificationsJob;
 use App\Models\User;
 use App\Notifications\OperationalAlertNotification;
 use App\Support\DisplayTimezone;
@@ -317,7 +317,7 @@ it('notifies sales.view on offline sync discrepancy and skips duplicate retries 
         ->and($supervisor->fresh()->notifications()->count())->toBe(1);
 });
 
-it('notifies inventory.view for expired batches only and schedules the daily job [BR-14][DEC-NOTIF-04][DEC-NOTIF-05]', function () {
+it('notifies inventory.view once per expired and expiring batch and schedules the daily job [BR-14][DEC-NOTIF-04][DEC-NOTIF-05]', function () {
     $invUser = makeNotifUser([PermissionKey::InventoryView]);
 
     $product = Product::create([
@@ -386,22 +386,24 @@ it('notifies inventory.view for expired batches only and schedules the daily job
     }
     expect($zeroBalance->id)->toBeInt();
 
-    CheckExpiredBatchesNotificationsJob::dispatchSync();
+    CheckBatchExpiryNotificationsJob::dispatchSync();
 
-    // DEC-NOTIF-05: solo el lote ya vencido notifica; el que aún no vence queda
-    // en la bandeja de alertas del dashboard y no genera fila en el buzón.
-    expect($invUser->notifications()->count())->toBe(1);
+    // DEC-NOTIF-05: el lote ya vencido notifica con dedupe permanente; el que está
+    // dentro del umbral (3 días por defecto) notifica una sola vez al entrar en él;
+    // el de saldo cero nunca notifica.
+    expect($invUser->notifications()->count())->toBe(2);
     $keys = $invUser->notifications()->pluck('data')->map(fn ($d) => $d['dedupe_key'])->all();
     expect($keys)->toContain("batch-expired:{$expired->id}")
-        ->not->toContain("batch-expiring:{$expiring->id}");
+        ->toContain("batch-expiring:{$expiring->id}")
+        ->not->toContain("batch-expiring:{$zeroBalance->id}");
 
     // Segunda ejecución diaria (incluso si fueron marcadas como leídas) no duplica alertas.
     $invUser->unreadNotifications()->update(['read_at' => now()]);
-    CheckExpiredBatchesNotificationsJob::dispatchSync();
-    expect($invUser->fresh()->notifications()->count())->toBe(1);
+    CheckBatchExpiryNotificationsJob::dispatchSync();
+    expect($invUser->fresh()->notifications()->count())->toBe(2);
 
     $events = collect(app(Schedule::class)->events());
-    expect($events->contains(fn ($e) => $e->description === 'inventory-expired-batch-notifications'))->toBeTrue();
+    expect($events->contains(fn ($e) => $e->description === 'inventory-batch-expiry-notifications'))->toBeTrue();
 });
 
 it('keeps the sale synced and created when the notification dispatch fails [DEC-NOTIF-02]', function () {
@@ -521,7 +523,7 @@ it('creates the purchase even when the notification dispatch fails [BR-06]', fun
 
 it('keeps the daily expiry check inside the Caracas calendar day at its scheduled hour [DEC-NOTIF-05]', function () {
     $event = collect(app(Schedule::class)->events())
-        ->first(fn ($e) => $e->description === 'inventory-expired-batch-notifications');
+        ->first(fn ($e) => $e->description === 'inventory-batch-expiry-notifications');
 
     expect($event)->not->toBeNull()
         ->and($event->expression)->toBe('5 7 * * *')
@@ -586,10 +588,93 @@ it('does not report a batch expiring today as expired when running at the schedu
     $expiresToday = $makeBatch('L-HOY-1', '2026-12-15 00:00:00', 30);
     $expiredYesterday = $makeBatch('L-AYER-1', '2026-12-14 00:00:00', 31);
 
-    CheckExpiredBatchesNotificationsJob::dispatchSync();
+    CheckBatchExpiryNotificationsJob::dispatchSync();
 
     $keys = $invUser->notifications()->pluck('data')->map(fn ($d) => $d['dedupe_key'])->all();
 
     expect($keys)->toContain("batch-expired:{$expiredYesterday->id}")
         ->not->toContain("batch-expired:{$expiresToday->id}");
+});
+
+it('uses absolute expiry dates and notifies an expiring batch once at the threshold [BR-14][DEC-NOTIF-05][DEC-NOTIF-06]', function () {
+    $invUser = makeNotifUser([PermissionKey::InventoryView]);
+
+    $product = Product::create([
+        'name' => 'Chorizo artesanal',
+        'plu_code' => '00301',
+        'product_type' => ProductType::Resale,
+        'unit' => Unit::Kilogram,
+        'product_category' => ProductCategory::Charcuteria,
+        'tax_rate' => '0.00',
+        'is_tax_exempt' => true,
+        'active' => true,
+    ]);
+
+    $this->travelTo(CarbonImmutable::parse('2026-12-15 07:05:00', DisplayTimezone::CARACAS));
+
+    $makeBatch = static function (string $code, string $expiresAt, int $sourceId) use ($product, $invUser): Batch {
+        $batch = Batch::create([
+            'code' => $code,
+            'product_id' => $product->id,
+            'source_type' => 'purchase_line',
+            'source_id' => $sourceId,
+            'unit' => 'kg',
+            'unit_cost' => '3.0000',
+            'total_cost' => '30.00',
+            'currency' => 'USD',
+            'received_at' => now()->subDays(5),
+            'expires_at' => $expiresAt,
+        ]);
+
+        InventoryMovement::create([
+            'batch_id' => $batch->id,
+            'quantity' => '10.000',
+            'type' => MovementType::PurchaseIn->value,
+            'unit_cost' => '3.0000',
+            'total_cost' => '30.00',
+            'user_id' => $invUser->id,
+            'reference_type' => 'purchase',
+            'reference_id' => $sourceId,
+            'reason' => 'Stock',
+            'occurred_at' => now(),
+        ]);
+
+        return $batch;
+    };
+
+    $expired = $makeBatch('L-VENC-9', '2026-12-10 00:00:00', 40);
+    $expiring = $makeBatch('L-PROX-9', '2026-12-17 00:00:00', 41); // dentro del umbral (3 días)
+    $tooFar = $makeBatch('L-LEJOS-9', '2026-12-25 00:00:00', 42);   // fuera del umbral
+
+    $noBalance = Batch::create([
+        'code' => 'L-CERO-9',
+        'product_id' => $product->id,
+        'source_type' => 'purchase_line',
+        'source_id' => 43,
+        'unit' => 'kg',
+        'unit_cost' => '3.0000',
+        'total_cost' => '0.00',
+        'currency' => 'USD',
+        'received_at' => now()->subDays(5),
+        'expires_at' => '2026-12-16 00:00:00',
+    ]);
+
+    CheckBatchExpiryNotificationsJob::dispatchSync();
+
+    $rows = $invUser->notifications()->get();
+    expect($rows)->toHaveCount(2);
+
+    $byKey = $rows->keyBy(fn ($n) => $n->data['dedupe_key']);
+    expect($byKey->keys()->all())
+        ->toContain("batch-expired:{$expired->id}", "batch-expiring:{$expiring->id}")
+        ->not->toContain("batch-expiring:{$tooFar->id}")
+        ->not->toContain("batch-expiring:{$noBalance->id}");
+
+    expect($byKey["batch-expired:{$expired->id}"]->data['body'])->toContain('venció el 10/12/2026')
+        ->and($byKey["batch-expiring:{$expiring->id}"]->data['body'])->toContain('vence el 17/12/2026');
+
+    // Ni la lectura ni la corrida siguiente repiten el aviso: un aviso por lote en toda su vida.
+    $invUser->unreadNotifications()->update(['read_at' => now()]);
+    CheckBatchExpiryNotificationsJob::dispatchSync();
+    expect($invUser->fresh()->notifications()->count())->toBe(2);
 });

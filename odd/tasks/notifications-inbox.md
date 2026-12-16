@@ -25,6 +25,7 @@
 - **DEC-NOTIF-04 — Ejecución síncrona tras commit (Resuelta: A, 2026-12-15):** dado que `routes/console.php` corre sin worker de cola (`QUEUE_CONNECTION=database` en `.env.example`, sin servicio worker en `compose.yaml`), el despacho escribe en `notifications` de forma síncrona dentro de `DB::afterCommit(...)` y el chequeo diario de lotes vencidos/por vencer se programa con `dispatchSync()` a las `07:05` `America/Caracas`.
 - **DEC-NOTIF-05 — Se retira el aviso de «lotes por vencer» (Resuelta: A, 2026-12-15):** decisión literal del humano durante la revisión de `69e4852..d672ffa`: «saquemos por ahora la notificacion de lotes por vencer, luego vemos como hacemos eso, igual el admin tiene su aviso en el dashboard». `CheckExpiringBatchesNotificationsJob` pasa a `CheckExpiredBatchesNotificationsJob`: conserva un único loop de lotes **ya vencidos** (`batch-expired:{batch_id}`, dedupe permanente, correcto porque el hecho no caduca), deja de depender de `InventoryOverview::expiryAlertDays()` y no consulta `StockBalance::expiringWithin()`. El evento programado se renombra a `inventory-expired-batch-notifications`. El dashboard (`DashboardSummaryQuery::expiryAlerts()`) sigue mostrando vencidos y por vencer. Motivo del retiro: la deduplicación diaria de `batch-expiry` no estaba definida sin saturar el buzón de 20 ítems. Quedan abiertos para otra sesión: la cadencia del recordatorio por vencer y, opcionalmente, que el cuerpo del aviso de vencido use la fecha absoluta de vencimiento en vez de «venció hace N días» (el texto no se refresca porque la fila no se vuelve a escribir).
   - **Confirmación del criterio (mismo día, tras revisar los mecanismos de repetición):** el humano ratificó el retiro. Criterio que ordena el reparto de canales: la campanita lleva eventos con **instante natural** (compra creada, despiece cerrado con desvío, venta sincronizada, lote vencido); «por vencer» no es un evento sino un estado que empeora lento, y ya tiene tres superficies de consulta con umbral configurable (bandeja del dashboard, filtro y contador de la página de Inventario en `app/Filament/Pages/Inventory.php:283`, y `expiring_batches` del reporte valorizado). Los mecanismos de repetición evaluados y descartados para este momento fueron: refrescar la fila existente, una fila por día, y una única alerta con fecha absoluta.
+- **DEC-NOTIF-06 — Aviso de «por vencer» con una sola alerta y fechas absolutas (Resuelta el 2026-12-15, pedido literal: «explicame mejor el 7.4 si es posible con un ejemplo practico»):** el humano resolvió las dos decisiones de negocio de `DEC-NOTIF-05`. (1) Cadencia: **una sola** notificación por lote al entrar en el umbral configurable (`inventory.expiry_alert_days`), con `dedupe_key = batch-expiring:{batch_id}` y dedupe permanente (`dedupeOnlyUnread: false`); si el lote no se resuelve y vence, llega además el aviso de vencido (`batch-expired:{batch_id}`). (2) Cuerpo: **fecha absoluta** en ambos avisos — «vence el 20/12/2026» y «venció el 10/12/2026» — para que el texto no envejezca en una fila que no se reescribe. `CheckExpiredBatchesNotificationsJob` pasa a `CheckBatchExpiryNotificationsJob` y el evento del schedule a `inventory-batch-expiry-notifications`.
 
 ## 4. Diseño técnico
 
@@ -55,7 +56,8 @@
 | Recepción pendiente (`BR-06`) | `CreatePurchaseAction` (`DB::afterCommit`) | `PurchasingReceive` (`purchasing.receive`) | `pending-receipt:{purchase_id}` | `/purchasing/receipts/{id}` (auto-leída en `ReceivePurchaseAction` y `DeleteDraftPurchaseAction`) |
 | Desvío de merma (`BR-11`) | `CloseButcheryOrderAction` (`DB::afterCommit`) | `ButcheryProcess`, `ButcheryManageTemplates`, `ReportsView` | `butchery-deviation:{order_id}` | `/admin/butchery-orders/{id}` o `/admin/reportes/rendimiento` según permiso |
 | Discrepancia offline (`BR-26`/`BR-17`) | `SyncOfflineSalesAction` (`DB::afterCommit`, `!wasDuplicate`) | `SalesView` (`sales.view`) | `sale-discrepancy:{sale_id}` | `/admin/sales/{id}` |
-| Lote vencido (`BR-14`) | `CheckExpiredBatchesNotificationsJob` (`dispatchSync` diario `07:05` `America/Caracas`; lotes con saldo y `expires_at < todayUtc`) | `InventoryView` (`inventory.view`) | `batch-expired:{batch_id}` | `/admin/inventario` |
+| Lote vencido (`BR-14`) | `CheckBatchExpiryNotificationsJob` (`dispatchSync` diario `07:05` `America/Caracas`; lotes con saldo y `expires_at < todayUtc`) | `InventoryView` (`inventory.view`) | `batch-expired:{batch_id}` | `/admin/inventario` |
+| Lote por vencer (`BR-14`, `DEC-NOTIF-06`) | `CheckBatchExpiryNotificationsJob` (`dispatchSync` diario `07:05` `America/Caracas`; lotes con saldo dentro del umbral `expiry_alert_days`, incluido hoy) | `InventoryView` (`inventory.view`) | `batch-expiring:{batch_id}` | `/admin/inventario` |
 
 ### 4.3 Rutas y controlador PWA
 - **`app/Http/Controllers/Notifications/NotificationController.php`** (bajo middleware `auth`):
@@ -123,6 +125,7 @@
     Compuerta tras las correcciones: `./vendor/bin/sail artisan test --compact` **823/823 passed** (5.319 aserciones); Pint y Larastan en 0. Ningún commit usó GGA (`--no-verify`) por la deuda de configuración descrita arriba.
   - Compuerta tras el recorte: `./vendor/bin/sail artisan test --compact` **821/821 passed** (5.313 aserciones, 159 s); `./vendor/bin/sail pint --test` **passed**; `./vendor/bin/sail composer types:check` **0 errores**. `pnpm test` / `pnpm build` no se repitieron porque el recorte no toca JS ni TS.
   - **Compuerta GGA no ejecutada en este commit (deuda declarada):** el hook `.git/hooks/pre-commit` llama `gga run || exit 1` y falla por configuración, no por el diff: `.gga:25` define `PROVIDER="openrouter:deepseek/deepseek-v4.1-flash-1017"` y GGA v2.10.1 responde `Unknown provider` (los prefijos válidos son `claude`, `gemini`, `codex`, `opencode`, `cursor[:modelo]`, `kilo`, `kiro`, `ollama:<modelo>`, `lmstudio`, `github:<modelo>`, `minimax`). Por decisión del humano (2026-12-15) el commit se creó con `--no-verify`. Deuda: corregir el provider en `.gga` y volver a pasar GGA sobre los commits de la rama antes de publicarla.
+- **Ajuste DEC-NOTIF-06 (2026-12-15):** `CheckBatchExpiryNotificationsJob` con los dos loops (vencido y por vencer), fechas absolutas `d/m/Y` y dedupe permanente por lote; evento del schedule `inventory-batch-expiry-notifications`. RED observado en `tests/Feature/Settings/OperationalNotificationTriggersTest.php` (2 fallas: faltaba el aviso `batch-expiring` y la fecha absoluta del cuerpo); GREEN acotado 9/9 (46 aserciones) y suite completa **826/826** (5.334 aserciones); `pint --test` passed; `composer types:check` 0 errores. GGA no ejecutado (`--no-verify` por la deuda de proveedor ya declarada).
 - **Siguiente paso:** `git push -u origin feat/m6-reports` por parte del humano (cuando lo decida) y ejecutar `sail artisan migrate` en los entornos que correspondan.
 
 ## 7. Pendientes abiertos (anotados 2026-12-15 para retomar)
@@ -153,10 +156,10 @@
 
 El job **no** está afectado: su corrida de 07:05 es el único horario en que ambos husos coinciden, y `72f96c5` fija esa invariante con test. Antes de tocar las tres superficies: sus tests construyen fechas con `now('UTC')` y necesitan `setTestNow`, o quedan intermitentes según la hora a la que corra la suite.
 
-### 7.4 Decisiones de negocio abiertas
+### 7.4 Decisiones de negocio (resueltas el 2026-12-15)
 
-- Cadencia del aviso de «lotes por vencer» (contexto completo en `DEC-NOTIF-05`).
-- Fecha absoluta en el cuerpo del aviso de lote vencido: hoy dice «venció hace N días» y la fila no se vuelve a escribir, así que el texto envejece y termina siendo falso.
+- Cadencia del aviso de «lotes por vencer» → **una sola alerta por lote al entrar en el umbral** (dedupe permanente `batch-expiring:{batch_id}`); si el lote vence, llega además el aviso de vencido (`DEC-NOTIF-06`).
+- Fecha absoluta en el cuerpo del aviso → **sí** en ambos: «venció el 10/12/2026» y «vence el 20/12/2026» (`DEC-NOTIF-06`).
 
 ### 7.5 Deuda de herramienta
 
