@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Domain\Catalog\ProductType;
 use App\Domain\Inventory\Queries\StockBalance;
 use App\Domain\Settings\Models\Setting;
 use App\Filament\Pages\Inventory;
@@ -118,7 +119,7 @@ it('keeps a lot expiring today as expiring during the 20:00-24:00 Caracas window
     Carbon::setTestNow('2026-11-24 01:00:00');
     invScreenUser('administrador');
     $lots = invScreenScenario();
-    $expiringToday = invScreenLot('L-0007', 'Chorizo', \App\Domain\Catalog\ProductType::Resale, '1.000', '7.00', '7.0000', '2026-11-23 00:00:00');
+    $expiringToday = invScreenLot('L-0007', 'Chorizo', ProductType::Resale, '1.000', '7.00', '7.0000', '2026-11-23 00:00:00');
 
     Livewire::test(Inventory::class)
         ->assertTableColumnStateSet('status', ['Por vencer'], $expiringToday)
