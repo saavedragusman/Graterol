@@ -16,7 +16,9 @@ use App\Notifications\OperationalAlertNotification;
 use App\Support\Formatting\EsVeNumberFormatter;
 use BcMath\Number;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use RuntimeException;
+use Throwable;
 
 /**
  * BR-10/BR-11/BR-12: cierra la orden. Valida que toda línea tenga peso real
@@ -142,27 +144,32 @@ class CloseButcheryOrderAction
                 $cutsLabel = $outOfThresholdCount === 1 ? '1 corte superó' : "{$outOfThresholdCount} cortes superaron";
 
                 DB::afterCommit(static function () use ($closedOrderId, $orderCode, $cutsLabel, $thresholdLabel, $worstLabel): void {
-                    app(DispatchOperationalNotificationAction::class)->execute(
-                        [
-                            PermissionKey::ButcheryProcess,
-                            PermissionKey::ButcheryManageTemplates,
-                            PermissionKey::ReportsView,
-                        ],
-                        static function (User $user) use ($closedOrderId, $orderCode, $cutsLabel, $thresholdLabel, $worstLabel): OperationalAlertNotification {
-                            $canOpenOrder = $user->hasPermission(PermissionKey::ButcheryProcess->value)
-                                || $user->hasPermission(PermissionKey::ButcheryManageTemplates->value);
+                    // DEC-NOTIF-01: la alerta de desvío es best-effort; el cierre ya quedó confirmado.
+                    try {
+                        app(DispatchOperationalNotificationAction::class)->execute(
+                            [
+                                PermissionKey::ButcheryProcess,
+                                PermissionKey::ButcheryManageTemplates,
+                                PermissionKey::ReportsView,
+                            ],
+                            static function (User $user) use ($closedOrderId, $orderCode, $cutsLabel, $thresholdLabel, $worstLabel): OperationalAlertNotification {
+                                $canOpenOrder = $user->hasPermission(PermissionKey::ButcheryProcess->value)
+                                    || $user->hasPermission(PermissionKey::ButcheryManageTemplates->value);
 
-                            return new OperationalAlertNotification(
-                                title: "Desvío de merma en {$orderCode}",
-                                body: "{$cutsLabel} el umbral de {$thresholdLabel} pts (máx. {$worstLabel} pts).",
-                                url: $canOpenOrder ? "/admin/butchery-orders/{$closedOrderId}" : '/admin/reportes/rendimiento',
-                                tone: 'warning',
-                                category: 'butchery_deviation',
-                                dedupeKey: "butchery-deviation:{$closedOrderId}",
-                                actionLabel: $canOpenOrder ? 'Ver orden' : 'Ver rendimiento',
-                            );
-                        },
-                    );
+                                return new OperationalAlertNotification(
+                                    title: "Desvío de merma en {$orderCode}",
+                                    body: "{$cutsLabel} el umbral de {$thresholdLabel} pts (máx. {$worstLabel} pts).",
+                                    url: $canOpenOrder ? "/admin/butchery-orders/{$closedOrderId}" : '/admin/reportes/rendimiento',
+                                    tone: 'warning',
+                                    category: 'butchery_deviation',
+                                    dedupeKey: "butchery-deviation:{$closedOrderId}",
+                                    actionLabel: $canOpenOrder ? 'Ver orden' : 'Ver rendimiento',
+                                );
+                            },
+                        );
+                    } catch (Throwable $e) {
+                        Log::warning("No se pudo notificar el desvío de merma de la orden de despiece {$closedOrderId} ({$orderCode}): {$e->getMessage()}");
+                    }
                 });
             }
 

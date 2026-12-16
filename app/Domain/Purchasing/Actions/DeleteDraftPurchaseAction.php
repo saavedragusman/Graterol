@@ -7,7 +7,9 @@ namespace App\Domain\Purchasing\Actions;
 use App\Domain\Purchasing\Models\Purchase;
 use App\Domain\Settings\Actions\DispatchOperationalNotificationAction;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use RuntimeException;
+use Throwable;
 
 /**
  * C11/C12: elimina una compra en borrador que todavía no generó lotes ni
@@ -28,7 +30,14 @@ class DeleteDraftPurchaseAction
             $locked->lines()->delete();
             $locked->delete();
 
-            DB::afterCommit(static fn () => app(DispatchOperationalNotificationAction::class)->markReadByDedupeKey("pending-receipt:{$purchaseId}"));
+            DB::afterCommit(static function () use ($purchaseId): void {
+                // DEC-NOTIF-02: marcar leída es best-effort; el borrado ya quedó confirmado.
+                try {
+                    app(DispatchOperationalNotificationAction::class)->markReadByDedupeKey("pending-receipt:{$purchaseId}");
+                } catch (Throwable $e) {
+                    Log::warning("No se pudo marcar como leída la notificación de recepción pendiente de la compra borrada {$purchaseId}: {$e->getMessage()}");
+                }
+            });
         });
     }
 }

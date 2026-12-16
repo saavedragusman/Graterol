@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace App\Domain\Sales\Actions;
 
+use App\Domain\Sales\Models\Sale;
 use App\Domain\Settings\Actions\DispatchOperationalNotificationAction;
 use App\Domain\Settings\PermissionKey;
 use App\Notifications\OperationalAlertNotification;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
@@ -67,31 +70,6 @@ class SyncOfflineSalesAction
                 $typedPayload = $payload;
                 $result = $this->createSale->execute($typedPayload, $userId);
 
-                if (
-                    ! $result->wasDuplicate
-                    && ($result->sale->has_sync_discrepancy || $result->sale->needs_inventory_adjustment)
-                ) {
-                    $sale = $result->sale;
-                    $detail = match (true) {
-                        $sale->has_sync_discrepancy && $sale->needs_inventory_adjustment => 'Diferencia de precio/tasa y ajuste de inventario pendiente.',
-                        $sale->has_sync_discrepancy => 'Diferencia entre total provisional offline y recálculo del servidor.',
-                        default => 'Vendida sin stock disponible; requiere ajuste de inventario.',
-                    };
-
-                    app(DispatchOperationalNotificationAction::class)->execute(
-                        [PermissionKey::SalesView],
-                        new OperationalAlertNotification(
-                            title: "Discrepancia al sincronizar {$sale->code}",
-                            body: $detail,
-                            url: "/admin/sales/{$sale->id}",
-                            tone: 'warning',
-                            category: 'sync_discrepancy',
-                            dedupeKey: "sale-discrepancy:{$sale->id}",
-                            actionLabel: 'Revisar venta',
-                        ),
-                    );
-                }
-
                 $results[] = [
                     'client_uuid' => $result->sale->client_uuid,
                     'status' => $result->wasDuplicate ? 'duplicate' : 'synced',
@@ -103,6 +81,15 @@ class SyncOfflineSalesAction
                     'total_ves' => (string) $result->sale->total_ves,
                     'total_usd' => (string) $result->sale->total_usd,
                 ];
+
+                // DEC-NOTIF-02: la notificación es best-effort; va después de registrar el
+                // resultado para que un fallo al notificar no convierta una venta confirmada en error.
+                if (
+                    ! $result->wasDuplicate
+                    && ($result->sale->has_sync_discrepancy || $result->sale->needs_inventory_adjustment)
+                ) {
+                    $this->notifyDiscrepancy($result->sale);
+                }
             } catch (Throwable $e) {
                 $results[] = [
                     'client_uuid' => $clientUuid,
@@ -113,5 +100,37 @@ class SyncOfflineSalesAction
         }
 
         return $results;
+    }
+
+    /**
+     * Despacha la alerta de discrepancia sin poder afectar el resultado de la
+     * sincronización: se ejecuta tras el commit y cualquier fallo solo se registra.
+     */
+    private function notifyDiscrepancy(Sale $sale): void
+    {
+        DB::afterCommit(static function () use ($sale): void {
+            try {
+                $detail = match (true) {
+                    $sale->has_sync_discrepancy && $sale->needs_inventory_adjustment => 'Diferencia de precio/tasa y ajuste de inventario pendiente.',
+                    $sale->has_sync_discrepancy => 'Diferencia entre total provisional offline y recálculo del servidor.',
+                    default => 'Vendida sin stock disponible; requiere ajuste de inventario.',
+                };
+
+                app(DispatchOperationalNotificationAction::class)->execute(
+                    [PermissionKey::SalesView],
+                    new OperationalAlertNotification(
+                        title: "Discrepancia al sincronizar {$sale->code}",
+                        body: $detail,
+                        url: "/admin/sales/{$sale->id}",
+                        tone: 'warning',
+                        category: 'sync_discrepancy',
+                        dedupeKey: "sale-discrepancy:{$sale->id}",
+                        actionLabel: 'Revisar venta',
+                    ),
+                );
+            } catch (Throwable $e) {
+                Log::warning("No se pudo notificar la discrepancia de sincronización de la venta {$sale->code}: {$e->getMessage()}");
+            }
+        });
     }
 }

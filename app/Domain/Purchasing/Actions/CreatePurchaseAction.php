@@ -14,7 +14,9 @@ use App\Jobs\SendPendingReceiptPushJob;
 use App\Notifications\OperationalAlertNotification;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use RuntimeException;
+use Throwable;
 
 /**
  * BR-02/BR-07/DEC-01: crea la compra en borrador (oficina), con la tasa BCV
@@ -87,21 +89,28 @@ class CreatePurchaseAction
             $invoiceNumber = $purchase->supplier_invoice_number;
             $linesCount = count($lines);
             DB::afterCommit(static function () use ($purchaseId, $invoiceNumber, $linesCount): void {
-                $supplierName = Purchase::with('supplier')->find($purchaseId)?->supplier->name ?? 'Proveedor';
-                $linesLabel = $linesCount === 1 ? '1 línea' : "{$linesCount} líneas";
+                // DEC-NOTIF-03: la notificación es best-effort y no puede tumbar la compra ya creada.
+                try {
+                    // `purchases.supplier_id` es NOT NULL con FK, así que `?->supplier` nunca es
+                    // null cuando la compra existe; Larastan (nivel 6) rechaza el nullsafe extra.
+                    $supplierName = Purchase::with('supplier')->find($purchaseId)?->supplier->name ?? 'Proveedor';
+                    $linesLabel = $linesCount === 1 ? '1 línea' : "{$linesCount} líneas";
 
-                app(DispatchOperationalNotificationAction::class)->execute(
-                    [PermissionKey::PurchasingReceive],
-                    new OperationalAlertNotification(
-                        title: 'Nueva recepción pendiente',
-                        body: "{$supplierName} · Factura {$invoiceNumber} ({$linesLabel})",
-                        url: "/purchasing/receipts/{$purchaseId}",
-                        tone: 'info',
-                        category: 'pending_receipt',
-                        dedupeKey: "pending-receipt:{$purchaseId}",
-                        actionLabel: 'Ir a recibir',
-                    ),
-                );
+                    app(DispatchOperationalNotificationAction::class)->execute(
+                        [PermissionKey::PurchasingReceive],
+                        new OperationalAlertNotification(
+                            title: 'Nueva recepción pendiente',
+                            body: "{$supplierName} · Factura {$invoiceNumber} ({$linesLabel})",
+                            url: "/purchasing/receipts/{$purchaseId}",
+                            tone: 'info',
+                            category: 'pending_receipt',
+                            dedupeKey: "pending-receipt:{$purchaseId}",
+                            actionLabel: 'Ir a recibir',
+                        ),
+                    );
+                } catch (Throwable $e) {
+                    Log::warning("No se pudo notificar la nueva recepción pendiente de la compra {$purchaseId}: {$e->getMessage()}");
+                }
             });
 
             return $purchase->load('lines');

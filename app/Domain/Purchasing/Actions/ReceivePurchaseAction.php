@@ -10,7 +10,9 @@ use App\Domain\Settings\Actions\DispatchOperationalNotificationAction;
 use App\Support\ValueObjects\Money;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use RuntimeException;
+use Throwable;
 
 /**
  * BR-06/BR-07: toda recepción se pesa; el costo del lote = compra + flete +
@@ -89,7 +91,14 @@ class ReceivePurchaseAction
             ]);
 
             $purchaseId = $locked->id;
-            DB::afterCommit(static fn () => app(DispatchOperationalNotificationAction::class)->markReadByDedupeKey("pending-receipt:{$purchaseId}"));
+            DB::afterCommit(static function () use ($purchaseId): void {
+                // DEC-NOTIF-02: marcar leída es best-effort; la recepción ya quedó confirmada.
+                try {
+                    app(DispatchOperationalNotificationAction::class)->markReadByDedupeKey("pending-receipt:{$purchaseId}");
+                } catch (Throwable $e) {
+                    Log::warning("No se pudo marcar como leída la notificación de recepción pendiente de la compra {$purchaseId}: {$e->getMessage()}");
+                }
+            });
 
             return $locked->fresh(['lines.batch']);
         });

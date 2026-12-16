@@ -18,9 +18,12 @@ use App\Domain\Inventory\MovementType;
 use App\Domain\Purchasing\Actions\CreatePurchaseAction;
 use App\Domain\Purchasing\Actions\DeleteDraftPurchaseAction;
 use App\Domain\Purchasing\Actions\ReceivePurchaseAction;
+use App\Domain\Purchasing\Models\Purchase;
 use App\Domain\Purchasing\Models\Supplier;
 use App\Domain\Sales\Actions\OpenCashSessionAction;
 use App\Domain\Sales\Actions\SyncOfflineSalesAction;
+use App\Domain\Sales\Models\Sale;
+use App\Domain\Settings\Actions\DispatchOperationalNotificationAction;
 use App\Domain\Settings\Models\ExchangeRate;
 use App\Domain\Settings\Models\PaymentMethod;
 use App\Domain\Settings\Models\Permission;
@@ -28,6 +31,7 @@ use App\Domain\Settings\Models\Role;
 use App\Domain\Settings\PermissionKey;
 use App\Jobs\CheckExpiredBatchesNotificationsJob;
 use App\Models\User;
+use App\Notifications\OperationalAlertNotification;
 use App\Support\WebPush\WebPushSender;
 use Carbon\CarbonImmutable;
 use Database\Seeders\PaymentMethodSeeder;
@@ -56,6 +60,22 @@ function makeNotifUser(array $permissionKeys): User
     $user->roles()->attach($role);
 
     return $user;
+}
+
+/**
+ * Simula un backend de notificaciones caído: cualquier despacho lanza.
+ * DEC-NOTIF-02: la notificación es best-effort, jamás cambia el resultado
+ * observable de la operación principal.
+ */
+function failOperationalNotifications(): void
+{
+    app()->instance(DispatchOperationalNotificationAction::class, new class extends DispatchOperationalNotificationAction
+    {
+        public function execute(array $permissions, OperationalAlertNotification|Closure $notification, bool $dedupeOnlyUnread = true): int
+        {
+            throw new RuntimeException('notification backend caido');
+        }
+    });
 }
 
 it('notifies purchasing.receive on draft purchase creation and auto-marks read on receive or delete [BR-06][DEC-NOTIF-03]', function () {
@@ -381,4 +401,119 @@ it('notifies inventory.view for expired batches only and schedules the daily job
 
     $events = collect(app(Schedule::class)->events());
     expect($events->contains(fn ($e) => $e->description === 'inventory-expired-batch-notifications'))->toBeTrue();
+});
+
+it('keeps the sale synced and created when the notification dispatch fails [DEC-NOTIF-02]', function () {
+    $supervisor = makeNotifUser([PermissionKey::SalesView]);
+    $cashier = makeNotifUser([PermissionKey::PosSell, PermissionKey::PosCloseOwn]);
+
+    ExchangeRate::create([
+        'rate' => '200.00',
+        'source' => 'manual',
+        'registered_by' => $supervisor->id,
+        'effective_at' => now()->subHour(),
+    ]);
+
+    $product = Product::create([
+        'name' => 'Lomito',
+        'plu_code' => '00201',
+        'product_type' => ProductType::Derived,
+        'unit' => Unit::Kilogram,
+        'product_category' => ProductCategory::NaturalMeat,
+        'tax_rate' => '0.00',
+        'is_tax_exempt' => true,
+        'active' => true,
+    ]);
+    ProductPrice::create(['product_id' => $product->id, 'price_list' => PriceList::Detail->value, 'amount' => '10.0000', 'currency' => 'USD']);
+
+    $batch = Batch::create([
+        'code' => 'L-POS-1',
+        'product_id' => $product->id,
+        'source_type' => 'purchase_line',
+        'source_id' => 2,
+        'unit' => 'kg',
+        'unit_cost' => '6.0000',
+        'total_cost' => '60.00',
+        'currency' => 'USD',
+        'received_at' => now(),
+    ]);
+    InventoryMovement::create([
+        'batch_id' => $batch->id,
+        'quantity' => '10.000',
+        'type' => MovementType::PurchaseIn->value,
+        'unit_cost' => '6.0000',
+        'total_cost' => '60.00',
+        'user_id' => $supervisor->id,
+        'reference_type' => 'purchase',
+        'reference_id' => 2,
+        'reason' => 'Stock',
+        'occurred_at' => now(),
+    ]);
+
+    $session = app(OpenCashSessionAction::class)->execute($cashier->id);
+    $cashVes = PaymentMethod::where('code', 'cash_ves')->firstOrFail();
+
+    $payload = [
+        'client_uuid' => '99999999-9999-4999-8999-999999999998',
+        'cash_session_id' => $session->id,
+        'customer' => ['type' => 'final_consumer', 'document_id' => 'V-19000111', 'name' => 'Cliente Sync'],
+        'lines' => [['product_id' => $product->id, 'quantity' => '1.000']],
+        // Precio real: Bs 2.000,00; provisional enviado: Bs 1.900,00 -> has_sync_discrepancy = true.
+        'payments' => [['payment_method_id' => $cashVes->id, 'amount' => '2000.00']],
+        'sold_at' => now()->toIso8601String(),
+        'provisional' => ['exchange_rate' => '190.00', 'total_ves' => '1900.00', 'total_usd' => '10.00'],
+    ];
+
+    failOperationalNotifications();
+
+    $first = app(SyncOfflineSalesAction::class)->execute([$payload], $cashier->id);
+
+    expect($first[0]['status'])->toBe('synced')
+        ->and($first[0]['has_sync_discrepancy'])->toBeTrue()
+        ->and(Sale::whereKey($first[0]['sale_id'])->exists())->toBeTrue();
+});
+
+it('creates the purchase even when the notification dispatch fails [BR-06]', function () {
+    $this->instance(WebPushSender::class, new class implements WebPushSender
+    {
+        public function send(iterable $subscriptions, array $payload): array
+        {
+            return [];
+        }
+    });
+
+    $receiver = makeNotifUser([PermissionKey::PurchasingReceive]);
+
+    ExchangeRate::create([
+        'rate' => '200.00',
+        'source' => 'manual',
+        'registered_by' => $receiver->id,
+        'effective_at' => now()->subHour(),
+    ]);
+
+    $supplier = Supplier::create(['name' => 'Avícola Demo']);
+    $product = Product::create([
+        'name' => 'Pollo entero',
+        'plu_code' => '00101',
+        'product_type' => ProductType::RawMaterial,
+        'unit' => Unit::Kilogram,
+        'product_category' => ProductCategory::NaturalMeat,
+        'tax_rate' => '0.00',
+        'is_tax_exempt' => true,
+        'active' => true,
+    ]);
+
+    failOperationalNotifications();
+
+    $p = app(CreatePurchaseAction::class)->execute(
+        supplierId: $supplier->id,
+        invoiceNumber: 'FAC-9001',
+        invoiceDate: now(),
+        lines: [['product_id' => $product->id, 'invoiced_weight_kg' => '100.000', 'line_amount' => '200.00']],
+        createdBy: $receiver->id,
+    );
+
+    expect(Purchase::whereKey($p->id)->exists())->toBeTrue()
+        ->and($p->lines)->toHaveCount(1)
+        ->and($receiver->notifications()->count())->toBe(0);
 });
