@@ -167,6 +167,91 @@ describe('NotificationsBell', () => {
         wrapper.unmount();
     });
 
+    it('señala la sesión expirada y reintenta con backoff cuando el polling responde 401', async () => {
+        vi.useFakeTimers();
+        const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ message: 'Unauthenticated.' }), { status: 401 }));
+        vi.stubGlobal('fetch', fetchMock);
+
+        const wrapper = mount(NotificationsBell, { props: { online: true, pollMs: 10_000 } });
+        await flushPromises();
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+
+        // Señal visible sin abrir la hoja: el timbre no se queda mudo ante un 401.
+        const indicator = wrapper.get('[data-testid="notifications-bell-error"]');
+        expect(indicator.attributes('title')).toContain('sesión');
+
+        // No reintenta al ritmo normal: el backoff lo aplaza al doble del intervalo.
+        await vi.advanceTimersByTimeAsync(10_000);
+        await flushPromises();
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+
+        await vi.advanceTimersByTimeAsync(10_000);
+        await flushPromises();
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+
+        // El buzón queda usable: la hoja explica el fallo en lugar de congelarse en silencio.
+        await wrapper.get('[data-testid="notifications-bell"]').trigger('click');
+        await flushPromises();
+        expect(wrapper.get('[data-testid="notifications-poll-error"]').text()).toContain('sesión');
+
+        wrapper.unmount();
+    });
+
+    it('señala el fallo de red, reintenta con backoff y vuelve a mostrar el buzón al recuperarse', async () => {
+        vi.useFakeTimers();
+        const fetchMock = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
+        vi.stubGlobal('fetch', fetchMock);
+
+        const wrapper = mount(NotificationsBell, { props: { online: true, pollMs: 10_000 } });
+        await flushPromises();
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+
+        expect(wrapper.get('[data-testid="notifications-bell-error"]').attributes('title')).toContain('conexión');
+
+        await vi.advanceTimersByTimeAsync(10_000);
+        await flushPromises();
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+
+        await vi.advanceTimersByTimeAsync(10_000);
+        await flushPromises();
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+
+        // El servidor vuelve: el siguiente reintento (backoff 4x) recupera el buzón.
+        fetchMock.mockImplementation(async () =>
+            new Response(JSON.stringify({ unread_count: 2, items: [] }), { status: 200 }),
+        );
+        await vi.advanceTimersByTimeAsync(40_000);
+        await flushPromises();
+        expect(fetchMock).toHaveBeenCalledTimes(3);
+        expect(wrapper.get('[data-testid="notifications-badge"]').text()).toBe('2');
+        expect(wrapper.find('[data-testid="notifications-bell-error"]').exists()).toBe(false);
+
+        wrapper.unmount();
+    });
+
+    it('trata una respuesta JSON inválida como fallo observable y reintenta sin congelar el buzón', async () => {
+        vi.useFakeTimers();
+        const fetchMock = vi.fn().mockResolvedValue(new Response('<html>sesión expirada</html>', { status: 200 }));
+        vi.stubGlobal('fetch', fetchMock);
+
+        const wrapper = mount(NotificationsBell, { props: { online: true, pollMs: 10_000 } });
+        await flushPromises();
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+
+        expect(wrapper.get('[data-testid="notifications-bell-error"]').attributes('title')).toContain('inválida');
+        expect(wrapper.find('[data-testid="notifications-badge"]').exists()).toBe(false);
+
+        await vi.advanceTimersByTimeAsync(10_000);
+        await flushPromises();
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+
+        await vi.advanceTimersByTimeAsync(10_000);
+        await flushPromises();
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+
+        wrapper.unmount();
+    });
+
     it('limpia el intervalo de polling al desmontar el componente', async () => {
         vi.useFakeTimers();
         const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ unread_count: 0, items: [] }), { status: 200 }));

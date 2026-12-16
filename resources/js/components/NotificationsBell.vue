@@ -31,13 +31,21 @@ const props = withDefaults(
     },
 );
 
+// S4: mensajes del buzón cuando el polling falla; antes se descartaba todo en silencio.
+const POLL_ERROR_SESSION = 'Tu sesión expiró. Vuelve a iniciar sesión para actualizar el buzón de notificaciones.';
+const POLL_ERROR_NETWORK = 'Sin conexión con el buzón de notificaciones. Reintentando automáticamente.';
+const POLL_ERROR_INVALID = 'Respuesta inválida del servidor al actualizar el buzón. Reintentando automáticamente.';
+
 const sheetOpen = ref(false);
 const items = ref<InboxNotificationItem[]>([]);
 const unreadCount = ref(0);
 const muted = ref(isNotificationSoundMuted());
 const initialized = ref(false);
+const pollError = ref<string | null>(null);
 
-let pollTimer: ReturnType<typeof setInterval> | null = null;
+let pollTimer: ReturnType<typeof setTimeout> | null = null;
+let pollFailures = 0;
+let mounted = false;
 let lifecycleController: AbortController | null = null;
 let activeFetchController: AbortController | null = null;
 
@@ -89,11 +97,52 @@ function formatRelativeTime(iso: string | null): string {
     return days === 1 ? 'hace 1 día' : `hace ${days} días`;
 }
 
+function clearPollTimer(): void {
+    if (pollTimer !== null) {
+        clearTimeout(pollTimer);
+        pollTimer = null;
+    }
+}
+
+/** Backoff exponencial acotado: 2x por fallo consecutivo, máximo 8x el intervalo base. */
+function pollDelay(): number {
+    const base = Math.max(props.pollMs, 1_000);
+    const factor = pollFailures === 0 ? 1 : Math.min(2 ** pollFailures, 8);
+
+    return base * factor;
+}
+
+function scheduleNextPoll(): void {
+    clearPollTimer();
+
+    if (!mounted || props.pollMs <= 0) {
+        return;
+    }
+
+    pollTimer = setTimeout(() => {
+        pollTimer = null;
+        void fetchInbox();
+    }, pollDelay());
+}
+
+function registerPollFailure(message: string): void {
+    pollFailures += 1;
+    pollError.value = message;
+}
+
+function isAbortError(error: unknown): boolean {
+    return typeof error === 'object' && error !== null && 'name' in error && (error as { name?: unknown }).name === 'AbortError';
+}
+
 async function fetchInbox(): Promise<void> {
+    clearPollTimer();
+
     if (!props.online || typeof fetch !== 'function') {
+        scheduleNextPoll();
         return;
     }
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        scheduleNextPoll();
         return;
     }
 
@@ -111,30 +160,51 @@ async function fetchInbox(): Promise<void> {
             },
         });
         if (!res.ok) {
+            // S4: una sesión expirada o cualquier error HTTP es un fallo observable, no un silencio.
+            registerPollFailure(
+                res.status === 401
+                    ? POLL_ERROR_SESSION
+                    : `No se pudo actualizar el buzón (HTTP ${res.status}). Reintentando automáticamente.`,
+            );
+
             return;
         }
-        const data = (await res.json()) as {
-            unread_count?: number;
-            items?: InboxNotificationItem[];
-        };
+
+        let data: { unread_count?: number; items?: InboxNotificationItem[] };
+        try {
+            data = (await res.json()) as typeof data;
+        } catch {
+            registerPollFailure(POLL_ERROR_INVALID);
+
+            return;
+        }
+
         if (!Array.isArray(data.items) || typeof data.unread_count !== 'number') {
+            registerPollFailure(POLL_ERROR_INVALID);
+
             return;
         }
 
         const previousUnread = unreadCount.value;
         items.value = data.items;
         unreadCount.value = data.unread_count;
+        pollFailures = 0;
+        pollError.value = null;
 
         if (initialized.value && data.unread_count > previousUnread && !muted.value) {
             playNotificationBell();
         }
         initialized.value = true;
-    } catch {
-        // Silencioso ante abort, fallo de red o sesión expirada (C5: no altera estado del POS).
+    } catch (error) {
+        // Abortar por desmontaje o por una petición más nueva no es un fallo observable (C5: no altera el POS).
+        if (!isAbortError(error)) {
+            registerPollFailure(POLL_ERROR_NETWORK);
+        }
     } finally {
         if (activeFetchController === controller) {
             activeFetchController = null;
         }
+        scheduleNextPoll();
     }
 }
 
@@ -224,6 +294,7 @@ watch(
 );
 
 onMounted(() => {
+    mounted = true;
     lifecycleController = new AbortController();
     const { signal } = lifecycleController;
 
@@ -241,22 +312,14 @@ onMounted(() => {
 
     if (props.online) {
         void fetchInbox();
-    }
-
-    if (props.pollMs > 0) {
-        pollTimer = setInterval(() => {
-            if (props.online) {
-                void fetchInbox();
-            }
-        }, props.pollMs);
+    } else {
+        scheduleNextPoll();
     }
 });
 
 onUnmounted(() => {
-    if (pollTimer !== null) {
-        clearInterval(pollTimer);
-        pollTimer = null;
-    }
+    mounted = false;
+    clearPollTimer();
     lifecycleController?.abort();
     lifecycleController = null;
     activeFetchController?.abort();
@@ -279,6 +342,13 @@ onUnmounted(() => {
             @click="openSheet"
         >
             <AppIcon name="bell" :size="20" />
+            <span
+                v-if="pollError"
+                data-testid="notifications-bell-error"
+                :title="pollError"
+                aria-hidden="true"
+                class="absolute right-0.5 bottom-0.5 h-2.5 w-2.5 rounded-full bg-warning ring-2 ring-surface"
+            />
             <span
                 v-if="unreadCount > 0"
                 data-testid="notifications-badge"
@@ -316,6 +386,10 @@ onUnmounted(() => {
                         Marcar todas como leídas
                     </button>
                 </div>
+
+                <AppNotice v-if="pollError" tone="warning" data-testid="notifications-poll-error">
+                    {{ pollError }}
+                </AppNotice>
 
                 <AppNotice v-if="!online" tone="warning" data-testid="notifications-offline-notice">
                     Sin conexión: puedes revisar las alertas cargadas, pero abrir su detalle requiere conexión.

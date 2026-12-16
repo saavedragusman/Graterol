@@ -299,12 +299,14 @@ final class DashboardSummaryQuery
     private function expiryAlerts(): array
     {
         $alertDays = $this->overview->expiryAlertDays();
-        $todayUtc = CarbonImmutable::now('UTC')->startOfDay();
+        // Hoy es el día calendario de Caracas, no el de UTC (C13): si no, entre las 20:00 y las
+        // 24:00 el lote que vence hoy figuraría vencido.
+        $today = $this->stock->todayUtc();
 
         $expired = $this->stock->batchesWithTotals()
             ->where('balances.balance', '>', 0)
             ->whereNotNull('batches.expires_at')
-            ->whereRaw('CAST(batches.expires_at AS date) < ?', [$todayUtc->toDateString()])
+            ->whereRaw('CAST(batches.expires_at AS date) < ?', [$today->toDateString()])
             ->select('batches.*', 'balances.balance')
             ->with('product')
             ->orderBy('batches.expires_at')
@@ -322,7 +324,7 @@ final class DashboardSummaryQuery
 
         foreach ($expired as $batch) {
             $expiry = CarbonImmutable::parse($batch->expires_at)->setTimezone('UTC')->startOfDay();
-            $days = (int) $todayUtc->diff($expiry)->days;
+            $days = (int) $today->diff($expiry)->days;
 
             $alerts[] = [
                 'group' => self::ALERT_INVENTORY,
@@ -334,7 +336,7 @@ final class DashboardSummaryQuery
 
         foreach ($expiring as $batch) {
             $expiry = CarbonImmutable::parse($batch->expires_at)->setTimezone('UTC')->startOfDay();
-            $days = (int) $todayUtc->diff($expiry)->days;
+            $days = (int) $today->diff($expiry)->days;
 
             $alerts[] = [
                 'group' => self::ALERT_INVENTORY,
