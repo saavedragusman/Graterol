@@ -16,14 +16,22 @@
                 this.observeTopbar();
             });
 
-            if (window.Livewire && typeof window.Livewire.hook === 'function') {
-                window.Livewire.hook('morphed', () => this.checkUnreadIncrease());
+            // Un único hook de Livewire por documento: Livewire no expone `unhook`, así que
+            // registrarlo dentro de init() acumulaba una clausura por navegación SPA (timbre
+            // repetido y scopes muertos retenidos). El hook siempre consulta al componente vivo.
+            window.__erpNotifSound = this;
+            if (! window.__erpNotifHookRegistered && window.Livewire && typeof window.Livewire.hook === 'function') {
+                window.__erpNotifHookRegistered = true;
+                window.Livewire.hook('morphed', () => window.__erpNotifSound?.checkUnreadIncrease());
             }
         },
         destroy() {
             if (this.observer) {
                 this.observer.disconnect();
                 this.observer = null;
+            }
+            if (window.__erpNotifSound === this) {
+                window.__erpNotifSound = null;
             }
         },
         toggleMute() {
