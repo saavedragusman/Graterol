@@ -124,3 +124,45 @@
   - Compuerta tras el recorte: `./vendor/bin/sail artisan test --compact` **821/821 passed** (5.313 aserciones, 159 s); `./vendor/bin/sail pint --test` **passed**; `./vendor/bin/sail composer types:check` **0 errores**. `pnpm test` / `pnpm build` no se repitieron porque el recorte no toca JS ni TS.
   - **Compuerta GGA no ejecutada en este commit (deuda declarada):** el hook `.git/hooks/pre-commit` llama `gga run || exit 1` y falla por configuración, no por el diff: `.gga:25` define `PROVIDER="openrouter:deepseek/deepseek-v4.1-flash-1017"` y GGA v2.10.1 responde `Unknown provider` (los prefijos válidos son `claude`, `gemini`, `codex`, `opencode`, `cursor[:modelo]`, `kilo`, `kiro`, `ollama:<modelo>`, `lmstudio`, `github:<modelo>`, `minimax`). Por decisión del humano (2026-12-15) el commit se creó con `--no-verify`. Deuda: corregir el provider en `.gga` y volver a pasar GGA sobre los commits de la rama antes de publicarla.
 - **Siguiente paso:** `git push -u origin feat/m6-reports` por parte del humano (cuando lo decida) y ejecutar `sail artisan migrate` en los entornos que correspondan.
+
+## 7. Pendientes abiertos (anotados 2026-12-15 para retomar)
+
+> Origen: revisión de alto riesgo del rango `69e4852..d672ffa` y correcciones posteriores en `feat/m6-reports`. Lo que sigue **no está implementado**: son hallazgos confirmados o decisiones sin resolver. Los Altos ya se cerraron (`c021e8b`, `19f76f8`).
+
+### 7.1 Hallazgos de bajo riesgo, mecánicos
+
+| ID | Archivo | Qué pasa | Cómo verificarlo |
+| :--- | :--- | :--- | :--- |
+| B1 | `routes/web.php:26` | La ruta de lectura no restringe el formato del id. `POST /notifications/1/read` llega a `findOrFail` sobre una PK `uuid`, PostgreSQL lanza `22P02` y responde 500 en vez de 404. | Test de 404 con id no-UUID en `NotificationControllerTest`. |
+| B2 | `database/migrations/2026_12_15_000001_create_notifications_table.php:20` | `notifications_inbox_idx` repite el prefijo que ya crea `morphs()`, y no hay índice para `data->dedupe_key`, que es la consulta caliente de deduplicación. Va en migración **nueva** (AGENTS §6: una migración escrita no se edita). | `EXPLAIN` sobre `notifications` con volumen realista. |
+| B4 | `app/Domain/Settings/Actions/DispatchOperationalNotificationAction.php:43-45` | Carga `roles.permissions` y el consumidor (`CloseButcheryOrderAction.php:152-153`) igual llama `hasPermission()` dos veces: 2 consultas por destinatario y un eager load que nadie usa. | Medir consultas al cerrar un despiece con varios destinatarios. |
+| B5 | `resources/js/components/NotificationsBell.vue:113-115` y `:132-133` | El polling se traga todo, incluida la sesión expirada: un `res.ok` falso o un JSON inválido dejan el buzón congelado sin señal ni backoff. | Vitest en `tests/js/notifications-bell.test.ts` con 401 y con fallo de red. |
+
+### 7.2 Deferidos por decisión
+
+- **B3** — `resources/views/filament/notification-sound-toggle.blade.php:96` usa `text-gray-500`, `hover:bg-gray-100` y `ring-primary-500`: colores fuera de los tokens de `docs/design.md` §2 (AGENTS §6). Se resuelve al cerrar el tema del timbre.
+- **B6** — la preferencia de silencio está implementada dos veces (`resources/js/lib/bellSound.ts:1` y el Blade, `:9` y `:32`) y sin evento `storage`, así que dos pestañas quedan desincronizadas. Ídem B3.
+
+### 7.3 Tramo de fechas (fuera del rango revisado)
+
+`config('app.timezone')` es `UTC` (`config/app.php:68`) y la sesión de PostgreSQL también. Tres superficies **on-demand** calculan «hoy» con `now('UTC')`, y entre las 20:00 y las 24:00 de Caracas ya ven el día siguiente: marcan como vencido un lote que vence hoy.
+
+- `app/Domain/Reports/Queries/DashboardSummaryQuery.php:303`
+- `app/Domain/Reports/Queries/ValuedInventoryReportQuery.php:164`
+- `app/Domain/Inventory/Queries/StockBalance.php:213` (página de Inventario y bandeja del dashboard)
+
+El job **no** está afectado: su corrida de 07:05 es el único horario en que ambos husos coinciden, y `72f96c5` fija esa invariante con test. Antes de tocar las tres superficies: sus tests construyen fechas con `now('UTC')` y necesitan `setTestNow`, o quedan intermitentes según la hora a la que corra la suite.
+
+### 7.4 Decisiones de negocio abiertas
+
+- Cadencia del aviso de «lotes por vencer» (contexto completo en `DEC-NOTIF-05`).
+- Fecha absoluta en el cuerpo del aviso de lote vencido: hoy dice «venció hace N días» y la fila no se vuelve a escribir, así que el texto envejece y termina siendo falso.
+
+### 7.5 Deuda de herramienta
+
+`.gga:25` define `PROVIDER="openrouter:deepseek/deepseek-v4.1-flash-1017"`, que GGA v2.10.1 rechaza (`Unknown provider`). El hook de `pre-commit` ejecuta `gga run || exit 1`, así que **bloquea cualquier commit del repo**, no solo los de esta feature: los seis commits de esta serie se hicieron con `--no-verify`. Hay que corregir el provider a uno soportado (`opencode:`, `claude`, `codex`, `gemini`, entre otros) y volver a pasar GGA sobre la rama antes de publicarla.
+
+### 7.6 Verificación manual pendiente
+
+- El timbre sonando en la Oficina real: ningún test lo cubre (Alpine inline en un Blade, y `tests/js` solo cubre Vue). Confirmar además que el `Livewire.hook('morphed')` único de `19f76f8` sigue disparando el sonido al navegar entre páginas del panel.
+
