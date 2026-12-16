@@ -146,7 +146,8 @@ class ConsumeStockFefoAction
             ->lockForUpdate()
             ->get();
 
-        $today = CarbonImmutable::now('UTC')->toDateString();
+        // «Hoy» = día calendario de Caracas expresado como medianoche UTC (DEC-03; ver StockBalance::todayUtc).
+        $today = $this->stock->todayUtc()->toDateString();
 
         return $batches
             ->map(fn (Batch $batch) => [
@@ -155,7 +156,7 @@ class ConsumeStockFefoAction
                 'expires_on' => $this->expiryDate($batch),
             ])
             ->filter(fn (array $entry) => (new Number($entry['balance']))->compare(new Number('0')) > 0)
-            // Vencido = la fecha (UTC) es anterior a hoy; vencer hoy todavía es vendible.
+            // Vencido = la fecha (UTC) es anterior a hoy (día de Caracas); vencer hoy todavía es vendible.
             ->filter(fn (array $entry) => $entry['expires_on'] === null || $entry['expires_on'] >= $today)
             ->sort(function (array $a, array $b): int {
                 // Sin fecha al final (DEC-02 A); luego recepción y luego id.
